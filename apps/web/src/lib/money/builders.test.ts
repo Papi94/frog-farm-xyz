@@ -4,6 +4,8 @@ import { frogVaultAbi } from "@/abi";
 import { hederaTestnetConfig as config } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
+import type { WeathervaneV2Settings, WeathervaneV3Settings } from "@/farmhands/settings/generated";
+import weathervaneV2Defaults from "../../../../../schemas/examples/farmhands/weathervane.v2/valid/hedera-btc-defaults.json";
 import vectors from "../../../../../schemas/farmhands/hire-plan-vectors.json";
 import type { GrantView } from "../chainReads";
 import { buildCanonicalSettings, createInitialHireDraft } from "../hireSettings";
@@ -20,7 +22,8 @@ const operator = config.farmhandOperator!;
 const adapter = registry.adapter!.address;
 const nowSeconds = 1_798_761_600n;
 const expiry = nowSeconds + 86_400n;
-const settings = buildCanonicalSettings(createInitialHireDraft({ farmhand: "weathervane", stable, initialAssets: [asset] }), config.id)!.payload;
+// Existing on-chain Weathervane v2 plan fixture (renewals keep the plan's original schema version).
+const settings = weathervaneV2Defaults as WeathervaneV2Settings;
 
 function grant(id: bigint, tokenIn: Address, tokenOut: Address, cap: bigint, budget: bigint, spent: bigint): GrantView {
   return { id, operator, adapter, tokenIn, tokenOut, maxAmountPerTrade: cap, totalBudget: budget, spent, expiry,
@@ -176,10 +179,16 @@ it("resumes Weathervane by signing only a nonce increment and reaffirming the en
   expect(decoded.inner.map(decode)).toEqual([{ functionName: "setAdapter", args: [adapter, true] }]);
 });
 
-it("resumes Weathervane v3 and keeps the owner's final-day exit", () => {
-  const v3 = { ...settings, schemaVersion: "3", exitBeforeExpiry: true } as unknown as typeof settings;
+it("resumes and extends Weathervane v3 while keeping the owner's final-day exit", () => {
+  const v3 = buildCanonicalSettings(
+    { ...createInitialHireDraft({ farmhand: "weathervane", stable, initialAssets: [asset] }), exitBeforeExpiry: true },
+    config.id,
+  )!.payload as WeathervaneV3Settings;
+  expect(v3).toMatchObject({ schemaVersion: "3", exitBeforeExpiry: true });
   const decoded = decodeSettingsTransaction(buildResumePlan({ ...context, settings: v3 }).data);
   expect(decoded.value).toEqual({ ...v3, resumeNonce: 1 });
+  const extended = buildExtendPlan({ ...context, settings: v3 }, new Map([[7n, 50_000_000n]]));
+  expect(decodeSettingsTransaction(extended.data).value).toEqual(v3);
 });
 
 it("withdraws exact ERC-20 and native balances to the current owner while leaving permissions alone", async () => {

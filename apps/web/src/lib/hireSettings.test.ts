@@ -5,6 +5,7 @@ import { getHireRegistry } from "@/config/hireRegistry";
 import { buildBasketFromIntent } from "@/farmhands/settings/basket";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
+import { readFarmhandSettings } from "@/farmhands/settings/validation";
 import vectors from "../../../../schemas/farmhands/vectors.json";
 import { initialWizardForm } from "./wizard";
 import {
@@ -41,7 +42,7 @@ export const TEST_BASE_TEN_ASSET_TOKENS: readonly TokenInfo[] = [
 const STABLE: TokenInfo = { symbol: "USDC", name: "USD Coin", address: USDC, decimals: 6, kind: "stable" };
 
 describe("hireSettings schemas, validation, one-click fixes, and totals", () => {
-  it("builds valid canonical weathervane.v2 JSON and deterministic FFS1 suffix with 50-day trend defaults", () => {
+  it("builds valid canonical weathervane.v3 JSON and deterministic FFS1 suffix with 50-day trend defaults", () => {
     const draft = createInitialHireDraft({
       farmhand: "weathervane",
       stable: STABLE,
@@ -49,12 +50,13 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
       comfort: "standard",
     });
     expect(draft.basket).toHaveLength(1);
+    expect(draft.exitBeforeExpiry).toBe(false);
     expect(validateHireSettings(draft, { chainId: 8453, stableDecimals: 6 })).toEqual([]);
 
     const bundle = buildCanonicalSettings(draft, 8453);
-    expect(bundle?.schemaId).toBe("weathervane.v2");
+    expect(bundle?.schemaId).toBe("weathervane.v3");
     expect(bundle?.payload).toMatchObject({
-      schemaVersion: "2",
+      schemaVersion: "3",
       farmhand: "weathervane",
       rulebook: "regime-switch-2.0.0",
       chainId: 8453,
@@ -70,12 +72,30 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
       decisionModel: "off",
       newsGate: "on",
     });
+    expect("exitBeforeExpiry" in bundle!.payload).toBe(false);
+    expect(readFarmhandSettings(bundle!.payload, { chainId: 8453, stableDecimals: 6 })).toMatchObject({
+      ok: true,
+      settings: { schemaVersion: "3" },
+    });
     expect(bundle?.hash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(bundle?.dataSuffix).toMatch(/^0x[0-9a-f]+$/);
     expect(bundle?.canonicalJson).not.toContain(USDC);
     const decoded = decodeSettingsSuffix(bundle!.dataSuffix!);
     expect(decoded.settingsHash).toBe(bundle!.hash);
     expect(decoded.canonicalJson).toBe(bundle!.canonicalJson);
+
+    const withExit = { ...draft, exitBeforeExpiry: true };
+    expect(validateHireSettings(withExit, { chainId: 8453, stableDecimals: 6 })).toEqual([]);
+    const exitBundle = buildCanonicalSettings(withExit, 8453)!;
+    expect(exitBundle.schemaId).toBe("weathervane.v3");
+    expect(exitBundle.payload).toMatchObject({ schemaVersion: "3", exitBeforeExpiry: true });
+    expect(exitBundle.canonicalJson).toContain('"exitBeforeExpiry":true');
+    expect(readFarmhandSettings(exitBundle.payload, { chainId: 8453, stableDecimals: 6 })).toMatchObject({
+      ok: true,
+      settings: { schemaVersion: "3", exitBeforeExpiry: true },
+    });
+    expect(buildHireContractHeadline(draft)).not.toContain("24 hours before the plan ends");
+    expect(buildHireContractHeadline(withExit)).toContain("Sells back to USDC 24 hours before the plan ends.");
   });
 
   it("provides gentle inline validation and one-click fixes for Weathervane v2 bounds and single-asset rule", () => {
@@ -261,7 +281,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     }
   });
 
-  it("matches official Go weathervane.v2 settingsHash and suffixHex byte for byte on Hedera testnet", () => {
+  it("matches official Go weathervane.v3 settingsHash and suffixHex byte for byte on Hedera testnet", () => {
     const hedera = getChainConfig(296)!;
     const baseDraft = createInitialHireDraft({
       farmhand: "weathervane",
@@ -269,16 +289,28 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
       initialAssets: [hedera.tokens[1]],
     });
     const offBundle = buildCanonicalSettings(baseDraft, 296)!;
-    const goOff = vectors.settings.find((v) => v.name === "weathervane.v2/hedera-btc-defaults")!;
-    expect(offBundle.canonicalJson).toBe(goOff.canonical);
-    expect(offBundle.hash).toBe(goOff.settingsHash);
-    expect(offBundle.dataSuffix).toBe(goOff.suffixHex);
+    const goDefaults = vectors.settings.find((v) => v.name === "weathervane.v3/hedera-btc-defaults")!;
+    expect(offBundle.canonicalJson).toBe(goDefaults.canonical);
+    expect(offBundle.hash).toBe(goDefaults.settingsHash);
+    expect(offBundle.dataSuffix).toBe(goDefaults.suffixHex);
+    expect(readFarmhandSettings(offBundle.payload, { chainId: 296, stableDecimals: 6 })).toMatchObject({ ok: true });
 
-    const shadowBundle = buildCanonicalSettings({ ...baseDraft, decisionModel: "shadow" }, 296)!;
-    const goShadow = vectors.settings.find((v) => v.name === "weathervane.v2/model-shadow")!;
-    expect(shadowBundle.canonicalJson).toBe(goShadow.canonical);
-    expect(shadowBundle.hash).toBe(goShadow.settingsHash);
-    expect(shadowBundle.dataSuffix).toBe(goShadow.suffixHex);
+    const exitBundle = buildCanonicalSettings({ ...baseDraft, exitBeforeExpiry: true }, 296)!;
+    const goExit = vectors.settings.find((v) => v.name === "weathervane.v3/exit-before-expiry")!;
+    expect(exitBundle.canonicalJson).toBe(goExit.canonical);
+    expect(exitBundle.hash).toBe(goExit.settingsHash);
+    expect(exitBundle.dataSuffix).toBe(goExit.suffixHex);
+    expect(readFarmhandSettings(exitBundle.payload, { chainId: 296, stableDecimals: 6 })).toMatchObject({ ok: true });
+
+    const exitSlippageBundle = buildCanonicalSettings(
+      { ...baseDraft, exitBeforeExpiry: true, maxSlippageBps: 45 },
+      296,
+    )!;
+    const goExitSlippage = vectors.settings.find((v) => v.name === "weathervane.v3/exit-slippage-limit")!;
+    expect(exitSlippageBundle.canonicalJson).toBe(goExitSlippage.canonical);
+    expect(exitSlippageBundle.hash).toBe(goExitSlippage.settingsHash);
+    expect(exitSlippageBundle.dataSuffix).toBe(goExitSlippage.suffixHex);
+    expect(readFarmhandSettings(exitSlippageBundle.payload, { chainId: 296, stableDecimals: 6 })).toMatchObject({ ok: true });
   });
 
   it("rejects empty, zero, or non-canonical buy and sell limits before review instead of falling back to preset defaults", () => {

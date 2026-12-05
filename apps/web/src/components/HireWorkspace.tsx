@@ -274,6 +274,8 @@ export interface SignedHirePlanView {
   howItEndsLine: string;
   endDateLine: string;
   onParkOutcomeLine: string | null;
+  exitBeforeExpiry: boolean;
+  finalDayExitLine: string | null;
   estimatedMaxBuys: number | null;
 }
 
@@ -571,6 +573,13 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     plan.settings.farmhand === "weathervane" && "onPark" in plan.settings
       ? plan.settings.onPark
       : "hold";
+  const wvExitBeforeExpiry =
+    plan.settings.farmhand === "weathervane" &&
+    plan.settings.schemaVersion === "3" &&
+    plan.settings.exitBeforeExpiry === true;
+  const finalDayExitLine = wvExitBeforeExpiry
+    ? `Sells back to ${stableToken.symbol} 24 hours before the plan ends.`
+    : null;
   const planSettingsForCatalog =
     plan.settings.farmhand === "trench-digger"
       ? { exit: tdExit }
@@ -711,13 +720,15 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     howItEndsLine,
     endDateLine,
     onParkOutcomeLine,
+    exitBeforeExpiry: wvExitBeforeExpiry,
+    finalDayExitLine,
     estimatedMaxBuys,
   };
 }
 
 /**
  * Pure basket toggle used by the coin picker.
- * Weathervane v2 rides strictly one market coin (schemas/farmhands/weathervane.v2.schema.json `asset`),
+ * Weathervane v2/v3 rides strictly one market coin (schemas/farmhands/weathervane.v3.schema.json `asset`),
  * so clicking another coin replaces the current selection instead of appending a second row.
  */
 export function applyBasketCoinToggle(
@@ -945,12 +956,17 @@ export function HireWorkspace({
   );
   const tdPlan = activePlan && activePlan.settings.farmhand === "trench-digger" ? activePlan.settings : null;
   const wvPlan =
-    activePlan && activePlan.settings.farmhand === "weathervane" && activePlan.settings.schemaVersion === "2"
+    activePlan &&
+    activePlan.settings.farmhand === "weathervane" &&
+    (activePlan.settings.schemaVersion === "2" || activePlan.settings.schemaVersion === "3")
       ? activePlan.settings
       : null;
   const tdPlanExit: TrenchDiggerExit =
     (tdPlan && "exit" in tdPlan ? tdPlan.exit : undefined) ?? TRENCH_DIGGER_DEFAULT_EXIT;
   const wvPlanOnPark = wvPlan?.onPark ?? "hold";
+  const wvPlanExitBeforeExpiry = Boolean(
+    wvPlan && wvPlan.schemaVersion === "3" && wvPlan.exitBeforeExpiry === true,
+  );
 
   const validationIssues = useMemo(
     () => validateHireSettings(draft, { chainId: config.id, stableDecimals }),
@@ -1665,7 +1681,9 @@ export function HireWorkspace({
                           : "Major-news pause is off.",
                     }}
                     howItEnds={{
-                      value: planView.howItEndsLine,
+                      value: planView.finalDayExitLine
+                        ? `${planView.howItEndsLine} ${planView.finalDayExitLine}`
+                        : planView.howItEndsLine,
                       detail:
                         planView.howItEndsLine === planView.endDateLine
                           ? undefined
@@ -1745,6 +1763,13 @@ export function HireWorkspace({
                           {wvPlanOnPark === "exit-to-cash" ? "Move to cash" : "Hold and pause"}
                         </span>
                       </div>
+                      {wvPlanExitBeforeExpiry && planView.finalDayExitLine && (
+                        <div className="hire-rule-row is-accent" role="listitem">
+                          <strong>Final day rule</strong>
+                          <span className="small muted">{planView.finalDayExitLine}</span>
+                          <span className="badge badge-info">24h before end</span>
+                        </div>
+                      )}
                     </div>
                   ) : null}
                 </>
@@ -2098,7 +2123,7 @@ export function HireWorkspace({
                   {draft.farmhand === "trench-digger"
                     ? `${draft.expiryDays} days · ${isTakeProfitSelected ? "Adds sell permit" : "Buy permission only"}`
                     : draft.farmhand === "weathervane"
-                      ? `${draft.expiryDays} days · ${draft.lossParkPct}% loss stop`
+                      ? `${draft.expiryDays} days · ${draft.lossParkPct}% loss stop${draft.exitBeforeExpiry ? " · Final-day exit" : ""}`
                       : `${draft.expiryDays} days`}
                 </span>
               </legend>
@@ -2237,63 +2262,87 @@ export function HireWorkspace({
                     </div>
                   </div>
                 ) : draft.farmhand === "weathervane" ? (
-                  <div className="hire-ending-grid" role="group" aria-label="Weathervane loss-stop outcome">
-                    {(() => {
-                      const wvEndingSymbols =
-                        planView?.farmhand === "weathervane"
-                          ? planView.assets.map((entry) => entry.assetSymbol)
-                          : draft.basket.length > 0
-                            ? draft.basket.map((row) => row.symbol)
-                            : [primaryAssetSymbol];
-                      return (
-                        <>
-                          <button
-                            type="button"
-                            className={`hire-ending-card hire-ending-select ${draft.onPark === "hold" ? "is-selected" : ""}`}
-                            aria-pressed={draft.onPark === "hold"}
-                            onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "hold" }))}
-                          >
-                            <div className="hire-preset-card-head">
-                              <strong>Hold your tokens and pause</strong>
-                              <span className="badge badge-info">Default</span>
-                            </div>
-                            {wvEndingSymbols.map((symbol) => (
-                              <p key={`hold-${symbol}`} className="small muted">
-                                {renderPlanCatalogLine("plan-exit-on-park-hold", [
-                                  { key: "farmhand", kind: "name", value: "weathervane" },
-                                  { key: "asset", kind: "symbol", value: symbol },
-                                ])}
-                              </p>
-                            ))}
-                          </button>
+                  <>
+                    <div className="hire-ending-grid" role="group" aria-label="Weathervane loss-stop outcome">
+                      {(() => {
+                        const wvEndingSymbols =
+                          planView?.farmhand === "weathervane"
+                            ? planView.assets.map((entry) => entry.assetSymbol)
+                            : draft.basket.length > 0
+                              ? draft.basket.map((row) => row.symbol)
+                              : [primaryAssetSymbol];
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              className={`hire-ending-card hire-ending-select ${draft.onPark === "hold" ? "is-selected" : ""}`}
+                              aria-pressed={draft.onPark === "hold"}
+                              onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "hold" }))}
+                            >
+                              <div className="hire-preset-card-head">
+                                <strong>Hold your tokens and pause</strong>
+                                <span className="badge badge-info">Default</span>
+                              </div>
+                              {wvEndingSymbols.map((symbol) => (
+                                <p key={`hold-${symbol}`} className="small muted">
+                                  {renderPlanCatalogLine("plan-exit-on-park-hold", [
+                                    { key: "farmhand", kind: "name", value: "weathervane" },
+                                    { key: "asset", kind: "symbol", value: symbol },
+                                  ])}
+                                </p>
+                              ))}
+                            </button>
 
-                          <button
-                            type="button"
-                            className={`hire-ending-card hire-ending-select ${draft.onPark === "exit-to-cash" ? "is-selected" : ""}`}
-                            aria-pressed={draft.onPark === "exit-to-cash"}
-                            onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "exit-to-cash" }))}
-                          >
-                            <div className="hire-preset-card-head">
-                              <strong>Move back to cash, then stop</strong>
-                              <span className="badge">Exit sale</span>
-                            </div>
-                            {wvEndingSymbols.map((symbol) => (
-                              <p key={`cash-${symbol}`} className="small muted">
-                                {renderPlanCatalogLine("plan-exit-on-park-cash", [
-                                  { key: "farmhand", kind: "name", value: "weathervane" },
-                                  { key: "asset", kind: "symbol", value: symbol },
-                                  { key: "stable", kind: "symbol", value: draft.stableSymbol },
-                                ])}
-                              </p>
-                            ))}
-                          </button>
-                        </>
-                      );
-                    })()}
-                  </div>
+                            <button
+                              type="button"
+                              className={`hire-ending-card hire-ending-select ${draft.onPark === "exit-to-cash" ? "is-selected" : ""}`}
+                              aria-pressed={draft.onPark === "exit-to-cash"}
+                              onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "exit-to-cash" }))}
+                            >
+                              <div className="hire-preset-card-head">
+                                <strong>Move back to cash, then stop</strong>
+                                <span className="badge">Exit sale</span>
+                              </div>
+                              {wvEndingSymbols.map((symbol) => (
+                                <p key={`cash-${symbol}`} className="small muted">
+                                  {renderPlanCatalogLine("plan-exit-on-park-cash", [
+                                    { key: "farmhand", kind: "name", value: "weathervane" },
+                                    { key: "asset", kind: "symbol", value: symbol },
+                                    { key: "stable", kind: "symbol", value: draft.stableSymbol },
+                                  ])}
+                                </p>
+                              ))}
+                            </button>
+                          </>
+                        );
+                      })()}
+                    </div>
+                    <label className="flow-check hire-news-gate-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.exitBeforeExpiry)}
+                        onChange={(e) =>
+                          onDraftChange((prev) => ({ ...prev, exitBeforeExpiry: e.target.checked }))
+                        }
+                      />
+                      <span>
+                        <strong>Sell back to cash before the plan ends</strong>
+                        <small className="muted">
+                          {" "}
+                          Sells back to {draft.stableSymbol} in the final 24 hours before the plan ends, leaving time for execution. Off by default to keep ordinary trend trading.
+                        </small>
+                      </span>
+                    </label>
+                  </>
                 ) : null}
 
-                {planView && <p className="small muted">{planView.endDateLine}</p>}
+                {planView && (
+                  <p className="small muted">
+                    {planView.finalDayExitLine
+                      ? `${planView.finalDayExitLine} ${planView.endDateLine}`
+                      : planView.endDateLine}
+                  </p>
+                )}
               </div>
             </fieldset>
 
@@ -2334,8 +2383,8 @@ export function HireWorkspace({
                           ? `Buy ${tdPlan.buySize} ${planView.stableSymbol} on dips across ${planView.assetListLabel}, up to ${tdPlan.maxBuysPerDay} buys per asset a day. ${planView.howItEndsLine}`
                           : `Buy ${tdPlan.buySize} ${planView.stableSymbol} of ${planView.assetSymbol} on dips, up to ${tdPlan.maxBuysPerDay} buys a day. ${planView.howItEndsLine}`
                         : planView.assets.length > 1
-                          ? `Hold up to ${wvPlan!.riskOnSharePct}% across ${planView.assetListLabel} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}`
-                          : `Hold up to ${wvPlan!.riskOnSharePct}% ${planView.assetSymbol} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}`}
+                          ? `Hold up to ${wvPlan!.riskOnSharePct}% across ${planView.assetListLabel} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}${planView.finalDayExitLine ? ` ${planView.finalDayExitLine}` : ""}`
+                          : `Hold up to ${wvPlan!.riskOnSharePct}% ${planView.assetSymbol} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}${planView.finalDayExitLine ? ` ${planView.finalDayExitLine}` : ""}`}
                     </p>
                     <p className="hire-contract-totals">
                       <Icon name="shield" />{" "}
@@ -2980,7 +3029,10 @@ export function HireWorkspace({
                   <div className="card-head">
                     <div>
                       <span className="eyebrow">
-                        PUBLIC ON-CHAIN SETTINGS · {settingsBundle?.schemaId ?? "FFS1"}
+                        PUBLIC ON-CHAIN SETTINGS ·{" "}
+                        {activePlan
+                          ? `${activePlan.settings.farmhand}.v${activePlan.settings.schemaVersion}`
+                          : settingsBundle?.schemaId ?? "FFS1"}
                       </span>
                       <h3>Canonical settings payload and FFS1 suffix</h3>
                     </div>
@@ -3056,6 +3108,19 @@ export function HireWorkspace({
                           ] as [string, ReactNode][])
                         : []),
                       ["Combined limits", review?.limitsStatement ?? planView?.limitsStatement ?? customTotals.sentence],
+                      ...(wvPlan || settingsBundle?.payload.farmhand === "weathervane"
+                        ? ([
+                            [
+                              "Final day rule",
+                              (wvPlan
+                                ? wvPlanExitBeforeExpiry
+                                : settingsBundle?.payload.farmhand === "weathervane" &&
+                                  settingsBundle.payload.exitBeforeExpiry === true)
+                                ? `Sell back to ${planView?.stableSymbol ?? draft.stableSymbol} 24 hours before the plan ends · exitBeforeExpiry: true`
+                                : "Off · ordinary trend trading",
+                            ],
+                          ] as [string, ReactNode][])
+                        : []),
                       [
                         "Slippage limit",
                         (() => {
@@ -3200,6 +3265,14 @@ export function HireWorkspace({
                     ["Signer", account ? <AddressText key="s" address={account} full /> : "Not connected"],
                     ["Vault", <AddressText key="v" config={config} address={state.address} full />],
                     ["Plan", farmhandLabel],
+                    ...(wvPlanExitBeforeExpiry
+                      ? ([
+                          [
+                            "Final day rule",
+                            `Sell back to ${planView?.stableSymbol ?? draft.stableSymbol} 24 hours before the plan ends`,
+                          ],
+                        ] as [string, ReactNode][])
+                      : []),
                     [
                       "Permissions",
                       planView

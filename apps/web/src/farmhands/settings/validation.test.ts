@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import snapshot from "../../../../../schemas/farmhands/settings-snapshot.json";
 import {
   DEFAULT_MAX_SLIPPAGE_BPS, effectiveMaxSlippageBps, hireCadenceIssue, MAX_SLIPPAGE_BPS, readFarmhandSettings, sanitizeFarmhandNotes,
-  settingsBasket, TRENCH_DIGGER_DEFAULTS, withMaxSlippageBps, type FarmhandSettings, type SettingsPermitContext,
+  settingsBasket, settingsForNewHire, TRENCH_DIGGER_DEFAULTS, withMaxSlippageBps, type FarmhandSettings, type SettingsPermitContext,
 } from "./validation";
 
 const root = new URL("../../../../../", import.meta.url);
@@ -194,5 +194,18 @@ describe("price check optional", () => {
     expect(effectiveMaxSlippageBps(v1)).toBe(DEFAULT_MAX_SLIPPAGE_BPS);
     expect(() => withMaxSlippageBps(v1, 100)).toThrow();
     expect(readFarmhandSettings({ ...v1, maxSlippageBps: 100 })).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
+  });
+
+  it("upgrades weathervane.v2 to weathervane.v3 on new hires and preserves v3 exitBeforeExpiry", () => {
+    const v2 = fixtureFiles("weathervane.v2", "valid")[0].json as FarmhandSettings;
+    const upgraded = settingsForNewHire(v2);
+    expect(upgraded).toMatchObject({ farmhand: "weathervane", schemaVersion: "3" });
+    expect("exitBeforeExpiry" in upgraded).toBe(false);
+    expect(readFarmhandSettings(upgraded)).toMatchObject({ ok: true });
+
+    const v3Exit = fixtureFiles("weathervane.v3", "valid").find((f) => f.file === "exit-before-expiry.json")!.json as FarmhandSettings;
+    const kept = settingsForNewHire(v3Exit);
+    expect(kept).toMatchObject({ farmhand: "weathervane", schemaVersion: "3", exitBeforeExpiry: true });
+    expect(readFarmhandSettings(kept)).toMatchObject({ ok: true });
   });
 });
