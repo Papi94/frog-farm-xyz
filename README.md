@@ -6,6 +6,8 @@ Your tokens stay in your own vault contract. An agent can make only the trades y
 Bring your own agent, such as Claude Code or OpenCode, or hire a Farmhand, a trading agent that Frog Farm runs.
 Live on Hedera testnet and Base Sepolia. Test tokens have no real value. Agents can lose money, and your vault limits how much.
 
+**For developers:** a per-user vault with scoped operator grants. Each grant binds one operator address to one adapter, one input and output token, allowlisted route hashes, a per-trade cap, a lifetime budget, a fixed-window rate limit and an expiry. `execute` enforces all of it and, by default, sets `minOut` to at least the Chainlink value less a per-token spread in bps.
+
 **Try it at [frogfarm.xyz](https://frogfarm.xyz):**
 
 1. Open [frogfarm.xyz](https://frogfarm.xyz) and connect your wallet on Hedera testnet. If the wallet is empty, Frog Farm offers free test funds.
@@ -33,15 +35,15 @@ Demo video: VIDEO_LINK_TBD
 
 ### Hedera testnet
 
-All transactions below succeeded. Each was checked on the Hedera mirror node, and the trade amounts and reasons come from the [indexer](https://indexer-hedera.frogfarm.xyz/v1/vaults/0xeA9B64646F18E6fe5970A294Cd92A988E452Fa57/activity). tUSDC has 6 decimals and tWBTC 8.
+All transactions below succeeded. Each was checked on the Hedera mirror node and over JSON-RPC. The trade amounts and reasons come from our indexer: raw data for vault [`0xeA9B…Fa57`](https://indexer-hedera.frogfarm.xyz/v1/vaults/0xeA9B64646F18E6fe5970A294Cd92A988E452Fa57/activity) and vault [`0x0e68…f74a`](https://indexer-hedera.frogfarm.xyz/v1/vaults/0x0e68d916d13aca69f8138c1f234716a6a8a5f74a/activity). tUSDC has 6 decimals and tWBTC 8. Each vault link in the table opens the vault in the app, no wallet needed.
 
 | What | Agent | Decision | Transaction |
 | --- | --- | --- | --- |
-| Pairing: the owner signs grant 8 for a bring-your-own agent, 10 tUSDC per trade, 30 total, 2 trades per 6 hours. The same transaction revoked grants 6 and 7. | DeepSeek V4.1 Flash through OpenCode, using only the hosted skill and the local MCP | | [`0xb4fb6d…6017`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0xb4fb6dae2d35d2e2cb232183224a906951c815c1565f85ca2a358dce82906017) |
-| Buy: 10 tUSDC for 0.00020016 tWBTC, floor 0.00019715 | DeepSeek agent | Its own buy signal. No signed report, because the report intake had no DNS record yet. | [`0x314e3e…aa90`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x314e3eb3cc57536d00005ba48c6a5bdaf4f4eb06503d3221c5baef1ce17aca90) |
-| Buy: 10 tUSDC for 0.00020252 tWBTC, floor 0.00019947 | DeepSeek agent | `byo-buy-signal` at $49,116.74. Signed `decision.v2` and `execution-context.v2` reports, provider `external` | [`0xa91561…c734`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0xa9156155582efea0a99808f3802abf7dbd032afcf96618a5f0cbe141e195c734) |
-| Sell: 0.00198275 tWBTC for 99.01 tUSDC, floor 97.52 | Weathervane, vault [`0x0e68…f74a`](https://indexer-hedera.frogfarm.xyz/v1/vaults/0x0e68d916d13aca69f8138c1f234716a6a8a5f74a/activity) | `trend-off`: the daily close of $52,752.73 was 26.04 percent below its 50-day average of $71,332.29. Signed `decision.v2` and `execution-context.v2` reports, provider `rules` | [`0x38e12c…a64b`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x38e12c3d968230224656fce121368b891deb693e7594f1e7008d7d84c22ca64b) |
-| Buy: 50 tUSDC for 0.00100173 tWBTC, floor 0.00098664 | Trench Digger, vault `0xeA9B…Fa57` | `below-high`: $49,814.11 was 19.81 percent below the 7-day high of $62,122.55, against an 8 percent trigger. Signed `decision.v2` and `execution-context.v2` reports, provider `rules` | [`0x412002…c818`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818) |
+| Pairing: the owner signs grant 8 for a bring-your-own agent, 10 tUSDC per trade, 30 total, 2 trades per 6 hours. The same transaction revoked grants 6 and 7. | DeepSeek V4.1 Flash through OpenCode, using only the hosted skill and the local MCP, vault [`0xeA9B…Fa57`](https://frogfarm.xyz/vault/?vault=0xeA9B64646F18E6fe5970A294Cd92A988E452Fa57) | | [`0xb4fb6d…6017`](https://hashscan.io/testnet/transaction/0xb4fb6dae2d35d2e2cb232183224a906951c815c1565f85ca2a358dce82906017) |
+| Buy: 10 tUSDC for 0.00020016 tWBTC, floor 0.00019715 | DeepSeek agent | Its own buy signal. No signed report, because the report intake had no DNS record yet. | [`0x314e3e…aa90`](https://hashscan.io/testnet/transaction/0x314e3eb3cc57536d00005ba48c6a5bdaf4f4eb06503d3221c5baef1ce17aca90) |
+| Buy: 10 tUSDC for 0.00020252 tWBTC, floor 0.00019947 | DeepSeek agent | `byo-buy-signal` at $49,116.74. Signed `decision.v2` and `execution-context.v2` reports, provider `external` | [`0xa91561…c734`](https://hashscan.io/testnet/transaction/0xa9156155582efea0a99808f3802abf7dbd032afcf96618a5f0cbe141e195c734) |
+| Sell: 0.00198275 tWBTC for 99.01 tUSDC, floor 97.52 | Weathervane, vault [`0x0e68…f74a`](https://frogfarm.xyz/vault/?vault=0x0e68d916d13aca69f8138c1f234716a6a8a5f74a) | `trend-off`: the daily close of $52,752.73 was 26.04 percent below its 50-day average of $71,332.29. Signed `decision.v2` and `execution-context.v2` reports, provider `rules` | [`0x38e12c…a64b`](https://hashscan.io/testnet/transaction/0x38e12c3d968230224656fce121368b891deb693e7594f1e7008d7d84c22ca64b) |
+| Buy: 50 tUSDC for 0.00100173 tWBTC, floor 0.00098664 | Trench Digger, vault [`0xeA9B…Fa57`](https://frogfarm.xyz/vault/?vault=0xeA9B64646F18E6fe5970A294Cd92A988E452Fa57) | `below-high`: $49,814.11 was 19.81 percent below the 7-day high of $62,122.55, against an 8 percent trigger. Signed `decision.v2` and `execution-context.v2` reports, provider `rules` | [`0x412002…c818`](https://hashscan.io/testnet/transaction/0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818) |
 
 A scripted MetaMask driver signed the pairing as the testnet owner account. The Farmhand trades were decided by rules alone: their signed reports name the provider `rules`, and no model was asked. Trench Digger and the bring-your-own agent traded the same vault one after the other, not side by side, because the pairing replaced Trench Digger's grants with grant 8.
 
@@ -59,9 +61,13 @@ Not built: decision records on HCS, paying for data through x402, and ERC-8004 o
 
 On Hedera testnet, swaps go through the demo `OracleSwapAdapter` ([`contracts/src/demo`](contracts/src/demo)). Hedera testnet has no BTC liquidity we control, so the adapter fills from its own inventory of owner-minted test tokens at the Chainlink price less 0.5 percent. The vault's permission, rate limit and price checks are the same code as on Base Sepolia. Deployments: [`deploy/records/296`](deploy/records/296). Factory `0x6b78579c70ea83507a79FC7c8ca881c7aC19272F`, `OracleSwapAdapter` `0xcfe85927E3A426608A8a69B5e907aF6349E172Ee`, tUSDC `0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb`, tWBTC `0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1`, faucet `0xc55a74307c32ba9a4E23b7DAf75536bA09e306cf`.
 
+## Trust model
+
+<!-- TODO(trust-model): checked facts from staging-folder/scoping/VERIFICATION.md go here: audit status, testnets only, proxy and upgrade path, admin powers, pause, fees, and whether Frog Farm can move funds, each with an explorer link. -->
+
 ## Guardrails
 
-The vault contract enforces the first six, so they hold even if the agent, its operator key or our backend is compromised. Operators can act only through `execute`, on a typed adapter the owner enabled.
+The vault contract enforces the first five, including on the deployed testnet vaults, so they hold even if the agent, its operator key or our backend is compromised. The sixth is in the hardened contract on `main` and applies only to vaults from a factory deployed after it. Operators can act only through `execute`, on a typed adapter the owner enabled.
 
 - **Permissions.** Each grant binds one operator to one adapter, token pair, set of allowed route hashes, per-trade cap, total budget, expiry and rate limit, by default 4 trades per 6 hours. `execute` checks all of them ([`FrogVault.sol#L289-L320`](contracts/src/FrogVault.sol#L289-L320)); grants are created in [`#L378-L424`](contracts/src/FrogVault.sol#L378-L424) and the rate window is counted in [`#L465-L474`](contracts/src/FrogVault.sol#L465-L474). Only the input the swap actually used is charged to the budget.
 - **Route allowlist.** The vault accepts a route only if `keccak256(route)` is in the grant ([`FrogVault.sol#L308-L309`](contracts/src/FrogVault.sol#L308-L309)).
@@ -70,6 +76,34 @@ The vault contract enforces the first six, so they hold even if the agent, its o
 - **Revoke.** One owner transaction revokes grants for every later trade, including ones already proposed ([`FrogVault.sol#L241-L251`](contracts/src/FrogVault.sol#L241-L251)).
 - **Weakening ends grants.** In the contract on `main`, removing a token ends every grant that uses it. For a token with the price check on, so does turning the check off, changing its feed, or raising its spread or maximum feed age. The vault emits `TokenProtectionWeakened`. The deployed testnet vaults are older: there, a removed token blocks trades through `TokenNotAllowed` while it stays removed, and the other changes leave grants live.
 - **Owner signature.** Every permission, including one a bring-your-own agent asks for with a pairing or change link, takes the owner's own signature. This is a wallet step, not a contract check. Agents never hold owner keys.
+
+## Try to break it
+
+These calls simulate trades as the house operator `0x8959…d05b` against grant 1 on the Weathervane vault on Hedera testnet. Grant 1 lets that operator swap tUSDC for tWBTC, at most 100 tUSDC per trade, until 3 January 2027. `cast call` only simulates, so nothing is signed or sent. Each revert below was checked against the live vault on 5 December 2026.
+
+```sh
+RPC=https://testnet.hashio.io/api
+VAULT=0x0e68d916d13aca69f8138c1f234716a6a8a5f74a
+OP=0x8959eCE1CC5B6B330598141D82258E96c45Fd05b
+TUSDC=0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb
+TWBTC=0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1
+TWETH=0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7
+EXEC="execute(uint256,uint256,uint256,bytes,uint256)"
+
+# Over the per-trade cap, 100.000001 tUSDC: reverts with AmountAboveTradeLimit(), data 0xeeaec8a6
+cast call $VAULT "$EXEC" 1 100000001 0 $(cast concat-hex $TUSDC $TWBTC) 1900000000 --from $OP --rpc-url $RPC
+
+# A token the grant does not cover, tUSDC to tWETH: reverts with RouteNotAllowed(bytes32), data 0x09b88399…
+cast call $VAULT "$EXEC" 1 10000000 0 $(cast concat-hex $TUSDC $TWETH) 1900000000 --from $OP --rpc-url $RPC
+
+# Withdraw to the operator: reverts with OwnableUnauthorizedAccount(address), data 0x118cdaa7…
+cast call $VAULT "withdraw(address,address,uint256)" $TUSDC $OP 1 --from $OP --rpc-url $RPC
+
+# Control: 10 tUSDC through the granted route simulates without a revert and returns the tWBTC output
+cast call $VAULT "$EXEC(uint256)" 1 10000000 0 $(cast concat-hex $TUSDC $TWBTC) 1900000000 --from $OP --rpc-url $RPC
+```
+
+The rate limit is checked before the route, so if grant 1 has used its 4 trades in the current 6-hour window, the second call reverts with `RateLimited(uint256)` instead.
 
 ## How the agents decide
 
@@ -94,9 +128,24 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 
 An owner can point their own agent, such as Claude Code, Codex or OpenCode, at a vault. The agent reads a hosted skill, [`SKILL.md`](https://frogfarm.xyz/agents/v1/0.1.0/SKILL.md), with its source in [`apps/web/public/agents/v1/0.1.0`](apps/web/public/agents/v1/0.1.0/SKILL.md) and the chain manifest at [`/agents/v1/manifest.json`](https://frogfarm.xyz/agents/v1/manifest.json). It runs `frogfarm-agent`, a single Go binary that is both a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
 
-The binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and send reports. `propose_permission` returns a pairing link for a first permission, or a link to change or revoke one, which the owner opens and signs in their own wallet. The agent holds its own operator key, which can trade only inside that permission, and a separate reporter key. Agent proposals, pairing and the inbox are live at [frogfarm.xyz](https://frogfarm.xyz).
+The binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and send reports. `propose_permission` returns a pairing link for a first permission, or a link to change or revoke one, which the owner opens and signs in their own wallet. The agent holds its own operator key, which can trade only inside that permission, and a separate reporter key. Permission proposals, pairing and the inbox are live at [frogfarm.xyz](https://frogfarm.xyz).
 
 The Hedera proof above was run with an agent binary built from commit `aad4074`. A scripted MetaMask driver signed the pairing link as the testnet owner, on a preview build of the web app.
+
+**Signed release.** The agent manifest at [frogfarm.xyz/agents/v1/](https://frogfarm.xyz/agents/v1/manifest.json) pins the source commit, the build command and each binary's SHA-256, and is signed with an ssh-ed25519 release key. The key's fingerprint is:
+
+```
+SHA256:YASAMx3dGjRUAvLzgatl/biIef35xokJ1k5nQMQwXcQ
+```
+
+To verify, check that the fingerprint in the output matches the one above, which is published here so it does not depend on the site alone:
+
+```sh
+curl -fsSO https://frogfarm.xyz/agents/v1/manifest.json
+curl -fsSO https://frogfarm.xyz/agents/v1/manifest.json.sig
+curl -fsSO https://frogfarm.xyz/agents/v1/allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I frogfarm-agent-release-testnet -n frogfarm-agent-manifest -s manifest.json.sig < manifest.json
+```
 
 ## Uniswap integration
 
