@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import { getChainConfig } from "@/config/chains";
-import { isSignedByoRelease } from "@/config/repo";
+import { BYO_RELEASE_SIGNED, isSignedByoRelease, type ByoManifestReleaseShape } from "@/config/repo";
 import type { ActivityItem, GrantView, VaultState } from "./chainReads";
 import {
   BLUE_CHIP_AVAILABILITY,
@@ -277,52 +279,66 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
     expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
 
-    // Served manifest is UNSIGNED with commit=null: BYO stays honest about pairing & practice mode only.
-    expect(isSignedByoRelease()).toBe(false);
-    expect(isSignedByoRelease({ signatureStatus: "SIGNED", binary: { source: { commit: "abc1234" } } })).toBe(true);
-    expect(isSignedByoRelease({ signatureStatus: "SIGNED", binary: { source: { commit: null } } })).toBe(false);
+    // Real served manifest.json is signed (exact lowercase per SKILL.md §6.6) with a pinned build commit.
+    const realManifest = JSON.parse(
+      readFileSync(path.resolve(__dirname, "../../public/agents/v1/manifest.json"), "utf8"),
+    ) as ByoManifestReleaseShape;
+    expect(realManifest.signatureStatus).toBe("signed");
+    expect(isSignedByoRelease(realManifest)).toBe(true);
+    expect(BYO_RELEASE_SIGNED).toBe(true);
+    expect(isSignedByoRelease()).toBe(true);
+    // Rejects uppercase "SIGNED", missing commit, or "UNSIGNED" manifests so unsigned builds stay on practice copy.
+    expect(isSignedByoRelease({ signatureStatus: "SIGNED", binary: { source: { commit: "abc1234" } } })).toBe(false);
+    expect(isSignedByoRelease({ signatureStatus: "signed", binary: { source: { commit: null } } })).toBe(false);
     expect(isSignedByoRelease({ signatureStatus: "UNSIGNED", binary: { source: { commit: "abc1234" } } })).toBe(false);
+    expect(isSignedByoRelease({ signatureStatus: "UNSIGNED", binary: { source: { commit: null } } })).toBe(false);
 
     expect(BYO_AVAILABILITY).toBe(
-      "Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.",
+      "Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign.",
     );
-    expect(byoAvailabilitySummary(true)).toBe(
-      "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.",
+    expect(byoAvailabilitySummary(false)).toBe(
+      "Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.",
     );
 
     const byoStatus = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Hedera testnet", 296);
-    expect(byoStatus.stageLabel).toBe("Practice on Hedera testnet");
-    expect(byoStatus.shortLabel).toBe("Practice on Hedera testnet");
+    expect(byoStatus.stageLabel).toBe("Pair on Hedera testnet");
+    expect(byoStatus.shortLabel).toBe("Ready on Hedera testnet");
     expect(byoStatus.ctaLabel).toBe("Connect your agent");
-    expect(byoStatus.badgeLabel).toBe("Practice on Hedera testnet");
+    expect(byoStatus.badgeLabel).toBe("Your own agent");
     expect(byoStatus.hireable).toBe(false);
 
-    // Base Sepolia is pairing/practice preview until signed; mainnets are Not deployed yet.
+    // Base Sepolia is live with the signed release; mainnets remain Not deployed yet.
     const byoBaseSepolia = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base Sepolia", 84532);
-    expect(byoBaseSepolia.stageLabel).toBe("Practice on Base Sepolia");
+    expect(byoBaseSepolia.stageLabel).toBe("Pair on Base Sepolia");
     expect(byoBaseSepolia.ctaLabel).toBe("Connect your agent");
-    expect(byoBaseSepolia.badgeLabel).toBe("Practice on Base Sepolia");
+    expect(byoBaseSepolia.badgeLabel).toBe("Your own agent");
 
     const byoMainnet = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base", 8453);
     expect(byoMainnet.stageLabel).toBe("Not deployed yet");
     expect(byoMainnet.shortLabel).toBe("Not deployed yet");
     expect(byoMainnet.badgeLabel).toBe("Not deployed yet");
 
-    expect(byoChainAvailability(296, "Hedera testnet").canPair).toBe(true);
-    expect(byoChainAvailability(84532, "Base Sepolia")).toMatchObject({
+    expect(byoChainAvailability(296, "Hedera testnet")).toMatchObject({
       status: "live",
       canPair: true,
-      liveTrading: false,
-      badgeLabel: "Practice on Base Sepolia",
-      detail: "Pairing and practice live on Base Sepolia. Live trading opens with the signed release.",
+      liveTrading: true,
+      badgeLabel: "Live on Hedera testnet",
+      detail: "Pairing, trading, and signed check-ins are live on Hedera testnet.",
     });
-    // Flips automatically to live trading copy once the manifest is signed with a pinned commit.
-    expect(byoChainAvailability(84532, "Base Sepolia", true)).toMatchObject({
+    expect(byoChainAvailability(84532, "Base Sepolia")).toMatchObject({
       status: "live",
       canPair: true,
       liveTrading: true,
       badgeLabel: "Live on Base Sepolia",
       detail: "Pairing, trading, and signed check-ins are live on Base Sepolia.",
+    });
+    // An unsigned manifest yields honest practice-only copy.
+    expect(byoChainAvailability(84532, "Base Sepolia", false)).toMatchObject({
+      status: "live",
+      canPair: true,
+      liveTrading: false,
+      badgeLabel: "Practice on Base Sepolia",
+      detail: "Pairing and practice live on Base Sepolia. Live trading opens with the signed release.",
     });
     expect(byoChainAvailability(8453, "Base")).toMatchObject({
       status: "not-deployed",

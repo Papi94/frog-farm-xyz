@@ -115,7 +115,7 @@ export function ByoPanel({
           <ByoBadge />
           <h2 id="byo-panel-title">Bring your own agent</h2>
           <p className="fh-showcase-lead">
-            Your money stays in your vault. Your agent runs only inside limits you sign on-chain.
+            Your money stays in your vault. Only your owner wallet can withdraw or change rules.
           </p>
           <p className="small muted">{BYO_AVAILABILITY}</p>
         </div>

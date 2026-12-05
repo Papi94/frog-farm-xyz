@@ -25,13 +25,12 @@ export interface ByoManifestReleaseShape {
 }
 
 /**
- * True only when the served agent manifest is signed AND pins a build commit.
- * Until a release is signed, BYO UI copy stays honest about pairing and practice mode only.
+ * True only when the served agent manifest has signatureStatus === "signed" (exact lowercase per SKILL.md §6.6)
+ * AND pins a non-empty build commit. Until signed, BYO UI copy stays honest about pairing and practice mode only.
  */
 export function isSignedByoRelease(data: ByoManifestReleaseShape = manifest): boolean {
-  const status = typeof data.signatureStatus === "string" ? data.signatureStatus.trim().toUpperCase() : "";
   const commit = typeof data.binary?.source?.commit === "string" ? data.binary.source.commit.trim() : "";
-  return status === "SIGNED" && commit.length > 0;
+  return data.signatureStatus === "signed" && commit.length > 0;
 }
 
 /** Single flag driven by the served manifest: flips BYO copy from practice preview to live trading once signed. */

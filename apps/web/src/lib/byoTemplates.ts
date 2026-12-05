@@ -94,8 +94,8 @@ export function buildByoQuickSteps(signed: boolean = BYO_RELEASE_SIGNED): readon
     signed
       ? {
           step: "3",
-          title: "Practice, then trade",
-          text: "Watch it in practice mode, then let it trade inside your limits.",
+          title: "Practice, then go live",
+          text: "Review dry-run ticks and signed check-ins, then trade live when you say so.",
         }
       : {
           step: "3",

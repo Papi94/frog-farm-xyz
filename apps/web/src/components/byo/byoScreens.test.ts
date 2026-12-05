@@ -94,7 +94,7 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).toContain("/art/custom-agent-farmhand.webp");
   });
 
-  it("renders simplified ByoPanel with 3 steps, prefilled prompt, GitHub REPO_URL links, manual setup disclosure, and honest unsigned status", () => {
+  it("renders simplified ByoPanel with 3 steps, prefilled prompt, GitHub REPO_URL links, manual setup disclosure, and live signed status", () => {
     const vault = byoVectors.vault as Address;
     const html = renderToStaticMarkup(createElement(ByoPanel, { vault, chainId: 296 }));
     const text = stripTags(html);
@@ -104,9 +104,9 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).not.toContain("money-tile-head");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("Bring your own agent");
-    expect(text).toContain("Practice on Hedera testnet");
-    expect(text).toContain("Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.");
-    expect(text).not.toContain("Pairing, trading, and signed check-ins active on testnet.");
+    expect(text).toContain("Live on Hedera testnet");
+    expect(text).toContain("Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign.");
+    expect(text).not.toContain("Live trading opens with the signed release.");
     expect(text).toContain("STEP 1 · PASTE ONE PROMPT");
     expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>Claude Code<\/button>/);
     expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>OpenCode<\/button>/);

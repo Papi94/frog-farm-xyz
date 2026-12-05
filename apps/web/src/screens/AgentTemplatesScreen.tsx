@@ -9,6 +9,7 @@ import { Icon } from "@/components/icons";
 import { Notice, PageHeading, Status } from "@/components/ui";
 import { getChainConfig, type ChainConfig } from "@/config/chains";
 import {
+  BYO_RELEASE_SIGNED,
   BYO_TEMPLATES_DIR_URL,
   BYO_TEMPLATES_README_URL,
   HOSTED_SKILL_PATH,
@@ -54,7 +55,11 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
       <PageHeading
         eyebrow="Bring your own agent"
         title="Set up your agent"
-        description="Paste one prompt into your agent, open the pairing link it builds, and review practice ticks."
+        description={
+          BYO_RELEASE_SIGNED
+            ? "Paste one prompt into your agent, open the pairing link it builds, and start in practice before going live."
+            : "Paste one prompt into your agent, open the pairing link it builds, and review practice ticks."
+        }
         actions={
           <div className="actions">
             <a href={HOSTED_SKILL_PATH} className="game-btn game-btn-gold" target="_blank" rel="noreferrer">

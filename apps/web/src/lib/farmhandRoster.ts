@@ -61,7 +61,7 @@ export const BYO_AVAILABILITY = byoAvailabilitySummary(BYO_RELEASE_SIGNED);
 
 export function byoAvailabilitySummary(signed: boolean = BYO_RELEASE_SIGNED): string {
   return signed
-    ? "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet."
+    ? "Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign."
     : "Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.";
 }
 

@@ -87,7 +87,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     // 3-step visual
     expect(text).toContain("Pair your agent");
     expect(text).toContain("Set its limits");
-    expect(text).toContain("Watch practice mode");
+    expect(text).toContain("Watch it trade");
 
     // Dedicated BYO character alongside ready-made Weathervane and Trench Digger
     expect(html).toContain("/art/custom-agent-farmhand.webp");
@@ -330,7 +330,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     const pairSubnavHtml = renderToStaticMarkup(createElement(AgentsSubnav, { active: "pair", vault: VAULT }));
     expect(stripTags(pairSubnavHtml)).toBe("Overview Set up Requests Ready-made");
 
-    // Hedera testnet (296): ONE BYO card, honest practice copy, under 350 visible words, 1 visible code block
+    // Hedera testnet (296): ONE BYO card, live signed manifest copy, under 350 visible words, 1 visible code block
     const hubHederaHtml = renderToStaticMarkup(
       createElement(AgentsHubView, {
         config: hedera,
@@ -343,15 +343,15 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect((hubHederaHtml.match(/class="fh-showcase-card byo-panel/g) ?? []).length).toBe(1);
     expect(hubHederaHtml).not.toContain("ff-agents-quick-tile");
     expect(hubHederaHtml).not.toContain("ff-metric-grid--2");
-    expect(hubHedera).toContain("Practice on Hedera testnet");
-    expect(hubHedera).toContain("Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.");
-    expect(hubHedera).not.toContain("Live on Hedera testnet");
+    expect(hubHedera).toContain("Live on Hedera testnet");
+    expect(hubHedera).toContain("Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign.");
+    expect(hubHedera).not.toContain("Live trading opens with the signed release.");
     expect(hubHedera).not.toContain("Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets.");
     const hubVisibleHtml = hubHederaHtml.replace(/<details\b[\s\S]*?<\/details>/g, "");
     expect((hubVisibleHtml.match(/<pre\b/g) ?? []).length).toBe(1);
     expect(stripTags(hubVisibleHtml).split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(350);
 
-    // Base Sepolia (84532): honest practice copy & Base Sepolia prefilled in prompt (flips to live once signed)
+    // Base Sepolia (84532): live signed manifest copy & Base Sepolia prefilled in prompt
     const hubSepolia = stripTags(
       renderToStaticMarkup(
         createElement(AgentsHubView, {
@@ -361,8 +361,8 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
         }),
       ),
     );
-    expect(hubSepolia).toContain("Practice on Base Sepolia");
-    expect(hubSepolia).not.toContain("Live on Base Sepolia");
+    expect(hubSepolia).toContain("Live on Base Sepolia");
+    expect(hubSepolia).not.toContain("Practice on Base Sepolia");
     expect(hubSepolia).toContain(
       `Read ${HOSTED_SKILL_URL} and set up a Frog Farm agent for my vault ${VAULT} on Base Sepolia.`,
     );
@@ -370,11 +370,10 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     const byoPanelSepolia = stripTags(
       renderToStaticMarkup(createElement(ByoPanel, { vault: VAULT, chainId: baseSepolia.id })),
     );
-    expect(byoPanelSepolia).toContain("Practice on Base Sepolia");
-    expect(byoPanelSepolia).not.toContain("Live on Base Sepolia");
-    expect(byoPanelSepolia).not.toContain("Live on Hedera");
+    expect(byoPanelSepolia).toContain("Live on Base Sepolia");
+    expect(byoPanelSepolia).not.toContain("Practice on Base Sepolia");
 
-    // Unsigned vs signed manifest helpers flip automatically when signed
+    // Unsigned vs signed manifest helpers flip cleanly between practice preview and live trading
     const unsignedNets = readManifestNetworks(false);
     expect(unsignedNets.find((n) => n.chainId === 296)?.note).toBe(
       "Pairing and practice live on testnet. Live trading opens with the signed release.",
@@ -384,7 +383,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       "Pairing, trading, and signed check-ins active on testnet.",
     );
     expect(buildByoQuickSteps(false)[2].title).toBe("Watch practice mode");
-    expect(buildByoQuickSteps(true)[2].title).toBe("Practice, then trade");
+    expect(buildByoQuickSteps(true)[2].title).toBe("Practice, then go live");
 
     // Base mainnet (8453): Not deployed yet across Hub, Set up, HomeHeroStage, and ByoPanel
     const hubMainnet = stripTags(
@@ -455,7 +454,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     expect(pairMainnetHtml).toContain('data-byo-state="not-deployed"');
     expect(stripTags(pairMainnetHtml)).toContain("Not deployed yet on Base.");
-    expect(stripTags(pairMainnetHtml)).toContain("Use Hedera testnet or Base Sepolia for pairing and practice.");
+    expect(stripTags(pairMainnetHtml)).toContain("Use Hedera testnet or Base Sepolia to pair and trade.");
     expect(stripTags(pairMainnetHtml)).not.toContain("Base Sepolia for pairing and simulation");
 
     const pairMainnetNonEmptyHtml = renderToStaticMarkup(
@@ -489,8 +488,11 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(pairSrc).toContain("BYO_NO_LIABILITY_PARTS.liability");
     expect(pairSrc).toContain("BYO_NO_LIABILITY_PARTS.action");
 
-    // Docs page mirrors the 3 steps, links to GitHub via REPO_URL, and verifies every linked path exists on disk
+    // Docs page mirrors the 3 steps for the signed release, links to GitHub via REPO_URL, and verifies every linked path exists on disk
     const byoDocRaw = readFileSync(path.join(REPO_ROOT, "apps/web/content/docs/bring-your-own-agent.md"), "utf8");
+    expect(byoDocRaw).toContain("Live on Hedera testnet and Base Sepolia.");
+    expect(byoDocRaw).toContain("verifies the signed release");
+    expect(byoDocRaw).not.toContain("Live trading opens with the signed release");
     expect(byoDocRaw).toContain(`${REPO_URL}/tree/main/examples/byo-agents`);
     expect(byoDocRaw).toContain(`${REPO_URL}/blob/main/examples/byo-agents/README.md`);
     expect(byoDocRaw).toContain(`${REPO_URL}/blob/main/${HOSTED_SKILL_REPO_PATH}`);
@@ -506,10 +508,10 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       "Not deployed yet",
     );
     expect(farmhandAvailabilityStatus(customProfile, undefined, baseSepolia.name, baseSepolia.id).badgeLabel).toBe(
-      "Practice on Base Sepolia",
+      "Your own agent",
     );
     expect(farmhandAvailabilityStatus(customProfile, undefined, hedera.name, hedera.id).badgeLabel).toBe(
-      "Practice on Hedera testnet",
+      "Your own agent",
     );
     const hireWorkspaceSrc = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/HireWorkspace.tsx"), "utf8");
     expect(hireWorkspaceSrc).not.toMatch(/item\.id === "custom"\s*\?\s*"Your own agent"/);
