@@ -136,6 +136,28 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(text).toContain(headlessCmdMatch![1].trim());
   });
 
+  it("shows the signed release key fingerprint from the real manifest and prints signed in the fine print", () => {
+    expect(manifest.signatureStatus).toBe("signed");
+    const fingerprint = manifest.releaseKey.fingerprint;
+    expect(fingerprint).toMatch(/^SHA256:\S+$/);
+
+    const html = renderToStaticMarkup(createElement(ByoPanel, { chainId: 296 }));
+    const text = stripTags(html);
+
+    expect(html).toContain('data-byo-release-key="signed"');
+    expect(html).toContain(`<code class="mono break">${fingerprint}</code>`);
+    expect(text).toContain(`Release key: ${fingerprint} . Your agent will ask you to check it matches.`);
+    expect(text).toContain("Copy key");
+    expect(text).toContain(`Manifest v${manifest.releaseVersion} · signed · Testnet only`);
+    expect(text).not.toContain("practice only");
+
+    // The BYO doc states the same fingerprint the manifest pins, with the instruction to compare.
+    const byoDoc = readFileSync(path.join(REPO_ROOT, "apps/web/content/docs/bring-your-own-agent.md"), "utf8");
+    expect(byoDoc).toContain(`Release key: \`${fingerprint}\`.`);
+    expect(byoDoc).toContain("Check it matches the one here and on **Agents, Set up**, and stop if it differs.");
+    expect(byoDoc).toContain("If the release ever shows as unsigned, your agent stays in practice mode.");
+  });
+
   it("matches the pinned skill's frogfarm-agent MCP and CLI commands and passes the active live chain ID into all snippets", () => {
     const installDoc = readFileSync(
       path.join(REPO_ROOT, "apps/web/public/agents/v1/0.1.0/references/install.md"),

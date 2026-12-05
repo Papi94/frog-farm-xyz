@@ -66,6 +66,7 @@ export function ByoPanel({
 }: ByoPanelProps) {
   const [host, setHost] = useState<ByoPromptHost>("claude-code");
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
 
   const meta = readManifestMeta();
   const resolvedChainName = chainName ?? getChainConfig(chainId)?.name ?? "Hedera testnet";
@@ -95,6 +96,17 @@ export function ByoPanel({
       await navigator.clipboard.writeText(prompt);
       setCopiedPrompt(true);
       setTimeout(() => setCopiedPrompt(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in restricted contexts.
+    }
+  };
+
+  const copyReleaseKey = async () => {
+    if (!meta.releaseKeyFingerprint || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(meta.releaseKeyFingerprint);
+      setCopiedKey(true);
+      setTimeout(() => setCopiedKey(false), 1500);
     } catch {
       // Clipboard access can be unavailable in restricted contexts.
     }
@@ -176,6 +188,16 @@ export function ByoPanel({
             </div>
           </div>
 
+          {meta.releaseKeyFingerprint && (
+            <p className="small muted" data-byo-release-key="signed">
+              Release key: <code className="mono break">{meta.releaseKeyFingerprint}</code>. Your agent will ask you to
+              check it matches.{" "}
+              <button type="button" className="text-link small" onClick={() => void copyReleaseKey()}>
+                <Icon name={copiedKey ? "check" : "copy"} /> {copiedKey ? "Copied" : "Copy key"}
+              </button>
+            </p>
+          )}
+
           <details className="game-fine-print">
             <summary>Manual setup, templates, and checksums</summary>
             <div className="game-fine-print-body stack">
@@ -231,7 +253,7 @@ export function ByoPanel({
               <p className="small muted mono break">SKILL.md SHA-256: {meta.skillSha256}</p>
               <p className="small muted mono break">AGENTS.md SHA-256: {meta.agentsSha256}</p>
               <p className="small muted">
-                Manifest v{meta.releaseVersion} · {meta.signatureStatus} · Testnet only
+                Manifest v{meta.releaseVersion} · {meta.isSignedRelease ? "signed" : "practice only"} · Testnet only
               </p>
             </div>
           </details>

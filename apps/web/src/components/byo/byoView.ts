@@ -744,8 +744,17 @@ export function formatByoBuildCommand(
   return buildTemplate.replace(/\s*GOOS=<os>\s+GOARCH=<arch>\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 
+/** Release key fingerprint from the served manifest, or null unless the release is signed. */
+function readReleaseKeyFingerprint(): string | null {
+  if (!BYO_RELEASE_SIGNED) return null;
+  const releaseKey = (manifest as { releaseKey?: { fingerprint?: unknown } | null }).releaseKey;
+  const fingerprint = typeof releaseKey?.fingerprint === "string" ? releaseKey.fingerprint.trim() : "";
+  return fingerprint.length > 0 ? fingerprint : null;
+}
+
 export function readManifestMeta() {
   return {
+    releaseKeyFingerprint: readReleaseKeyFingerprint(),
     releaseVersion: manifest.releaseVersion,
     binaryName: manifest.binary.name,
     buildCommand: formatByoBuildCommand(manifest.binary.source.build),
