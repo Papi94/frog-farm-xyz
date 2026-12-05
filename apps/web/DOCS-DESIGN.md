@@ -16,7 +16,7 @@ Core principles:
 
 ## 2. Information Architecture
 
-Nine plain guides under `/docs` with static export (`output: "export"`, `trailingSlash: true`):
+Ten plain guides under `/docs` with static export (`output: "export"`, `trailingSlash: true`):
 
 | Order | Group | Slug | Title | Embedded Viz |
 | --- | --- | --- | --- | --- |
@@ -27,8 +27,9 @@ Nine plain guides under `/docs` with static export (`output: "export"`, `trailin
 | 5 | How it works | `hiring-an-agent` | Permissions | `permission-card` |
 | 6 | How it works | `safety-and-price-check` | Protections and the price check | `price-check` |
 | 7 | How it works | `activity-and-results` | Activity and results | — |
-| 8 | Reference | `networks` | Networks and test funds | — |
-| 9 | Reference | `faq` | FAQ | `terms-table` |
+| 8 | How it works | `adapters` | Add a new way to trade | — |
+| 9 | Reference | `networks` | Networks and test funds | — |
+| 10 | Reference | `faq` | FAQ | `terms-table` |
 
 ### Shared Data Sources
 

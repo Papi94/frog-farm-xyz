@@ -1,7 +1,7 @@
 ---
 slug: faq
 title: FAQ
-eyebrow: Guide 9 of 9
+eyebrow: Guide 10 of 10
 summary: One plain term guide matching the app, plus straight answers on keys, permissions, risks, and networks.
 readTime: 3 min read
 art: pageIntro

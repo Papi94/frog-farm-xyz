@@ -1,7 +1,7 @@
 ---
 slug: what-frog-farm-is
 title: What Frog Farm is
-eyebrow: Guide 1 of 9
+eyebrow: Guide 1 of 10
 summary: A plain overview of your vault, your own agent or a Farmhand, on-chain permissions, and how a trade runs.
 readTime: 2 min read
 art: pageIntro

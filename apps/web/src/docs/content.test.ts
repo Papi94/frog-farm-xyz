@@ -28,9 +28,9 @@ const BANNED_METAPHORS_AND_RETIRED =
   /\bbarn\b|\bfield\b|\bfields\b|\bcrew\b|\bharvest\b|\bfence\b|\balmanac\b|work permit|work contract|stock the barn|field guide|tool shed|stop-work gate|plant a farm|crew and ledger|\bledger\b|\bmeadow\b|\bplot\b|price guard|scarecrow|\bpermit\b|\bpermits\b|Steady Buyer|Balancer|Pulse Reader|range order|liquidity band|accumulate toward 40%/i;
 
 describe("Docs content, unified vocabulary, and copy guardrails", () => {
-  it("loads all 9 live pages cleanly and embeds every registered visualization", () => {
+  it("loads all 10 live pages cleanly and embeds every registered visualization", () => {
     const chapters = loadAllLiveChapters();
-    expect(chapters.length).toBe(9);
+    expect(chapters.length).toBe(10);
     expect(chapters.length).toBe(LIVE_CHAPTERS.length);
     expect(chapters.map(({ slug }) => slug)).toEqual([
       "what-frog-farm-is",
@@ -40,6 +40,7 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
       "hiring-an-agent",
       "safety-and-price-check",
       "activity-and-results",
+      "adapters",
       "networks",
       "faq",
     ]);
@@ -170,7 +171,7 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     const intro = loadDocChapter("what-frog-farm-is")!;
     const vault = loadDocChapter("your-vault")!;
     expect(blocksToPlainText(intro.blocks).trimEnd()).toMatch(/Read Your vault to create and fund your vault before you connect an agent\.$/);
-    expect(vault.eyebrow).toBe("Guide 2 of 9");
+    expect(vault.eyebrow).toBe("Guide 2 of 10");
     expect(blocksToPlainText(vault.blocks).trimEnd()).toMatch(/Once your vault is funded, read Bring your own agent to connect your agent\.$/);
   });
 
