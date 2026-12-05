@@ -9,15 +9,22 @@ import { chainConfigs, getChainConfig, type ChainConfig } from "@/config/chains"
 import { configWarnings } from "@/config/env";
 import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
-import { dripConfig } from "@/lib/drip";
-import { faucetAddress } from "@/lib/faucet";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
+import { renderPlanCatalogLine } from "@/lib/reports/catalog";
+import {
+  isTestFundsAvailable,
+  isTestFundsDismissed,
+  markTestFundsDismissed,
+  shouldAutoOpenTestFundsModal,
+  useTestnetWalletFunds,
+} from "@/lib/walletFunds";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
 import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
 import { usePendingRequests } from "./PendingRequestsContext";
 import { SpotArt } from "./SpotArt";
+import { TestFundsModalView } from "./TestFundsModal";
 import { AddressText, Kv, Modal, Notice, Status } from "./ui";
 import { useWalletSessionContext } from "./WalletSessionContext";
 import { WalletSignInControl } from "./WalletSignInControl";
@@ -42,22 +49,6 @@ const ALWAYS_OPEN_ROUTES = new Set([
 /** True when a route stays reachable before connecting a wallet or on undeployed chains. */
 export function isAlwaysOpenRoute(route: string): boolean {
   return ALWAYS_OPEN_ROUTES.has(normalizeRoutePath(route));
-}
-
-/** Header shortcut to `/faucet`, rendered only on testnets with a configured drip API or faucet contract. */
-export function HeaderTestFundsLink({ config, active }: { config: ChainConfig; active: boolean }) {
-  if (!dripConfig(config) && !faucetAddress(config)) return null;
-  return (
-    <Link
-      href="/faucet"
-      className="game-btn game-btn-parchment game-btn-hud"
-      aria-current={active ? "page" : undefined}
-      title="Get testnet funds to try Frog Farm"
-    >
-      <Icon name="sprout" />
-      <span>Test funds</span>
-    </Link>
-  );
 }
 
 export interface PrimaryNavItem {
@@ -215,11 +206,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [search, setSearch] = useState(false);
   const [boundary, setBoundary] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [manualTestFundsScope, setManualTestFundsScope] = useState<string | null>(null);
+  const [dismissedTestFundsScopes, setDismissedTestFundsScopes] = useState<Record<string, boolean>>({});
   const [compact] = useLocalStorage("frogfarm:pref:compact");
   const [reduceMotion] = useLocalStorage("frogfarm:pref:motion");
   const { config, walletChainId, account, pickChain, selectedVault } = useFarm();
   const { isConnected } = useConnection();
   const { list, owned, checkingRemembered } = useFarmVaults();
+  const walletFunds = useTestnetWalletFunds(config, account);
   const { summary: requestsSummary } = usePendingRequests();
   const walletSession = useWalletSessionContext();
   const { mutate: switchChain } = useSwitchChain();
@@ -276,6 +271,49 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const closeSearch = useCallback(() => setSearch(false), [setSearch]);
   const closeShed = useCallback(() => setShedOpen(false), [setShedOpen]);
+
+  const testFundsScope = account && walletFunds.eligible ? `${config.id}:${account.toLowerCase()}` : null;
+  const testFundsDismissed = Boolean(
+    testFundsScope && (dismissedTestFundsScopes[testFundsScope] || isTestFundsDismissed(config.id, account)),
+  );
+  const testFundsAutoOpen =
+    !connectOpen &&
+    !walletOpen &&
+    !search &&
+    !boundary &&
+    shouldAutoOpenTestFundsModal({
+      config,
+      account,
+      evaluation: walletFunds.evaluation,
+      dismissed: testFundsDismissed,
+      route,
+    });
+  const testFundsOpen = Boolean(testFundsScope && (manualTestFundsScope === testFundsScope || testFundsAutoOpen));
+
+  const refetchWalletFunds = walletFunds.refetch;
+
+  const openTestFunds = useCallback(() => {
+    if (!testFundsScope) return;
+    setManualTestFundsScope(testFundsScope);
+    void refetchWalletFunds();
+  }, [testFundsScope, refetchWalletFunds]);
+
+  const closeTestFunds = useCallback(() => {
+    if (account && walletFunds.eligible) {
+      markTestFundsDismissed(config.id, account);
+    }
+    if (testFundsScope) {
+      setDismissedTestFundsScopes((prev) => (prev[testFundsScope] ? prev : { ...prev, [testFundsScope]: true }));
+    }
+    setManualTestFundsScope(null);
+  }, [account, config.id, testFundsScope, walletFunds.eligible]);
+
+  const handleTestFundsClaimed = useCallback(() => {
+    if (testFundsScope) {
+      setManualTestFundsScope(testFundsScope);
+    }
+    void refetchWalletFunds();
+  }, [testFundsScope, refetchWalletFunds]);
 
   const switchToChain = (id: number) => {
     pickChain(id);
@@ -338,10 +376,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="game-hud-right">
-          <HeaderTestFundsLink config={config} active={route === "/faucet"} />
           <ChainSignpost />
           <WalletSignInControl />
-          <WalletKeyring onOpenConnect={() => setConnectOpen(true)} />
+          <WalletKeyring onOpenConnect={() => setConnectOpen(true)} onOpenWallet={() => setWalletOpen(true)} />
           <button
             type="button"
             className="game-compass-btn"
@@ -549,7 +586,29 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {search && <ScreenSearch onClose={closeSearch} />}
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
+      {walletOpen && account && (
+        <WalletDetailsModal
+          onClose={() => setWalletOpen(false)}
+          onOpenTestFunds={() => {
+            setWalletOpen(false);
+            openTestFunds();
+          }}
+        />
+      )}
       {boundary && <FenceRulesModal onClose={() => setBoundary(false)} />}
+      {testFundsOpen && (
+        <TestFundsModalView
+          config={config}
+          account={account}
+          evaluation={walletFunds.evaluation}
+          nativeBalance={walletFunds.nativeBalance}
+          tokenBalances={walletFunds.tokenBalances}
+          checkingBalances={walletFunds.isFetching}
+          onRecheckBalances={() => void walletFunds.refetch()}
+          onClaimed={handleTestFundsClaimed}
+          onClose={closeTestFunds}
+        />
+      )}
     </div>
   );
 }
@@ -679,14 +738,50 @@ export function WalletDialogSessionSection({
   );
 }
 
-function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
-  const { account, config } = useFarm();
-  const { chainId } = useConnection();
-  const walletConfig = getChainConfig(chainId);
-  const { mutate: disconnect } = useDisconnect();
-  const { mutate: switchChain } = useSwitchChain();
-  const walletSession = useWalletSessionContext();
-  const [open, setOpen] = useState(false);
+/** Testnet-only faucet trigger inside the connected-wallet menu at the top right. Never renders on mainnets. */
+export function WalletDialogTestFundsSection({
+  config,
+  onOpenTestFunds,
+}: {
+  config: ChainConfig;
+  onOpenTestFunds: () => void;
+}) {
+  if (!isTestFundsAvailable(config)) return null;
+
+  const label = renderPlanCatalogLine("plan-test-funds-menu-label");
+  const detail = renderPlanCatalogLine("plan-test-funds-menu-detail", [
+    { key: "network", kind: "symbol", value: config.name },
+  ]);
+  const honesty = renderPlanCatalogLine("plan-test-funds-testnet-honesty");
+
+  return (
+    <div className="ff-signin-wallet-section" data-wallet-menu-test-funds="available">
+      <div className="ff-signin-wallet-head">
+        <strong>{label}</strong>
+        <Status label={honesty} kind="warning" />
+      </div>
+      <p className="small muted">{detail}</p>
+      <div className="actions">
+        <button
+          type="button"
+          className="game-btn game-btn-parchment game-btn-sm"
+          onClick={onOpenTestFunds}
+        >
+          <Icon name="sprout" /> {label}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function WalletKeyring({
+  onOpenConnect,
+  onOpenWallet,
+}: {
+  onOpenConnect: () => void;
+  onOpenWallet: () => void;
+}) {
+  const { account } = useFarm();
 
   if (!account) {
     return (
@@ -698,67 +793,90 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
   }
 
   return (
-    <>
-      <button type="button" className="game-btn game-btn-parchment game-btn-hud" onClick={() => setOpen(true)}>
-        <Icon name="wallet" />
-        <span className="mono">{shortAddress(account)}</span>
-      </button>
-      {open && (
-        <Modal
-          title="Your wallet"
-          onClose={() => setOpen(false)}
-          footer={
-            <>
-              <button
-                type="button"
-                className="game-btn game-btn-wood"
-                onClick={() => {
-                  disconnect();
-                  setOpen(false);
-                }}
-              >
-                Disconnect
-              </button>
-              <button type="button" className="game-btn game-btn-gold" onClick={() => setOpen(false)}>
-                Done
-              </button>
-            </>
-          }
-        >
-          <Kv
-            rows={[
-              ["Owner wallet", <AddressText key="a" config={config} address={account} />],
-              ["Viewing network", `${config.name} · chain ${config.id}`],
-              ["Wallet network", walletConfig ? `${walletConfig.name} · chain ${walletConfig.id}` : chainId ? `Chain ${chainId}` : "Unknown"],
-              ["Vault factory", config.factory ? "Live on this network" : "Not deployed yet"],
-              ["Connection", "Browser wallet"],
-            ]}
-          />
-          <WalletDialogSessionSection
-            state={walletSession.state}
-            onOpenSignIn={() => {
-              setOpen(false);
-              walletSession.openModal();
+    <button type="button" className="game-btn game-btn-parchment game-btn-hud" onClick={onOpenWallet}>
+      <Icon name="wallet" />
+      <span className="mono">{shortAddress(account)}</span>
+    </button>
+  );
+}
+
+/** Connected-wallet modal rendered at AppShell root so it stacks cleanly above the HUD and primary nav bar. */
+function WalletDetailsModal({
+  onClose,
+  onOpenTestFunds,
+}: {
+  onClose: () => void;
+  onOpenTestFunds: () => void;
+}) {
+  const { account, config } = useFarm();
+  const { chainId } = useConnection();
+  const walletConfig = getChainConfig(chainId);
+  const { mutate: disconnect } = useDisconnect();
+  const { mutate: switchChain } = useSwitchChain();
+  const walletSession = useWalletSessionContext();
+
+  if (!account) return null;
+
+  return (
+    <Modal
+      title="Your wallet"
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            className="game-btn game-btn-wood"
+            onClick={() => {
+              disconnect();
+              onClose();
             }}
-            onSignOut={(everywhere = false) => {
-              void walletSession.signOut(everywhere).catch(() => {});
-            }}
-          />
-          {config.factory && chainId !== config.id && (
-            <button
-              type="button"
-              className="game-btn game-btn-wood game-btn-sm"
-              onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
-            >
-              Switch wallet to {config.name}
-            </button>
-          )}
-          <Notice>
-            Only your wallet can withdraw tokens, allow tokens, set permissions, or stop a Farmhand.
-          </Notice>
-        </Modal>
-      )}
-    </>
+          >
+            Disconnect
+          </button>
+          <button type="button" className="game-btn game-btn-gold" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <Kv
+          rows={[
+            ["Owner wallet", <AddressText key="a" config={config} address={account} />],
+            ["Viewing network", `${config.name} · chain ${config.id}`],
+            ["Wallet network", walletConfig ? `${walletConfig.name} · chain ${walletConfig.id}` : chainId ? `Chain ${chainId}` : "Unknown"],
+            ["Vault factory", config.factory ? "Live on this network" : "Not deployed yet"],
+            ["Connection", "Browser wallet"],
+          ]}
+        />
+        <WalletDialogSessionSection
+          state={walletSession.state}
+          onOpenSignIn={() => {
+            onClose();
+            walletSession.openModal();
+          }}
+          onSignOut={(everywhere = false) => {
+            void walletSession.signOut(everywhere).catch(() => {});
+          }}
+        />
+        <WalletDialogTestFundsSection
+          config={config}
+          onOpenTestFunds={onOpenTestFunds}
+        />
+        {config.factory && chainId !== config.id && (
+          <button
+            type="button"
+            className="game-btn game-btn-wood game-btn-sm"
+            onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
+          >
+            Switch wallet to {config.name}
+          </button>
+        )}
+        <Notice>
+          Only your wallet can withdraw tokens, allow tokens, set permissions, or stop a Farmhand.
+        </Notice>
+      </div>
+    </Modal>
   );
 }
 

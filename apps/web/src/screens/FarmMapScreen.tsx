@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
 import { art, type ArtAsset } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
-import { FaucetCard } from "@/components/FaucetCard";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { ConnectWalletModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
@@ -32,7 +31,6 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
-import { dripConfig } from "@/lib/drip";
 import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
@@ -67,28 +65,6 @@ export function vaultHasFunds(state?: VaultState): boolean {
     state.tokens.some((t) => t.balance !== undefined && t.balance > 0n) ||
     (state.nativeBalance !== undefined && state.nativeBalance > 0n)
   );
-}
-
-export type HomeFaucetPlacement = "empty-inline" | "planted-card" | "none";
-
-/**
- * Decides where, if anywhere, Home mounts a single faucet card.
- * Guarantees at most one Home faucet card and hides it while the create-vault modal
- * is open (the modal shows its own low-gas prompt when needed).
- */
-export function homeFaucetPlacement(opts: {
-  isEmptyState: boolean;
-  isScanning: boolean;
-  plantOpen: boolean;
-  account?: Address;
-  listLength: number;
-  config: ChainConfig;
-}): HomeFaucetPlacement {
-  if (opts.plantOpen || opts.isScanning) return "none";
-  if (opts.isEmptyState) {
-    return opts.account || Boolean(dripConfig(opts.config)) ? "empty-inline" : "none";
-  }
-  return opts.account && opts.listLength > 0 ? "planted-card" : "none";
 }
 
 export function FarmMapScreen() {
@@ -140,14 +116,6 @@ export function FarmMapScreen() {
 
   const isScanning = Boolean(account && config.factory && list.length === 0 && (owned.isFetching || checkingRemembered) && !owned.error);
   const isEmptyState = !config.factory || !account || (list.length === 0 && !isScanning && !owned.error);
-  const faucetPlacement = homeFaucetPlacement({
-    isEmptyState,
-    isScanning,
-    plantOpen,
-    account,
-    listLength: list.length,
-    config,
-  });
 
   return (
     <div className="farm-home">
@@ -200,7 +168,6 @@ export function FarmMapScreen() {
           config={config}
           liveChains={liveChains}
           vault={selected?.vault ?? rememberedVault}
-          showFaucet={faucetPlacement === "empty-inline"}
           onConnect={() => setConnectOpen(true)}
           onPlant={() => setPlantOpen(true)}
           onSwitchLive={(chain) => {
@@ -265,7 +232,6 @@ export function FarmMapScreen() {
               </button>
             </div>
           </header>
-          {faucetPlacement === "planted-card" && <FaucetCard variant="card" />}
           {view === "list" ? (
             <div className="meadow-list-grid">
               {list.map((entry, index) => (
@@ -454,8 +420,6 @@ export function HomeHeroStage({
   config,
   liveChains,
   vault,
-  showFaucet,
-  faucetSlot,
   onConnect,
   onPlant,
   onSwitchLive,
@@ -464,8 +428,6 @@ export function HomeHeroStage({
   config: ChainConfig;
   liveChains: ChainConfig[];
   vault?: Address;
-  showFaucet?: boolean;
-  faucetSlot?: ReactNode;
   onConnect: () => void;
   onPlant: () => void;
   onFence?: () => void;
@@ -476,7 +438,6 @@ export function HomeHeroStage({
   const pairHref = vaultHref("/agents/pair", vault);
   const readyMadeHref = vaultHref("/farmhands", vault);
   const templatesHref = vaultHref("/agents/templates", vault);
-  const shouldShowFaucet = Boolean(showFaucet);
 
   const heading = "Bring your own agent";
 
@@ -507,7 +468,7 @@ export function HomeHeroStage({
           />
         </figure>
 
-        {/* Center: Stitched parchment signpost leading with Bring your own agent */}
+        {/* Center: Stitched parchment signpost leading with Connect wallet first and BYO agent paths open */}
         <div className="meadow-signpost ff-home-signpost">
           <div className="meadow-signpost-ribbon">
             <span className={`game-chain-dot ${hasFactory ? "is-live" : "is-pending"}`} aria-hidden="true" />
@@ -523,48 +484,81 @@ export function HomeHeroStage({
           <p className="meadow-signpost-lead">{lead}</p>
 
           <div className="meadow-primary-actions">
-            {byo.canPair ? (
-              <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
-                <Icon name="permit" /> {byo.ctaLabel}
-              </Link>
-            ) : liveChains[0] ? (
-              <button
-                type="button"
-                className="game-btn game-btn-gold game-btn-hero"
-                onClick={() => onSwitchLive(liveChains[0])}
-              >
-                <Icon name="permit" /> Use {liveChains[0].name}
-              </button>
+            {hasFactory && !account ? (
+              <>
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold game-btn-hero"
+                  onClick={onConnect}
+                >
+                  <Icon name="wallet" /> Connect wallet
+                </button>
+                {byo.canPair ? (
+                  <Link href={pairHref} className="game-btn game-btn-wood">
+                    <Icon name="permit" /> {byo.ctaLabel}
+                  </Link>
+                ) : (
+                  <Link href={readyMadeHref} className="game-btn game-btn-wood">
+                    <Icon name="farmer" /> Try a ready-made agent
+                  </Link>
+                )}
+              </>
             ) : (
-              <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+              <>
+                {byo.canPair ? (
+                  <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
+                    <Icon name="permit" /> {byo.ctaLabel}
+                  </Link>
+                ) : liveChains[0] ? (
+                  <button
+                    type="button"
+                    className="game-btn game-btn-gold game-btn-hero"
+                    onClick={() => onSwitchLive(liveChains[0])}
+                  >
+                    <Icon name="permit" /> Use {liveChains[0].name}
+                  </button>
+                ) : (
+                  <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+                )}
+                <Link href={readyMadeHref} className="game-btn game-btn-wood">
+                  <Icon name="farmer" /> Try a ready-made agent
+                </Link>
+              </>
             )}
-            <Link href={readyMadeHref} className="game-btn game-btn-wood">
-              <Icon name="farmer" /> Try a ready-made agent
-            </Link>
           </div>
 
           <div className="ff-home-subactions">
             {!hasFactory ? (
-              liveChains.map((chain) => (
-                <button
-                  key={chain.id}
-                  type="button"
-                  className="text-link small"
-                  onClick={() => onSwitchLive(chain)}
-                >
-                  Use {chain.name}
-                </button>
-              ))
+              <>
+                {liveChains.map((chain) => (
+                  <button
+                    key={chain.id}
+                    type="button"
+                    className="text-link small"
+                    onClick={() => onSwitchLive(chain)}
+                  >
+                    Use {chain.name}
+                  </button>
+                ))}
+                <span className="ff-home-dot" aria-hidden="true">·</span>
+              </>
             ) : !account ? (
-              <button type="button" className="text-link small" onClick={onConnect}>
-                Connect wallet
-              </button>
+              byo.canPair ? (
+                <>
+                  <Link href={readyMadeHref} className="text-link small">
+                    Try a ready-made agent
+                  </Link>
+                  <span className="ff-home-dot" aria-hidden="true">·</span>
+                </>
+              ) : null
             ) : (
-              <button type="button" className="text-link small" onClick={onPlant}>
-                Create your first vault
-              </button>
+              <>
+                <button type="button" className="text-link small" onClick={onPlant}>
+                  Create your first vault
+                </button>
+                <span className="ff-home-dot" aria-hidden="true">·</span>
+              </>
             )}
-            <span className="ff-home-dot" aria-hidden="true">·</span>
             <Link href={templatesHref} className="text-link small">
               Browse starter templates
             </Link>
@@ -585,8 +579,6 @@ export function HomeHeroStage({
               </li>
             ))}
           </ol>
-
-          {shouldShowFaucet && (faucetSlot ?? <FaucetCard variant="inline" />)}
 
           <TrustStrip vault={vault} compact />
         </div>

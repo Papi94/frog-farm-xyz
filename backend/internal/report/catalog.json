@@ -1952,6 +1952,122 @@
       "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed check.",
       "fields": []
     },
+    "plan-test-funds-base-gas-note": {
+      "group": "plan",
+      "template": "Test ETH for network fees comes from a public Base Sepolia faucet. Once you have test ETH, claim tUSDC and tWBTC below.",
+      "fields": []
+    },
+    "plan-test-funds-checking": {
+      "group": "plan",
+      "template": "Checking wallet balances on {network}.",
+      "fields": [
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-test-funds-close": {
+      "group": "plan",
+      "template": "Not now",
+      "fields": []
+    },
+    "plan-test-funds-hedera-note": {
+      "group": "plan",
+      "template": "The testnet drip sends HBAR, tUSDC, and tWBTC to your connected address with no signature needed.",
+      "fields": []
+    },
+    "plan-test-funds-menu-detail": {
+      "group": "plan",
+      "template": "Open the testnet faucet for {network}.",
+      "fields": [
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-test-funds-menu-label": {
+      "group": "plan",
+      "template": "Get test funds",
+      "fields": []
+    },
+    "plan-test-funds-missing-both": {
+      "group": "plan",
+      "template": "Your wallet has no {gas} for network fees and no {tokens} on {network}.",
+      "fields": [
+        {
+          "key": "gas",
+          "kind": "symbol"
+        },
+        {
+          "key": "tokens",
+          "kind": "symbol"
+        },
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-test-funds-missing-gas": {
+      "group": "plan",
+      "template": "Your wallet has no {gas} for network fees on {network}.",
+      "fields": [
+        {
+          "key": "gas",
+          "kind": "symbol"
+        },
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-test-funds-missing-tokens": {
+      "group": "plan",
+      "template": "Your wallet has no {tokens} to deposit on {network}.",
+      "fields": [
+        {
+          "key": "tokens",
+          "kind": "symbol"
+        },
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-test-funds-ready-summary": {
+      "group": "plan",
+      "template": "Your wallet already holds test funds on {network}. You can top up again if you need more.",
+      "fields": [
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-test-funds-recheck": {
+      "group": "plan",
+      "template": "Check balances again",
+      "fields": []
+    },
+    "plan-test-funds-testnet-honesty": {
+      "group": "plan",
+      "template": "Testnet · no real value",
+      "fields": []
+    },
+    "plan-test-funds-title": {
+      "group": "plan",
+      "template": "Get test funds",
+      "fields": []
+    },
+    "plan-test-funds-zero-gas-blocked": {
+      "group": "plan",
+      "template": "Get test ETH for network fees first. This modal never asks a zero-balance wallet to sign.",
+      "fields": []
+    },
     "schema-invalid": {
       "group": "plan",
       "template": "The settings do not match their schema.",

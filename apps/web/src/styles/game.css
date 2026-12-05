@@ -5821,3 +5821,69 @@ body {
   }
 }
 
+/* ============================================================================
+   Test Funds Modal (.ff-test-funds-*)
+   ============================================================================ */
+
+.ff-test-funds-body {
+  display: grid;
+  gap: var(--pf-space-3);
+  min-width: 0;
+}
+
+.ff-test-funds-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.ff-test-funds-wallet {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2);
+  min-width: 0;
+}
+
+.ff-test-funds-lead {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--ff-ink);
+}
+
+.ff-test-funds-note {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.ff-test-funds-balances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ff-test-funds-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--pf-space-1) var(--pf-space-3);
+  border-radius: 999px;
+  border: 1.5px solid var(--ff-linen-deep);
+  background: var(--ff-parchment);
+  color: var(--ff-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.ff-test-funds-chip.is-empty {
+  border-color: var(--ff-wood);
+  background: var(--ff-linen);
+}
+
+
