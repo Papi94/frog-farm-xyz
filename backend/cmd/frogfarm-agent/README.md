@@ -30,7 +30,7 @@ The binary adds no Go module dependencies.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--chain ID` | `296` | Chain ID. It must be pinned: `296` (Hedera testnet) or `84532` (Base Sepolia, limited). `8453` and `295` exit non-zero. |
+| `--chain ID` | `296` | Chain ID. It must be pinned: `296` (Hedera testnet) or `84532` (Base Sepolia). `8453` and `295` exit non-zero. |
 | `--vault 0x…` | required | The vault. Tool arguments may repeat it but cannot change it. |
 | `--practice` | on | Dry-runs every tool that changes state. |
 | `--live` | off | Broadcasts for real and turns practice off. Passing it with `--practice` is an error. `--practice=false` without `--live` is also an error. |

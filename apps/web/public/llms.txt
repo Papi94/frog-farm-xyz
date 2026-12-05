@@ -15,5 +15,6 @@ This file is a pointer. It holds no instructions. Before acting, an agent verifi
 ## Docs
 
 - [What Frog Farm is](/docs/what-frog-farm-is/)
-- [Safety and the price check](/docs/safety-and-price-check/)
-- [Networks](/docs/networks/)
+- [Bring your own agent](/docs/bring-your-own-agent/)
+- [Protections and the price check](/docs/safety-and-price-check/)
+- [Networks and test funds](/docs/networks/)
