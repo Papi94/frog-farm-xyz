@@ -68,7 +68,7 @@ export function OnboardingActions({
     initialChoiceOpen && step.primary.kind === "choose" ? step.primary : undefined,
   );
   const button = (action: OnboardingAction, primary: boolean) => {
-    const cls = primary ? `game-btn game-btn-gold${hero ? " game-btn-hero" : ""}` : "game-btn game-btn-wood";
+    const cls = primary ? "game-btn game-btn-gold" : "game-btn game-btn-wood";
     const content = (
       <>
         <Icon name={ICONS[action.id] ?? "arrow"} /> {action.label}
@@ -98,20 +98,12 @@ export function OnboardingActions({
   };
   return (
     <>
-      {hero && step.secondary.length > 0 ? (
-        // Hero: the one gold action on its own row, the two other ways paired below it, so nothing wraps alone.
-        <>
-          <div className={className}>{button(step.primary, true)}</div>
-          <div className={className} data-onboarding-secondary>
-            {step.secondary.map((action) => button(action, false))}
-          </div>
-        </>
-      ) : (
-        <div className={className}>
-          {button(step.primary, true)}
-          {step.secondary.map((action) => button(action, false))}
-        </div>
-      )}
+      {/* One row: the gold action first, then the secondary ways. On a narrow screen the hero row's CSS puts the gold
+          action on its own full-width row with the two secondaries side by side below. */}
+      <div className={className} data-onboarding-row={hero ? "hero" : undefined}>
+        {button(step.primary, true)}
+        {step.secondary.map((action) => button(action, false))}
+      </div>
       {choosing && <OnboardingChoiceDialog action={choosing} onClose={() => setChoosing(undefined)} />}
     </>
   );

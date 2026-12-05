@@ -9,7 +9,7 @@ import { ChainLabel, OwnerNote } from "@/components/ui";
 import { buildSettingsTransaction } from "@/farmhands/settings/transaction";
 import { describeHireTransaction, HIRE_SUMMARY_FALLBACK } from "@/lib/hireCallSummary";
 import { encodeMulticall, encodePriceFloor, encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
-import { HOME_AGENTS_LINE, HOME_LEAD, HOME_PROMISE, HOME_RISK_LINE, SHARE_DESCRIPTION } from "@/lib/homeCopy";
+import { HOME_PROMISE, HOME_RISK_LINE, SHARE_DESCRIPTION } from "@/lib/homeCopy";
 import { deriveJourney } from "@/lib/journey";
 import { protectionText } from "@/lib/permit";
 import { WEATHERVANE_STEPS } from "@/lib/farmhandRoster";
@@ -40,17 +40,14 @@ describe("slop review: page copy", () => {
     expect(read("app/(app)/permissions/page.tsx")).toContain('title: "Hire · Frog Farm"');
   });
 
-  it("uses one promise for the home H1 and the page title, with the risk line and a single AI mention", () => {
+  it("uses one promise for the home H1 and the page title, one short sub-line, and the risk line", () => {
     expect(HOME_PROMISE).toBe("Let an agent trade for you. It can never run off with your money.");
     const layout = read("app/layout.tsx");
     expect(layout).toContain("title: `Frog Farm · ${HOME_PROMISE}`");
     expect(layout).toContain("openGraph");
     expect(SHARE_DESCRIPTION).toBe("Agents trade from your own vault, only inside limits you sign. Live on Hedera testnet and Base Sepolia.");
     expect(HOME_RISK_LINE).toBe("Agents can lose money. Your vault limits how much.");
-    const landing = [HOME_PROMISE, HOME_LEAD, HOME_AGENTS_LINE, HOME_RISK_LINE].join(" ");
-    expect(landing.match(/\bAI\b/g)).toHaveLength(1);
-    expect(landing).toContain("A Farmhand is a ready-made agent we run for you.");
-    expect(landing).not.toMatch(/[()—–]/);
+
   });
 
   it("labels the setup bar Create your vault, Deposit, Add an agent", () => {

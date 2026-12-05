@@ -32,7 +32,7 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
-import { HOME_AGENTS_LINE, HOME_LEAD, HOME_PROMISE, HOME_RISK_LINE } from "@/lib/homeCopy";
+import { HOME_LEAD, HOME_PROMISE_LINES, HOME_RISK_LINE } from "@/lib/homeCopy";
 import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
@@ -444,7 +444,7 @@ export function HomeHeroStage({
   const heroStage = onboardingStage({ account, vaultCount: 0 });
   const heroStep = onboardingStep(heroStage, { vault, canPair: byo.canPair });
 
-  const heading = HOME_PROMISE;
+  const heading = HOME_PROMISE_LINES;
 
   const lead = !hasFactory
     ? `Frog Farm is not live on ${config.name} yet. Use a live testnet below to bring your own agent or hire a Farmhand.`
@@ -485,18 +485,15 @@ export function HomeHeroStage({
             ) : null}
           </div>
 
-          <h1 id="farm-home-title">{heading}</h1>
+          <h1 id="farm-home-title" className="ff-hero-title">
+            {heading.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+          </h1>
           <p className="meadow-signpost-lead">{lead}</p>
-          <p className="meadow-signpost-lead">{HOME_AGENTS_LINE}</p>
-          <p className="meadow-signpost-lead">
-            <strong>{HOME_RISK_LINE}</strong>
-          </p>
 
           {hasFactory ? (
-            <>
-              <OnboardingActions step={heroStep} onConnect={onConnect} onCreate={onPlant} hero />
-              {heroStage === "no-vault" && <p className="meadow-signpost-lead small">{onboardCopy("vault-first-line")}</p>}
-            </>
+            <OnboardingActions step={heroStep} onConnect={onConnect} onCreate={onPlant} hero className="ff-hero-actions" />
           ) : (
             <>
               <div className="meadow-primary-actions">
@@ -526,6 +523,8 @@ export function HomeHeroStage({
               </div>
             </>
           )}
+
+          <p className="ff-hero-risk small muted">{HOME_RISK_LINE}</p>
 
           <ol className="home-beats-strip" aria-label="How to get started">
             {beats.map((beat) => (

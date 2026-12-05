@@ -6070,3 +6070,71 @@ body {
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+
+/* ============================================================================
+   Home hero: two-line promise, one sub-line, one row of buttons, small risk line
+   ============================================================================ */
+
+.meadow-signpost h1.ff-hero-title {
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  line-height: 1.12;
+  margin: 0 0 12px;
+}
+
+.ff-hero-title span {
+  display: block;
+  white-space: nowrap;
+}
+
+.ff-hero-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 24px 0 0;
+}
+
+.ff-hero-actions > .game-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding-inline: 16px;
+  font-size: 0.95rem;
+}
+
+.ff-hero-risk {
+  margin: 14px 0 18px;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .meadow-signpost h1.ff-hero-title {
+    font-size: 1.42rem;
+  }
+
+  .ff-hero-title span {
+    white-space: normal;
+  }
+
+  .ff-hero-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 18px;
+  }
+
+  .ff-hero-actions > .game-btn {
+    width: 100%;
+    justify-content: center;
+    white-space: normal;
+  }
+
+  .ff-hero-actions > .game-btn-gold {
+    grid-column: 1 / -1;
+  }
+
+  .ff-hero-actions > .game-btn-wood {
+    font-size: 0.86rem;
+    padding-inline: 8px;
+  }
+}
