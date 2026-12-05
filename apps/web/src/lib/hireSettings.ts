@@ -12,6 +12,7 @@ import {
   deeperBuySize,
   hireCadenceIssue,
   MAX_SLIPPAGE_BPS,
+  PermitPriceError,
   permitPriceChecks,
   readFarmhandSettings,
   settingsBasket,
@@ -616,10 +617,15 @@ function checkedSettings(raw: unknown, chainId: number, stableDecimals: number):
   return validated.settings;
 }
 
-export function validateSignedPlanGrants(settings: FarmhandSettings, grants: readonly GrantParamsInput[], now: bigint, stableDecimals: number,
-  tokens?: readonly SettingsPermitToken[], guardedAdapters: readonly GuardProfile[] = []): PermitPriceCheck[] {
-  const profile = { id: settings.chainId, guardedAdapters };
-  const permit = { chainId: settings.chainId, now: Number(now), stableDecimals, tokens, guardedAdapters: oracleOptionalGuards(profile),
+export function validateSignedPlanGrants(
+  settings: FarmhandSettings, grants: readonly GrantParamsInput[],
+  { chainId, nowSeconds, stableDecimals, tokens, guardedAdapters = [] }: {
+    chainId: number; nowSeconds: bigint; stableDecimals: number;
+    tokens?: readonly SettingsPermitToken[]; guardedAdapters?: readonly GuardProfile[];
+  },
+): PermitPriceCheck[] {
+  const profile = { id: chainId, guardedAdapters };
+  const permit = { chainId, now: Number(nowSeconds), stableDecimals, tokens, guardedAdapters: oracleOptionalGuards(profile),
     grants: grants.map((grant, i) => ({ grantId: String(i + 1), in: grant.tokenIn, out: grant.tokenOut, adapter: grant.adapter,
       maxAmountPerTrade: grant.maxAmountPerTrade.toString(), totalBudget: grant.totalBudget.toString(), expiry: Number(grant.expiry),
       revoked: false, maxExecutionsPerWindow: grant.maxExecutionsPerWindow, windowSeconds: grant.windowSeconds })) };
@@ -629,7 +635,7 @@ export function validateSignedPlanGrants(settings: FarmhandSettings, grants: rea
   if (!validated.ok && (validated.issues[0].code !== "unbounded-price" || !blockedPrice)) {
     throw new Error(validated.issues[0].message);
   }
-  if (blockedPrice) throw Object.assign(new Error(blockedPrice.text), blockedPrice);
+  if (blockedPrice) throw new PermitPriceError(blockedPrice);
   return priceChecks;
 }
 
@@ -643,7 +649,7 @@ export function buildSignedHirePlan(input: HirePlanInput | RenewPlanInput): Sign
       const errors = validateGrant(grant, input);
       if (errors.length) throw new Error(errors[0]);
     }
-    const priceChecks = validateSignedPlanGrants(settings, input.grants, input.nowSeconds, input.stableDecimals, input.permitTokens, input.guardedAdapters);
+    const priceChecks = validateSignedPlanGrants(settings, input.grants, { ...input, tokens: input.permitTokens });
     const calls = input.revokeGrantIds.length ? [replacementRevokeCall(input.revokeGrantIds)] : [];
     calls.push({ functionName: "grant", data: encodeGrant(input.grants) });
     return { settings, transaction: buildSettingsTransaction(input.vault, calls, settings), priceChecks };
@@ -667,7 +673,9 @@ export function buildSignedHirePlan(input: HirePlanInput | RenewPlanInput): Sign
   if (cadence) throw new Error(cadence.message);
   const options = "draft" in input ? signedBasketOptions(input.draft, input.advanced, stable.decimals) : input.options;
   const permit = buildBasketFromIntent(registry, snapshot, settings, settingsBasket(settings, stable.decimals), options);
-  validateSignedPlanGrants(settings, permit.grants.map(({ params }) => params), snapshot.nowSeconds, stable.decimals);
+  validateSignedPlanGrants(settings, permit.grants.map(({ params }) => params), {
+    chainId: registry.chainId, nowSeconds: snapshot.nowSeconds, stableDecimals: stable.decimals,
+  });
   const transaction = live.length === 0 ? permit.transaction : buildSettingsTransaction(snapshot.vault,
     [replacementRevokeCall(live), ...permit.transaction.calls], settings);
   return { ...permit, transaction, settings, firstGrantId: snapshot.firstGrantId, revokedGrantIds: live };

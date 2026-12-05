@@ -272,6 +272,15 @@ export type PermitPriceCheck = {
   text: string;
 };
 
+export class PermitPriceError extends Error {
+  readonly code: PermitPriceCheck["code"];
+
+  constructor(readonly check: PermitPriceCheck) {
+    super(check.text);
+    this.code = check.code;
+  }
+}
+
 /** The review policy for check-off grants, shared by hire, settings updates and renewals. */
 export function permitPriceChecks(
   config: { id: number; guardedAdapters: readonly GuardProfile[] }, settings: FarmhandSettings, permit: SettingsPermitContext,

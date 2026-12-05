@@ -152,7 +152,7 @@ export function buildSetPlanEndDate(context: MoneyPlanContext, expiry: bigint) {
 
 /** Sign an owner settings update for a parked Weathervane. No grant counters or limits change. */
 export function buildResumePlan(context: MoneyPlanContext) {
-  const { state, grants } = context;
+  const { config, state, grants } = context;
   const facts = planFacts(context);
   if (facts.settings.farmhand !== "weathervane" || facts.settings.schemaVersion === "1" || facts.settings.resumeNonce >= 0xffff_ffff) {
     throw new Error("Only a current Weathervane plan can be resumed this way.");
@@ -163,8 +163,10 @@ export function buildResumePlan(context: MoneyPlanContext) {
     throw new Error("The current plan requires enabled swap adapters.");
   }
   const settings = { ...facts.settings, resumeNonce: facts.settings.resumeNonce + 1 };
-  const priceChecks = validateSignedPlanGrants(settings, active.map(({ grant, routeHashes }) => params(grant, routeHashes, grant.expiry, grant.totalBudget)),
-    state.nowSeconds, facts.stableDecimals, facts.permitTokens, facts.guardedAdapters);
+  const priceChecks = validateSignedPlanGrants(settings, active.map(({ grant, routeHashes }) => params(grant, routeHashes, grant.expiry, grant.totalBudget)), {
+    chainId: config.id, nowSeconds: state.nowSeconds, stableDecimals: facts.stableDecimals,
+    tokens: facts.permitTokens, guardedAdapters: facts.guardedAdapters,
+  });
   return { ...withSettings(state, buildSettingsOnlyTransaction(state.address, adapter, settings)), settings, priceChecks };
 }
 
@@ -234,8 +236,10 @@ async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapsh
     }))),
   ]);
   if (!live || live.length !== liveGrantIds.length || live.some((id, i) => id !== liveGrantIds[i])) throw new Error(STALE_RENEWAL);
-  const checks = validateSignedPlanGrants(priceReview.settings, priceReview.replacementGrants, head.timestamp,
-    priceReview.stableDecimals, tokens, priceReview.guardedAdapters);
+  const checks = validateSignedPlanGrants(priceReview.settings, priceReview.replacementGrants, {
+    chainId: request.chainId, nowSeconds: head.timestamp, stableDecimals: priceReview.stableDecimals, tokens,
+    guardedAdapters: priceReview.guardedAdapters,
+  });
   if (checks.some(({ code, path }) => !priceReview.checks.some((shown) => shown.code === code && shown.path === path))) {
     throw new Error("The plan’s price protection changed. Reopen the review before signing.");
   }

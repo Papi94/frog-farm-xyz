@@ -8,11 +8,12 @@ import type { WeathervaneV2Settings, WeathervaneV3Settings } from "@/farmhands/s
 import weathervaneV2Defaults from "../../../../../schemas/examples/farmhands/weathervane.v2/valid/hedera-btc-defaults.json";
 import vectors from "../../../../../schemas/farmhands/hire-plan-vectors.json";
 import type { GrantView } from "../chainReads";
-import { buildCanonicalSettings, createInitialHireDraft } from "../hireSettings";
+import { buildCanonicalSettings, createInitialHireDraft, validateSignedPlanGrants } from "../hireSettings";
 import { ORACLE_CHECK_REQUIRED_TEXT, UNBOUNDED_PRICE_MAINNET_TEXT, UNBOUNDED_PRICE_TESTNET_TEXT } from "../priceCheck";
 import { encodeTokenPair, routeHash } from "../route";
 import { buildExtendPlan, buildResumePlan, buildSetPlanEndDate, buildStopBuying, buildStopPlan, buildWithdrawEverything, signMoneyRenewal, simulateMoneyAction,
   type MoneyPlanContext } from "./builders";
+import { prepareMoneyRenewalReview, requireReviewedRenewal, type MoneyRenewalIntent } from "./renewalReview";
 
 const registry = getHireRegistry(config);
 const stable = registry.settlement!;
@@ -89,6 +90,54 @@ function withCheckOff(chainId: number, guarded: boolean, oracleRequired = false)
   };
 }
 
+const renewalScope = (chainId: number) => ({ chainId, vault, account: owner, ownerActions: true });
+
+it.each([
+  { kind: "extend-budget", additions: new Map([[buy.id, 50_000_000n]]) },
+  { kind: "set-new-end-date", expiry: expiry + 60n },
+] as const)("$kind surfaces a mainnet blocker and never produces a signable review", async (action) => {
+  const { client, call } = renewalRPC();
+  const scope = renewalScope(8453);
+  const review = await prepareMoneyRenewalReview(client, scope, { ...action, context: withCheckOff(8453, false) });
+  expect(review).toEqual({
+    canSign: false, error: UNBOUNDED_PRICE_MAINNET_TEXT,
+    priceChecks: [{ code: "unbounded-price", severity: "blocking", path: "/asset", text: UNBOUNDED_PRICE_MAINNET_TEXT }],
+  });
+  const send = vi.fn();
+  await expect(Promise.resolve().then(() => signMoneyRenewal(client, requireReviewedRenewal(scope, review), send)))
+    .rejects.toThrow(UNBOUNDED_PRICE_MAINNET_TEXT);
+  expect(call).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("exposes the testnet warning in the simulated renewal review", async () => {
+  const { client, call } = renewalRPC();
+  const scope = renewalScope(296);
+  const intent: MoneyRenewalIntent = { kind: "set-new-end-date", context: withCheckOff(296, false), expiry: expiry + 60n };
+  const review = await prepareMoneyRenewalReview(client, scope, intent);
+  expect(review).toMatchObject({
+    canSign: true,
+    priceChecks: [{ code: "unbounded-price", severity: "warning", path: "/asset", text: UNBOUNDED_PRICE_TESTNET_TEXT }],
+  });
+  const renewal = requireReviewedRenewal(scope, review);
+  expect(call).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, data: renewal.data, value: 0n });
+});
+
+it("rejects testnet settings on the actual mainnet chain before price classification or simulation", async () => {
+  const { client, call } = renewalRPC();
+  const mainnet = withCheckOff(8453, false);
+  const legacyTestnet = buildSetPlanEndDate(withCheckOff(296, false), expiry + 60n);
+  expect(() => validateSignedPlanGrants(legacyTestnet.settings, legacyTestnet.grants.map((grant) => grant.params), {
+    chainId: 8453, nowSeconds, stableDecimals: 6, tokens: mainnet.state.tokens.map(({ address, config }) => ({ address, ...config })),
+    guardedAdapters: mainnet.config.guardedAdapters,
+  })).toThrow("Choose settings for this chain.");
+  const review = await prepareMoneyRenewalReview(client, renewalScope(8453), {
+    kind: "set-new-end-date", expiry: expiry + 60n, context: { ...mainnet, settings },
+  });
+  expect(review).toEqual({ canSign: false, priceChecks: [], error: "Choose settings for this chain." });
+  expect(call).not.toHaveBeenCalled();
+});
+
 it.each([
   ["Extend", (ctx: MoneyPlanContext) => buildExtendPlan(ctx, new Map([[buy.id, 50_000_000n]]))],
   ["Set a new end date", (ctx: MoneyPlanContext) => buildSetPlanEndDate(ctx, expiry + 60n)],
@@ -133,7 +182,7 @@ function renewalRPC(initialBuy = buy) {
   let block = 100n;
   let currentTokens: MoneyPlanContext["state"]["tokens"] = state.tokens;
   const getBlock = vi.fn(async () => ({ number: block, hash: numberToHex(block, { size: 32 }), timestamp: nowSeconds + block - 100n }));
-  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly [bigint | Address] }) => {
+  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly [bigint | Address]; blockNumber?: bigint }) => {
     if (functionName === "owner") return owner;
     if (functionName === "nextGrantId") return 9n;
     if (functionName === "grantInvalidated") return false;
@@ -158,7 +207,10 @@ it("requires a fresh review if a new head introduces a testnet price warning aft
   const send = vi.fn();
   await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("price protection changed");
   expect(call).toHaveBeenCalledOnce();
-  expect(readContract.mock.calls.filter(([request]) => request.functionName === "getToken")).toHaveLength(4);
+  const tokenBlocks = readContract.mock.calls.filter(([request]) => request.functionName === "getToken")
+    .map(([request]) => request.blockNumber);
+  expect(tokenBlocks).toEqual([100n, 100n, 101n, 101n]);
+  expect(call).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, data: review.data, value: 0n, blockNumber: 100n });
   expect(send).not.toHaveBeenCalled();
 });
 
