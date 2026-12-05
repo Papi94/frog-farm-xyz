@@ -1,6 +1,8 @@
 # Weathervane v2.0 Strategy Specification (`regime-switch-2.0.0`)
 
 > Planning document from the hackathon (Dec 2026), lightly redacted for publication.
+>
+> As shipped, the decision model in section 5 is optional and off by default. It can only veto a buy, never a sell, and it sees four typed facts with no headlines. News holds come from the shared News Gate instead. See [design.md](../../../../design.md) for the shipped behaviour.
 
 ## 1. Mandate
 

@@ -1,10 +1,8 @@
 # Frog Farm: Bring Your Own Agent (BYOA) v1 spec
 
-> Planning document from the hackathon (Dec 2026), lightly redacted for publication.
->
-> **Partly superseded: hosting moved to a VPS behind Cloudflare Tunnel plus Cloudflare Pages; the CapRover and shared-agent-host plans here were dropped.**
+> Planning document from the hackathon (Dec 2026), lightly redacted for publication. The indexer and runners ended up on a VPS behind Cloudflare Tunnel, with the web app on Cloudflare Pages.
 
-Status: FOR OWNER APPROVAL (2026-12-04). Nothing here is built, committed or deployed. This spec replaces the earlier BYO-AGENT-SPEC.md. Where it conflicts with the BYO notes in FARMHANDS-DESIGN-DRAFT.md, this spec wins.
+Status: FOR OWNER APPROVAL (2026-12-04). Nothing here is built, committed or deployed. This spec replaces the earlier BYO-AGENT-SPEC.md. Where it conflicts with the BYO notes in the earlier Farmhands design draft, this spec wins.
 
 ## 1. The answer
 
@@ -70,7 +68,7 @@ One new idea, replacing both designs' weak binding between the approved playbook
   | Hedera | 295 | not deployed |
 
   The manifest also lists Tier 0 adapters with codehashes, tokens with feeds and spreads, RPC URLs (the CLI broadcasts **only** to these), gas per trade, and the names and addresses of house operators. The CLI refuses any chain or contract that is not in the manifest.
-- **Public read API** (the indexer on CapRover, CORS, backend IPs private). It serves the manifest, vault state (tokens, adapters with tier and codehash, grants), per-agent grants, executions, reports, playbooks, P&L, breakers and proposals.
+- **Public read API** (the indexer, CORS, backend IPs private). It serves the manifest, vault state (tokens, adapters with tier and codehash, grants), per-agent grants, executions, reports, playbooks, P&L, breakers and proposals.
 - **BYO ingest** (decision 1): `POST /v1/byo/{authorizations,reports,proposals}` on a listener separate from the house private-network listener.
 - **Deep links:** `/agents/pair#…` and `/inbox#…`. They need no server state.
 - **Discovery:** `/llms.txt`.
@@ -167,7 +165,7 @@ The decision comes from built-in `dca-1` or `band-1` (the same rules engines as 
 - `explain`: at most 600 characters of escaped plain text, with no links, markdown, URLs, hosts or paths (decision 3).
 - `sourceRef`: copyable text only, never rendered as a link.
 
-House Farmhands publish theirs too (Hopper = `dca-1.0.0`), so every card has the same Playbook tab.
+House Farmhands publish theirs too, so every card has the same Playbook tab.
 
 **Binding the approved playbook (new).** The UI appends `0x46465042` ("FFPB") followed by `playbookHash` to the calldata of the owner's hire transaction. Solidity and OZ `Multicall` ignore trailing calldata. The indexer reads the owner-signed transaction input and records `approvedPlaybookHash` for the grants created by that transaction. A later `playbook.update` is approved with an idempotent `multicall(setAdapter(currentAdapter, true))` plus the new suffix. That is one cheap owner transaction, with no window reset and no off-chain owner signature. Phase 1 must test the suffix on the Hedera JSON-RPC relay. If the relay strips it, the journal falls back to "Playbook seen at hire: not verified".
 
@@ -389,7 +387,7 @@ Owners: **Claude** (backend and infra), **Codex** (data layer: schemas, indexer,
 
 ## 11. Decisions for the owner
 
-1. **Public, signature-gated BYO ingest on CapRover.** This changes design.md's rule that ingest is private-network-only. *Recommend yes:* reports and authorizations in phase 1 (without them "Agent says" is empty), proposals in phase 2, and house ingest stays on the private network.
+1. **Public, signature-gated BYO ingest.** This changes design.md's rule that ingest is private-network-only. *Recommend yes:* reports and authorizations in phase 1 (without them "Agent says" is empty), proposals in phase 2, and house ingest stays on the private network.
 2. **The owner never signs off-chain messages for agents in v1.** Access to the inbox comes from a live grant; Design 2's AgentAuthorization is rejected. *Recommend yes:* it keeps "sign this message" a guaranteed red flag.
 3. **The playbook `explain` text** (600 characters, escaped, no links) as the only relaxation of the no-free-text rule. Reports keep the 160-character safeText. *Recommend yes,* collapsed and labelled "Written by the agent".
 4. **Playbook binding by calldata suffix** on the owner's hire transaction, with idempotent `setAdapter` + suffix for updates. *Recommend yes,* if the 296 relay test passes. The fallback is the label "not verified".

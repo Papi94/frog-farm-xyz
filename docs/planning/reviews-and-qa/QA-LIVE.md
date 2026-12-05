@@ -51,7 +51,7 @@ Screenshots: `fable-shots/qa-*`.
 - **Where:** header pill "0 vaults · Hedera testnet", every page.
 - **What it says:** "Only you hold the keys", "Only your wallet can withdraw tokens, enable adapters, sign permissions, or revoke a Farmhand", "**Price check · Chainlink fair price** … Before any swap settles, your vault checks Chainlink USD feeds", "**Hard caps & energy windows**", "Every permit caps…", "Cancel anytime · Revoking a permit…".
 - **Why it matters:** it is the one remaining place that sells Chainlink as the protection, it uses "permit" three times and "energy windows" once, and it opens from a pill that looks like it should show vaults.
-- **Fix:** replace with four lines from `FINAL-WORDING.md`: Only you can withdraw. Limits enforced on-chain, with the list. Stop any agent anytime. The price check as an extra layer, last. File: `components/GameModals.tsx`, about line 250.
+- **Fix:** replace with four lines from the final wording sheet: Only you can withdraw. Limits enforced on-chain, with the list. Stop any agent anytime. The price check as an extra layer, last. File: `components/GameModals.tsx`, about line 250.
 - **Shot:** `qa-pill-modal-1440.png`.
 
 ### 5. Home, connected with no vault: the gold button still leads to the pairing form. Known, lands with #113
@@ -83,7 +83,7 @@ Screenshots: `fable-shots/qa-*`.
   - `/docs/safety-and-price-check/` summary: "The Chainlink price check, max slippage, pool safety checks…". The page has no opening paragraph that puts the limits first.
   - `/docs/hiring-an-agent/` example sentence: "…active for 30 days, **protected by the price check**."
   - `/docs/your-vault/`: "The **Protections** tab shows the price checks on every swap."
-- **Fix:** the replacements are in `FINAL-WORDING.md`, "Protections framing". For the hiring example use "…active for 30 days. The price check is on."
+- **Fix:** the replacements are in the final wording sheet, "Protections framing". For the hiring example use "…active for 30 days. The price check is on."
 
 ### 9. Agents section: labels disagree with each other and with the README. Easy
 

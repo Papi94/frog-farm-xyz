@@ -1,10 +1,8 @@
 # Hiring a Farmhand: settings, baskets, validation and binding (spec v1, 2026-12-04)
 
-> Planning document from the hackathon (Dec 2026), lightly redacted for publication.
->
-> **Partly superseded: the Base stock-token baskets belonged to Blue Chip, which was removed; hosted Farmhands are testnet-only.**
+> Planning document from the hackathon (Dec 2026), lightly redacted for publication. Hosted Farmhands shipped on testnet only.
 
-The owner wants a hire page that is intuitive. It must also expose more complexity: baskets of many tokens (for example the ~10 stock tokens on Base, ~5 on testnet), per-Farmhand settings such as Weathervane's, and proper collection and validation of settings, on both the front end and the back end. **Nothing is descoped. The target is to finish 2026-12-05.**
+The owner wants a hire page that is intuitive. It must also expose more complexity: baskets of many tokens (~5 on testnet), per-Farmhand settings such as Weathervane's, and proper collection and validation of settings, on both the front end and the back end. **Nothing is descoped. The target is to finish 2026-12-05.**
 
 ## 1. The model
 A **hire** has two halves, signed together in **one owner transaction**:
@@ -30,24 +28,14 @@ A **hire** has two halves, signed together in **one owner transaction**:
 - **Relay test (required, day 1):** check that Hedera's hashio relay and Base Sepolia preserve trailing calldata byte for byte. If one strips it, fall back to an `ownerExecute` call to a no-op target carrying the bytes. Decide on the test result.
 
 ## 3. Settings schemas (v1)
-All carry `schemaVersion`, `farmhand`, `rulebook` and `chainId`. They never carry grant IDs: those are derived from the transaction's `GrantCreated` events. They never carry the vault: it is the transaction's `to`.
+All carry `schemaVersion`, `farmhand`, `rulebook` and `chainId`. They never carry grant IDs: those are derived from the transaction's `GrantCreated` events. They never carry the vault: it is the transaction's `to`. The shipped schemas, including Trench Digger's, are in [`schemas/farmhands/`](../../../schemas/farmhands/).
 
-- **Steady Buyer:**
-  - `asset`;
-  - `amountPerBuy`, at most the per-trade cap;
-  - `cadenceHours`, at least 6 and aligned to the window;
-  - `stopAfter`, an optional count.
-- **Balancer:**
-  - `basket[{asset, targetPct}]`, summing to 100 with the stable;
-  - `bandPts` (3–15, default 5);
-  - `stepUsd`, at most the cap.
 - **Weathervane:**
-  - `basket[{asset, targetPct (5–60), trimAbovePct > targetPct (≤ 80)}]`. The total target is at most 90. BTC and ETH on Hedera; on Base, BTC, ETH and stocks.
+  - `basket[{asset, targetPct (5–60), trimAbovePct > targetPct (≤ 80)}]`. The total target is at most 90. BTC and ETH.
   - `comfort`: careful, standard or busy. It maps to the size tiers and is never above the permit.
   - `notes`: at most 280 characters, sanitised, public.
   - `decisionModel`: on or rules-only. On means shadow until the evidence gate passes; the owner can't force Phase C.
   - `newsCaution`: standard or strict.
-  - `execution`: swap, or orders (range orders, shown as "coming soon" until vault v2).
 - **Bring your own:** the agent's playbook hash, from the BYO spec.
 - **Validation rules:**
   - The same schemas drive Go (backend) and TypeScript (browser).
@@ -71,7 +59,6 @@ All carry `schemaVersion`, `farmhand`, `rulebook` and `chainId`. They never carr
 
 ## 5. Baskets: whitelisting many tokens at once
 - **The token registry:** per chain, in config. Each entry has the symbol, kind, feed, default spread (100 bps), max staleness (feed heartbeat + 1 h), and route info.
-  - **Base mainnet:** the ~10 tokenized stocks with live Chainlink feeds, plus WETH and cbBTC. Base mainnet isn't deployed yet, so these are shown as unavailable.
   - **Hedera testnet:** tUSDC, tWBTC, plus up to ~5 more test tokens, each with a real Chainlink testnet feed (check which feeds exist, e.g. ETH, HBAR, LINK). Deploy them as DemoTokens and fund the OracleSwapAdapter's inventory.
 - **The hire builds one multicall:** `setTokens` for every basket token plus the stable, `setAdapter`, then for each asset a buy grant and a sell grant.
   - **Budget split:** a total budget is split across assets by target share. Per-asset numbers are visible and editable in Adjust.

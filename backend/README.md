@@ -1,6 +1,6 @@
 # Frog Farm orchestrator
 
-This is the Go orchestrator for the Stock Trader Farmhand. Each tick reads a bounded snapshot of vault and oracle state and asks a decision provider for `hold`, `buy`, or `sell`. Policy then turns that answer into a `decision.v1`. The orchestrator simulates `FrogVault.execute` from the operator address and submits the swap only when validation and simulation both pass. Every tick appends a record to a JSONL audit log. When [signed reporting](#signed-reports) is configured, a background reporter then sends the tick to the indexer as a signed report.
+This is the original Go orchestrator. It was built for a model-driven Stock Trader Farmhand, which was not shipped as a hosted Farmhand, and its parameter file is still `stock-trader.v1`. Each tick reads a bounded snapshot of vault and oracle state and asks a decision provider for `hold`, `buy`, or `sell`. Policy then turns that answer into a `decision.v1`. The orchestrator simulates `FrogVault.execute` from the operator address and submits the swap only when validation and simulation both pass. Every tick appends a record to a JSONL audit log. When [signed reporting](#signed-reports) is configured, a background reporter then sends the tick to the indexer as a signed report.
 
 Requirements: Go 1.26 or later. `go.mod` pins the build toolchain to go1.27.4, so with `GOTOOLCHAIN=auto` (the Go default) an older local Go downloads that toolchain, verified through the Go checksum database. If your environment sets `GOTOOLCHAIN=path`, install go1.27.4 or run `GOTOOLCHAIN=auto go build -o bin/farmhand ./cmd/farmhand`.
 
@@ -310,7 +310,7 @@ It reads the key from `OPENROUTER_API_KEY_FILE`, `OPENROUTER_API_KEY`, or on mac
 | Name | Kind | What decides |
 | --- | --- | --- |
 | `jev`, `mock`, `openrouter` | model | The decision provider. Provider errors become `model-unavailable`, `invalid-model-answer`, or `config-error` holds, and an answer outside the offered options is rejected. |
-| `rules.dca` | rules | Hopper, the Steady Buyer. No model and no news. |
+| `rules.dca` | rules | Hopper, the Steady Buyer, now an example and not on the default roster. No model and no news. |
 
 **Hopper (`rules.dca`).** Hopper buys a fixed 10 tUSDC of tWBTC every 6 hours until its budget is spent, and never sells. It checks, in this order, and the first failure holds:
 

@@ -14,7 +14,7 @@
 
 ## Executive Summary & Scorecard
 
-Both PRs move the product in the right direction: PR #113's state-driven home CTAs and `FINAL-WORDING.md` updates make the happy path much clearer, and PR #104's `Protections` tab and plain-English vault summary sentences read well. However, visual inspection uncovered **12 Must-Fix defects** and **8 Polish items** that break our core visual rules (**one gold button per screen**, **zero pill/badge soup**, **consistent `.game-btn` / `game.css` tokens**, and **clean `390px` mobile layouts**).
+Both PRs move the product in the right direction: PR #113's state-driven home CTAs and final wording updates make the happy path much clearer, and PR #104's `Protections` tab and plain-English vault summary sentences read well. However, visual inspection uncovered **12 Must-Fix defects** and **8 Polish items** that break our core visual rules (**one gold button per screen**, **zero pill/badge soup**, **consistent `.game-btn` / `game.css` tokens**, and **clean `390px` mobile layouts**).
 
 | Surface | Gold Buttons Seen (Target: 1) | Bordered Pills Seen | Mobile `390px` Issues | Verdict |
 | --- | :---: | :---: | --- | --- |
