@@ -157,7 +157,7 @@ describe("limits at the top of the vault page", () => {
       "Trench Digger can spend up to 50 tUSDC per trade and 200 in total, and sell up to 0.003223 tWBTC per trade and 0.003223 in total, until Jan 3. It cannot withdraw.",
     );
     expect(limits!.detail).toBe(
-      "Up to 2 trades every 6 hours. It also cannot change its limits or trade any token except tUSDC and tWBTC.",
+      "Up to 2 trades every 6 hours. It also cannot change its limits. Its limits cover only tUSDC and tWBTC.",
     );
     expect(limits!.used).toBe("150.00 tUSDC of 200.00 tUSDC · 0 tWBTC of 0.003223 tWBTC");
     expect(limits!.grants[0]).toContain("Grant #7 · buy · tUSDC to tWBTC · maxAmountPerTrade 50000000");
@@ -424,7 +424,7 @@ describe("vault design pass (B3, B4, B6, QA #2, #3, #7)", () => {
     };
     const text = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: withOthers })));
     expect(text).toContain("2 more active limits on this vault, from an earlier Farmhand plan.");
-    expect(text).toContain("Its limits name only tUSDC and tWBTC.");
+    expect(text).toContain("Its limits cover only tUSDC and tWBTC.");
     expect(text).not.toContain("or trade any token except");
   });
 
@@ -444,5 +444,22 @@ describe("one gold action per tab (B3, B5)", () => {
     expect(actionButtonClass("primary", "withdraw-asset", false)).toBe("game-btn game-btn-gold game-btn-sm game-btn-block");
     expect(actionButtonClass("primary", "deposit", true)).toBe("game-btn game-btn-gold game-btn-sm game-btn-block");
     expect(actionButtonClass("danger", "stop-plan", true)).toBe("game-btn game-btn-danger game-btn-sm game-btn-block");
+  });
+});
+
+describe("other live limits from chain reads (QA #2)", () => {
+  it("counts active grants outside the plan and names their plan", async () => {
+    const { describeOtherChainLimits } = await import("@/screens/VaultScreen");
+    const grant = (id: bigint, operator: string, revoked = false) =>
+      ({ id, operator, revoked, expiry: 2_000_000_000n, totalBudget: 1n, spent: 0n }) as never;
+    const summary = {
+      plan: { farmhand: "trench-digger", kind: "hosted", settingsStatus: "verified", grants: [{ grantId: "5", role: "buy" }] },
+      overlap: null,
+    } as never;
+    const state = { nowSeconds: 1_900_000_000n, grants: [grant(5n, "0x1"), grant(1n, "0x1"), grant(2n, "0x1"), grant(3n, "0x1", true)] };
+    expect(describeOtherChainLimits(state as never, summary, "0x1")).toBe(
+      "2 more active limits on this vault, from an earlier Farmhand plan.",
+    );
+    expect(describeOtherChainLimits({ ...state, grants: [grant(5n, "0x1")] } as never, summary, "0x1")).toBeNull();
   });
 });

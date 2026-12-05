@@ -51,7 +51,6 @@ export function describePlanLimits(
   summary: VaultSummaryV1,
   nowSeconds?: string,
   agent = "Your agent",
-  options: { othersActive?: boolean } = {},
 ): PlanLimitsText | null {
   const plan = summary.plan;
   if (!plan || plan.state === "finished") return null;
@@ -97,10 +96,9 @@ export function describePlanLimits(
 
   return {
     headline: `${agent} can ${tradeParts.join(", and ")}, until ${formatUtcDay(endsAt, false)}. It cannot withdraw.`,
-    // With other live limits on the vault, the token list describes only this agent's limits, so say so.
-    detail: options.othersActive
-      ? `${pace} It also cannot change its limits. Its limits name only ${joinWords([...symbols])}.`
-      : `${pace} It also cannot change its limits or trade any token except ${joinWords([...symbols])}.`,
+    // The token list describes this agent's limits only. Other limits on the vault are named separately, so this
+    // line stays true however many grants exist.
+    detail: `${pace} It also cannot change its limits. Its limits cover only ${joinWords([...symbols])}.`,
     used: usedParts.join(" · "),
     grants: grantLines,
   };

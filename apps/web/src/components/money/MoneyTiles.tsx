@@ -79,6 +79,8 @@ export interface MoneyTilesProps {
   feeds?: readonly PriceFeedRef[];
   /** True only when the connected wallet is this vault's owner. Anyone else, or no wallet, sees the vault view only. */
   viewerIsOwner?: boolean;
+  /** Other live limits from chain reads. Undefined falls back to the summary's overlap list. */
+  otherLimitsText?: string | null;
   /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
   walletSession?: WalletSessionState;
 }
@@ -106,6 +108,7 @@ export function MoneyTiles({
   walletSession,
   feeds = [],
   viewerIsOwner = true,
+  otherLimitsText,
 }: MoneyTilesProps) {
   const basketTabsId = useId();
   const [selectedTokenKey, setSelectedTokenKey] = useState<string>(initialSelectedToken.toLowerCase());
@@ -160,9 +163,9 @@ export function MoneyTiles({
   const agentName = summary.plan
     ? formatFarmhandName(summary.plan.farmhand, summary.plan.kind, summary.plan.settingsStatus)
     : null;
-  const otherLimits = describeOtherLiveLimits(summary, formatFarmhandName);
+  const otherLimits = otherLimitsText !== undefined ? otherLimitsText : describeOtherLiveLimits(summary, formatFarmhandName);
   const limits = agentName
-    ? describePlanLimits(summary, nowSeconds, agentName, { othersActive: otherLimits !== null })
+    ? describePlanLimits(summary, nowSeconds, agentName)
     : null;
 
   const depositedTokens = money.byToken.filter(

@@ -91,7 +91,7 @@
     border-bottom: 1px solid #dce2d0;
   }
   .vault-balance-table :is(th, td) { padding: 0; border-bottom: 0; font-size: .82rem; }
-  .vault-balance-table tbody th { grid-row: 1 / span 2; }
+  .vault-balance-table tbody th { grid-row: 1 / span 2; background: transparent; }
   .vault-balance-table td:nth-child(2) { font-weight: 700; }
   .vault-balance-table td:nth-child(3) { color: var(--muted); font-size: .78rem; }
   .vault-balance-table .pf-token { font-size: .82rem; gap: 5px; }

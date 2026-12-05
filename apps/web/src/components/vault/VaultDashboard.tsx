@@ -143,6 +143,8 @@ export interface VaultMoneyHeaderProps {
   walletSession?: WalletSessionState;
   /** True only when the connected wallet owns this vault; otherwise the header shows the vault view only. */
   viewerIsOwner?: boolean;
+  /** Other live limits on the vault from chain reads; undefined while unknown. */
+  otherLimitsText?: string | null;
 }
 
 export interface VaultOverviewContentProps {
@@ -284,6 +286,7 @@ export function VaultMoneyHeader({
   payloadSessionAddress = null,
   walletSession,
   viewerIsOwner = true,
+  otherLimitsText,
 }: VaultMoneyHeaderProps) {
   const summaryV1 = useMemo(
     () => (summary.data ? toSummaryV1(summary.data) : null),
@@ -316,6 +319,7 @@ export function VaultMoneyHeader({
           withdrawHref={actionsDisabledByOrigin ? undefined : withdrawHref}
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
           viewerIsOwner={viewerIsOwner}
+          otherLimitsText={otherLimitsText}
           feeds={config.tokens.flatMap((token) =>
             token.feed
               ? [
