@@ -105,7 +105,7 @@ export function resolveHostedFarmhand(
 ): HostedFarmhandIdentity {
   if (state.kind === "verified") {
     if (state.settings.farmhand === "weathervane") {
-      const v2 = state.settings.schemaVersion === "2" ? state.settings : null;
+      const v2 = state.settings.schemaVersion !== "1" ? state.settings : null;
       const share = v2 ? v2.riskOnSharePct : 60;
       const band = v2 ? v2.hysteresisPct : 3;
       const maDays = v2 ? v2.maDays : 50;

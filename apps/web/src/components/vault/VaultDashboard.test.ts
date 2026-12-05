@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { PlanResults } from "@/components/money/PlanResults";
 import { HireWakeupScene } from "@/components/SignedFlowState";
 import { hederaTestnetConfig } from "@/config/chains";
 import type { ActivityPage, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
@@ -22,6 +23,7 @@ import {
   resolveTradeSide,
   resolveVaultNowSeconds,
   selectLatestVerifiedReport,
+  toSummaryV1,
 } from "./vaultAdapters";
 import { VaultActivityFeed } from "./VaultActivityFeed";
 import { VaultDashboard } from "./VaultDashboard";
@@ -1141,5 +1143,19 @@ describe("Live preview fixes L1, L2, L4, L5", () => {
     expect(text).toContain("Take-profit goal");
     expect(text).toContain(`Not priced · ${assetSymbol}`);
     expect(text).not.toContain("Price unavailable right now");
+  });
+});
+
+describe("Weathervane final-day exit in the vault detail panel", () => {
+  const finalDay = "Final day rule: Sells back to cash 24 hours before the plan ends.";
+  const render = (name: string) =>
+    stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: toSummaryV1(loadSummary(name)) })));
+
+  it("shows the v3 final-day exit the owner chose", () => {
+    expect(render("weathervane-v3-exit-before-expiry")).toContain(finalDay);
+  });
+
+  it("omits the line when the plan has no final-day exit", () => {
+    expect(render("weathervane-sell-only")).not.toContain("Final day rule");
   });
 });

@@ -177,6 +177,12 @@ it("resumes Weathervane by signing only a nonce increment and reaffirming the en
   expect(decoded.inner.map(decode)).toEqual([{ functionName: "setAdapter", args: [adapter, true] }]);
 });
 
+it("resumes Weathervane v3 and keeps the owner's final-day exit", () => {
+  const v3 = { ...settings, schemaVersion: "3", exitBeforeExpiry: true } as unknown as typeof settings;
+  const decoded = decodeSettingsTransaction(buildResumePlan({ ...context, settings: v3 }).data);
+  expect(decoded.value).toEqual({ ...v3, resumeNonce: 1 });
+});
+
 it("withdraws exact ERC-20 and native balances to the current owner while leaving permissions alone", async () => {
   const result = buildWithdrawEverything(state);
   expect(result.withdrawals).toEqual([{ token: stable.address, amount: 100n, recipient: owner },

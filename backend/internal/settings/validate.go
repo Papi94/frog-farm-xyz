@@ -34,12 +34,12 @@ var Farmhands = []string{FarmhandTrenchDigger, FarmhandBalancer, FarmhandWeather
 // schema by its farmhand and schemaVersion members. weathervane.v1, the basket accumulator, stays readable so its
 // settings history still verifies; weathervane.v2 is the trend rider the runner runs. trench-digger.v1 stays readable
 // next to trench-digger.v2, which adds the optional exit.
-var SchemaIDs = []string{"trench-digger.v1", "trench-digger.v2", "balancer.v1", "weathervane.v1", "weathervane.v2"}
+var SchemaIDs = []string{"trench-digger.v1", "trench-digger.v2", "balancer.v1", "weathervane.v1", "weathervane.v2", "weathervane.v3"}
 
 // schemaFS holds copies of schemas/farmhands/<schema id>.schema.json. go:embed cannot reach outside the module, so
 // TestEmbeddedSchemasMatchSpec fails when a copy differs. Refresh them from backend/ with
 //
-//	cp ../schemas/farmhands/{trench-digger.v1,trench-digger.v2,balancer.v1,weathervane.v1,weathervane.v2}.schema.json internal/settings/schemas/
+//	cp ../schemas/farmhands/{trench-digger.v1,trench-digger.v2,balancer.v1,weathervane.v1,weathervane.v2,weathervane.v3}.schema.json internal/settings/schemas/
 //
 //go:embed schemas/*.schema.json
 var schemaFS embed.FS
@@ -53,7 +53,7 @@ type Common struct {
 	Stable        string `json:"stable"`
 	// MaxSlippageBps is the owner's slippage limit below a fresh venue quote, 1 to 500 basis points, or nil when the
 	// document omits it, which means DefaultMaxSlippageBps. Only trench-digger and balancer documents and
-	// weathervane.v2 can carry it.
+	// weathervane.v2 and v3 can carry it.
 	MaxSlippageBps *int `json:"maxSlippageBps,omitempty"`
 }
 
@@ -153,6 +153,12 @@ type WeathervaneV2 struct {
 	NewsGate          string      `json:"newsGate"`
 }
 
+// WeathervaneV3 extends the trend rider with the owner's final-day exit choice.
+type WeathervaneV3 struct {
+	WeathervaneV2
+	ExitBeforeExpiry bool `json:"exitBeforeExpiry,omitempty"`
+}
+
 // Weathervane is weathervane.v1.
 type Weathervane struct {
 	Common
@@ -179,6 +185,7 @@ type Settings struct {
 	Balancer       *Balancer
 	Weathervane    *Weathervane
 	WeathervaneV2  *WeathervaneV2
+	WeathervaneV3  *WeathervaneV3
 }
 
 // Issue is one schema or rule failure, with a JSON Pointer to the field that caused it.
@@ -367,6 +374,13 @@ func Check(doc []byte, permit *Permit) (Settings, []Issue, error) {
 		}
 		s.WeathervaneV2 = &d
 		r.weathervaneV2(&d)
+	case "weathervane.v3":
+		var d WeathervaneV3
+		if err := decodeStrict(canonical, &d); err != nil {
+			return s, nil, err
+		}
+		s.WeathervaneV3 = &d
+		r.weathervaneV2(&d.WeathervaneV2)
 	}
 	return s, r.sorted(), nil
 }
@@ -715,7 +729,7 @@ func (r *rules) weathervane(d *Weathervane) {
 	r.unbounded(d.Common, assets, true, basketPath)
 }
 
-// weathervaneV2 runs weathervane.v2's rules: its one asset is not the stable and, with a permit, the chain matches,
+// weathervaneV2 runs the v2 and v3 trend rules: the asset is not the stable and, with a permit, the chain matches,
 // the asset has a live buy and sell grant, and the tokens pass the token rules. It has no amount rules: the permit's
 // per-trade cap and budget size every trade.
 func (r *rules) weathervaneV2(d *WeathervaneV2) {

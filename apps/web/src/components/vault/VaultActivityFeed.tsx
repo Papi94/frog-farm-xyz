@@ -4,6 +4,7 @@ import { GRANT_INVALIDATED_TEXT } from "@/lib/vaultSafety";
 
 import Link from "next/link";
 import { useMemo } from "react";
+import type { Address } from "viem";
 import { Icon } from "@/components/icons";
 import {
   formatExplorerTxUrl,
@@ -22,7 +23,10 @@ import {
 import { ProofPill } from "@/components/plan/ProofPill";
 import { EmptyState, Notice, Status, type StatusKind } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
+import { WithheldDetailsNotice } from "@/components/WithheldDetailsNotice";
 import type { ChainConfig } from "@/config/chains";
+import { detailsAccess, isWithheld } from "@/lib/auth/gated";
+import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
 import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
@@ -73,6 +77,12 @@ export interface VaultActivityFeedProps {
   maxItems?: number;
   onOpenFullActivity?: () => void;
   fullActivityHref?: string;
+  /** Wallet sign-in session state for rendering withheld private details placeholders. */
+  walletSession?: WalletSessionState;
+  /** Owner wallet address when activity reports came from an authenticated include-mode read. */
+  payloadSessionAddress?: Address | null;
+  /** Opens the Wallet Sign-In prompt when withheld details require owner sign-in. */
+  onSignIn?: () => void;
 }
 
 function buildTokenLookup(
@@ -200,6 +210,9 @@ function ActivityRow({
   expectedSettingsHash,
   signerLabel,
   priorPlan,
+  walletSession,
+  payloadSessionAddress,
+  onSignIn,
 }: {
   item: GroupedActivityItem;
   config: ChainConfig;
@@ -208,12 +221,30 @@ function ActivityRow({
   expectedSettingsHash?: string | null;
   signerLabel: string;
   priorPlan?: PriorPlanContext;
+  walletSession?: WalletSessionState;
+  payloadSessionAddress?: Address | null;
+  onSignIn?: () => void;
 }) {
+  const sessionAllowed = sessionMatchesPayload(payloadSessionAddress, walletSession);
+
   switch (item.kind) {
     case "checks": {
-      const checked = verifiedReports?.get(reportRecordKey(item.latest));
+      const checked = sessionAllowed ? verifiedReports?.get(reportRecordKey(item.latest)) : undefined;
+      const checkProof = checked?.result ?? null;
       const verifiedPayload =
         checked && isVerifiedReasonedV2(checked.result) ? checked.result.payload.value : null;
+      // Present the signed withheld notice ONLY when the browser verifier confirmed the signature and returned "withheld".
+      const checkWithheld =
+        !verifiedPayload && checkProof?.status === "failed" && checkProof.failureCode === "withheld";
+      const checkFailedVerification =
+        !verifiedPayload && checkProof?.status === "failed" && checkProof.failureCode !== "withheld";
+      const checkRawWithheldUnverified =
+        !verifiedPayload && !checkWithheld && isWithheld(item.latest);
+      const checkAccess = checkWithheld
+        ? walletSession
+          ? detailsAccess(true, walletSession)
+          : "sign-in"
+        : "visible";
       const verifiedReason =
         verifiedPayload && verifiedPayload.reasons.length > 0
           ? renderCatalogReason(verifiedPayload.reasons[0], verifiedPayload.strategy.name)
@@ -244,6 +275,14 @@ function ActivityRow({
             <span className="small muted mono">{rangeText}</span>
           </div>
           <p className="vault-feed-headline">{verifiedReason ?? fallbackHeadline}</p>
+          {checkWithheld && <WithheldDetailsNotice access={checkAccess} onSignIn={onSignIn} compact />}
+          {checkRawWithheldUnverified && (
+            <p className="small muted" data-withheld-state={checkFailedVerification ? "failed" : "checking"}>
+              {checkFailedVerification
+                ? "Details unavailable: report signature could not be verified."
+                : "Details unavailable while signature check runs."}
+            </p>
+          )}
           {verifiedNotes.map((note, idx) => (
             <p key={`check-note-${idx}`} className="small muted">
               {note}
@@ -253,11 +292,13 @@ function ActivityRow({
             {priorPlan?.isPriorPlan && <span className="badge">Previous plan</span>}
             {!isPriorUnverified && (
               <ProofPill
-                proof={checked?.result ?? null}
+                proof={checkProof}
                 expectedSettingsHash={priorPlan?.isPriorPlan ? null : expectedSettingsHash ?? null}
                 reportSettingsHash={verifiedPayload?.settingsHash ?? null}
                 config={config}
                 signerLabel={signerLabel}
+                payloadSessionAddress={payloadSessionAddress}
+                walletSession={walletSession}
               />
             )}
           </div>
@@ -274,9 +315,11 @@ function ActivityRow({
         ? `Bought ${received} with ${spent}`
         : `Sold ${spent} for ${received}`;
 
-      const checkedRecords = item.reports
-        .map((record) => verifiedReports?.get(reportRecordKey(record)))
-        .filter((entry): entry is HeartbeatReport => entry !== undefined);
+      const checkedRecords = sessionAllowed
+        ? item.reports
+            .map((record) => verifiedReports?.get(reportRecordKey(record)))
+            .filter((entry): entry is HeartbeatReport => entry !== undefined)
+        : [];
       const verifiedDecision = checkedRecords.find(
         (entry) =>
           isVerifiedReasonedV2(entry.result) && entry.result.payload.kind === "decision",
@@ -292,7 +335,23 @@ function ActivityRow({
       const decisionNotes = verifiedPayload
         ? verifiedPayload.reasons.slice(1).map((reason) => renderCatalogReason(reason, verifiedPayload.strategy.name))
         : [];
-      const fallbackProof = checkedRecords[0]?.result ?? null;
+      const nonWithheldFailure = checkedRecords.find(
+        (entry) => entry.result.status === "failed" && entry.result.failureCode !== "withheld",
+      );
+      const verifiedWithheld = checkedRecords.find(
+        (entry) => entry.result.status === "failed" && entry.result.failureCode === "withheld",
+      );
+      const fallbackProof =
+        nonWithheldFailure?.result ?? verifiedWithheld?.result ?? checkedRecords[0]?.result ?? null;
+      // Never show the signed withheld notice unless the browser verifier confirmed the signature as "withheld".
+      const tradeWithheld = !verifiedPayload && !nonWithheldFailure && Boolean(verifiedWithheld);
+      const tradeRawWithheldUnverified =
+        !verifiedPayload && !tradeWithheld && item.reports.some((record) => isWithheld(record));
+      const tradeAccess = tradeWithheld
+        ? walletSession
+          ? detailsAccess(true, walletSession)
+          : "sign-in"
+        : "visible";
       const isPriorUnverifiedTrade = Boolean(priorPlan?.isPriorPlan && !verifiedDecision);
 
       return (
@@ -306,6 +365,14 @@ function ActivityRow({
           </div>
           <p className="vault-feed-headline">{headline}</p>
           {decisionLine && <p className="small muted">{decisionLine}</p>}
+          {tradeWithheld && <WithheldDetailsNotice access={tradeAccess} onSignIn={onSignIn} compact />}
+          {tradeRawWithheldUnverified && (
+            <p className="small muted" data-withheld-state={nonWithheldFailure ? "failed" : "checking"}>
+              {nonWithheldFailure
+                ? "Details unavailable: report signature could not be verified."
+                : "Details unavailable while signature check runs."}
+            </p>
+          )}
           {decisionNotes.map((note, idx) => (
             <p key={`decision-note-${idx}`} className="small muted">
               {note}
@@ -325,6 +392,8 @@ function ActivityRow({
                   reportSettingsHash={verifiedPayload?.settingsHash ?? null}
                   config={config}
                   signerLabel={signerLabel}
+                  payloadSessionAddress={payloadSessionAddress}
+                  walletSession={walletSession}
                 />
               )}
             </div>
@@ -546,6 +615,9 @@ export function VaultActivityFeed({
   maxItems,
   onOpenFullActivity,
   fullActivityHref,
+  walletSession,
+  payloadSessionAddress,
+  onSignIn,
 }: VaultActivityFeedProps) {
   const lookup = useMemo(() => buildTokenLookup(config, tokens), [config, tokens]);
   const priorPlanLookup = useMemo(
@@ -657,6 +729,9 @@ export function VaultActivityFeed({
                   expectedSettingsHash={expectedSettingsHash}
                   signerLabel={signerLabel}
                   priorPlan={priorPlanLookup.get(item.id)}
+                  walletSession={walletSession}
+                  payloadSessionAddress={payloadSessionAddress}
+                  onSignIn={onSignIn}
                 />
               ))}
             </ol>

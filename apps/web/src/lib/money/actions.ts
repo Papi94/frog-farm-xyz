@@ -31,7 +31,7 @@ export function planActions({ asOf, money, plan, overlap }: Summary): PlanAction
     return [...withdraw, ...stop, ...hold];
   }
   if (plan.state === "parked") {
-    return [...(canRenew && plan.settings?.schema === "weathervane.v2" && liveBuy && liveSell ? ["resume" as const] : []), ...stop, ...withdraw];
+    return [...(canRenew && (plan.settings?.schema === "weathervane.v2" || plan.settings?.schema === "weathervane.v3") && liveBuy && liveSell ? ["resume" as const] : []), ...stop, ...withdraw];
   }
   if (plan.activity === "sell-only") return [...(liveSell ? ["stop-plan" as const] : []), ...withdraw];
   return ["deposit", ...stop, ...withdraw];

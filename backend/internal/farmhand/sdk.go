@@ -49,7 +49,8 @@ type SDKRunner struct {
 	// ParkedDry is a park a dry run recorded; only dry runs see it.
 	ParkedDry *sdk.Park
 	// Basis reconciles the book's fills with on-chain Executed events for a VerifyBasis strategy: before every sell,
-	// and on the tick after the book gains a fill. Nil holds every sell of such a strategy with basis-unverified.
+	// and on the tick after the book gains a fill. It also resolves pending sends when the strategy only needs
+	// settlement tracking. Nil holds every VerifyBasis sale with basis-unverified.
 	Basis BasisChecker
 
 	// basisDue is set when the book gained a live fill and cleared by the next matching reconciliation.
@@ -118,12 +119,12 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 	verify := spec.VerifyBasis && r.Engine.Sells()
 	var basis *audit.BasisCheck
 	var pending *audit.PendingCheck
-	if verify && r.Basis != nil && r.Basis.Pending(r.Book) {
+	if r.Basis != nil && r.Basis.Pending(r.Book) {
 		// A sent trade whose receipt was not read in time: one targeted receipt read settles it, so the strategy never
 		// decides a sale on a book that may miss one.
 		book, pc := r.Basis.Resolve(ctx, r.Book, snap.BlockNumber)
 		r.Book, pending = book, &pc
-		if pc.Landed+pc.Failed+pc.Replaced > 0 {
+		if verify && pc.Landed+pc.Failed+pc.Replaced > 0 {
 			r.basisDue = true
 		}
 	}

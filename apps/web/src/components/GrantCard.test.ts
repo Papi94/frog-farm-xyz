@@ -1,0 +1,183 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { Address } from "viem";
+import { describe, expect, it } from "vitest";
+import { baseConfig, hederaTestnetConfig, type ChainConfig } from "@/config/chains";
+import type { GrantView, VaultState } from "@/lib/chainReads";
+import { ORACLE_CHECK_REQUIRED_TEXT } from "@/lib/priceCheck";
+import { GrantCard } from "./GrantCard";
+
+const VAULT = "0xc27e111111111111111111111111111111111272" as Address;
+const OWNER = "0x1111111111111111111111111111111111111111" as Address;
+const OPERATOR = "0x2222222222222222222222222222222222222222" as Address;
+const ADAPTER = "0x00000000000000000000000000000000000ada01" as Address;
+const ASSET_IN = "0x3333333333333333333333333333333333333333" as Address;
+const ASSET_OUT = "0x4444444444444444444444444444444444444444" as Address;
+const FEED_IN = "0x5555555555555555555555555555555555555555" as Address;
+const FEED_OUT = "0x6666666666666666666666666666666666666666" as Address;
+const NOW = 1_798_761_600n;
+
+function makeGrant(): GrantView {
+  return {
+    id: 1n,
+    operator: OPERATOR,
+    adapter: ADAPTER,
+    tokenIn: ASSET_IN,
+    tokenOut: ASSET_OUT,
+    maxAmountPerTrade: 10_000_000n,
+    totalBudget: 200_000_000n,
+    spent: 0n,
+    expiry: NOW + 86_400n * 14n,
+    revoked: false,
+    maxExecutionsPerWindow: 4,
+    windowSeconds: 21_600,
+    windowStart: 0n,
+    executionsInWindow: 0,
+    remaining: 4n,
+    windowResetsAt: 0n,
+  };
+}
+
+function makeState(oracleCheckDisabled: boolean): VaultState {
+  return {
+    address: VAULT,
+    owner: OWNER,
+    nextGrantId: 2n,
+    grants: [makeGrant()],
+    omittedGrants: 0n,
+    tokens: [
+      {
+        address: ASSET_IN,
+        symbol: "USDC",
+        decimals: 6,
+        balance: 500_000_000n,
+        config: {
+          allowed: true,
+          oracleCheckDisabled: false,
+          feed: FEED_IN,
+          maxSpreadBps: 100,
+          maxStaleness: 90_000,
+        },
+        usdValue: 500,
+        unitUsd: 1,
+      },
+      {
+        address: ASSET_OUT,
+        symbol: "WBTC",
+        decimals: 8,
+        balance: 0n,
+        config: {
+          allowed: true,
+          oracleCheckDisabled,
+          feed: FEED_OUT,
+          maxSpreadBps: 100,
+          maxStaleness: 90_000,
+        },
+        usdValue: 0,
+        unitUsd: 50_000,
+      },
+    ],
+    adapters: [{ address: ADAPTER, enabled: true }],
+    nowSeconds: NOW,
+  };
+}
+
+function stripTags(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+describe("GrantCard check-off eligibility", () => {
+  it("renders Eligible with no check-off warning when the Chainlink price check is on", () => {
+    const html = renderToStaticMarkup(
+      createElement(GrantCard, {
+        grant: makeGrant(),
+        state: makeState(false),
+        config: { ...baseConfig, guardedAdapters: [] },
+      }),
+    );
+    const text = stripTags(html);
+    expect(html).not.toContain("data-check-off=");
+    expect(text).toContain("Default Farmhand Eligible");
+    expect(text).not.toContain("No on-chain price bound");
+    expect(text).not.toContain("Price check required");
+  });
+
+  it("renders blocked danger badge on a mainnet plain adapter when price check is off", () => {
+    const mainnetPlain: ChainConfig = { ...baseConfig, guardedAdapters: [] };
+    const html = renderToStaticMarkup(
+      createElement(GrantCard, {
+        grant: makeGrant(),
+        state: makeState(true),
+        config: mainnetPlain,
+      }),
+    );
+    const text = stripTags(html);
+    expect(html).toContain('data-check-off="unbounded-price"');
+    expect(html).toContain("badge-danger");
+    expect(text).toContain("No on-chain price bound");
+    expect(text).toContain("Blocked:");
+  });
+
+  it("renders a Testnet only warning badge and note on a testnet plain adapter", () => {
+    const testnetPlain: ChainConfig = { ...hederaTestnetConfig, guardedAdapters: [] };
+    const html = renderToStaticMarkup(
+      createElement(GrantCard, {
+        grant: makeGrant(),
+        state: makeState(true),
+        config: testnetPlain,
+      }),
+    );
+    const text = stripTags(html);
+    expect(html).toContain('data-check-off="unbounded-price"');
+    expect(html).toContain("badge-warning");
+    expect(text).toContain("Testnet only");
+    expect(text).not.toContain("Blocked:");
+  });
+
+  it("renders a neutral Price check off badge for an oracle-optional guarded adapter on mainnet", () => {
+    const mainnetOptionalGuard: ChainConfig = {
+      ...baseConfig,
+      guardedAdapters: [{ address: ADAPTER, oracleRequired: false }],
+    };
+    const html = renderToStaticMarkup(
+      createElement(GrantCard, {
+        grant: makeGrant(),
+        state: makeState(true),
+        config: mainnetOptionalGuard,
+      }),
+    );
+    const text = stripTags(html);
+    expect(html).toContain('data-check-off="guard-twap"');
+    expect(html).not.toContain("badge-danger");
+    expect(html).not.toContain("badge-warning");
+    expect(text).toContain("Price check off");
+    expect(text).toContain("Eligible ·");
+  });
+
+  it("renders a blocked Price check required danger badge for a production guard (oracleRequired: true)", () => {
+    const productionGuard: ChainConfig = {
+      ...hederaTestnetConfig,
+      guardedAdapters: [{ address: ADAPTER, oracleRequired: true }],
+    };
+    const html = renderToStaticMarkup(
+      createElement(GrantCard, {
+        grant: makeGrant(),
+        state: makeState(true),
+        config: productionGuard,
+      }),
+    );
+    const text = stripTags(html);
+    expect(html).toContain('data-check-off="oracle-check-required"');
+    expect(html).toContain("badge-danger");
+    expect(text).toContain("Price check required");
+    expect(text).toContain("Blocked:");
+    expect(text).toContain(ORACLE_CHECK_REQUIRED_TEXT);
+  });
+});

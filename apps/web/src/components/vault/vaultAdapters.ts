@@ -61,6 +61,7 @@ export function toPlanSummary(
           hash: plan.settings.hash,
           exit: toSummaryExit(plan.settings.exit),
           onPark: plan.settings.onPark,
+          exitBeforeExpiry: plan.settings.exitBeforeExpiry,
         }
       : null,
   };

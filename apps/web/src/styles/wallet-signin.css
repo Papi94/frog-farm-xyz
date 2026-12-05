@@ -1,0 +1,140 @@
+/* ============================================================================
+   Wallet Sign-In Control & Withheld Details Placeholder (.ff-signin-*, .ff-withheld-*)
+   Strict design-token-only CSS. Zero hardcoded hex, rgb, or rgba colors.
+   ============================================================================ */
+
+.ff-signin-hud-btn {
+  white-space: nowrap;
+}
+
+.ff-signin-hud-btn.is-signed-in {
+  border-color: var(--ff-pine);
+}
+
+.ff-signin-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ff-moss);
+  border: 1px solid var(--ff-ink);
+  flex-shrink: 0;
+}
+
+.ff-signin-modal-body {
+  display: grid;
+  gap: var(--pf-space-4);
+}
+
+.ff-signin-lead {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ff-ink);
+}
+
+.ff-signin-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--pf-space-2);
+  width: 100%;
+}
+
+.ff-signin-wallet-section {
+  display: grid;
+  gap: var(--pf-space-3);
+  margin-top: var(--pf-space-4);
+  padding-top: var(--pf-space-4);
+  border-top: 1px solid var(--ff-linen-deep);
+}
+
+.ff-signin-wallet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.ff-signin-wallet-head strong {
+  font-size: 0.92rem;
+  color: var(--ff-ink);
+}
+
+.ff-withheld-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-3);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border-radius: 14px;
+  border: 1.5px solid var(--ff-linen-deep);
+  background: var(--ff-parchment);
+  color: var(--ff-ink);
+  min-width: 0;
+}
+
+.ff-withheld-box--compact {
+  padding: var(--pf-space-2) var(--pf-space-3);
+  border-radius: 12px;
+}
+
+.ff-withheld-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--ff-linen);
+  color: var(--ff-pine);
+  flex-shrink: 0;
+}
+
+.ff-withheld-icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.ff-withheld-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ff-withheld-copy strong {
+  font-size: 0.9rem;
+  line-height: 1.35;
+  color: var(--ff-ink);
+}
+
+.ff-withheld-copy p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--ff-sage-ink);
+}
+
+.ff-withheld-action {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .ff-withheld-action {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .ff-signin-footer {
+    justify-content: stretch;
+  }
+
+  .ff-signin-footer .game-btn {
+    flex: 1 1 auto;
+  }
+}

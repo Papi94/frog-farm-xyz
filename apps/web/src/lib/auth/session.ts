@@ -78,21 +78,83 @@ export function deriveSessionState(i: SessionInputs): WalletSessionState {
 // Indexers this page holds a live session with, by origin. Readers of owner-gated routes send cookies only to these:
 // a credentialed request to an indexer without sign-in fails CORS, so the default stays credentials "omit".
 const sessions = new Map<string, SignedIn>();
+const sessionListeners = new Set<() => void>();
+
+function notifySessionListeners() {
+  for (const listener of sessionListeners) listener();
+}
+
+export function subscribeSessionStore(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
 
 export function rememberSession(indexerUrl: string, session: SessionInfo | undefined) {
   const key = new URL(indexerUrl).origin;
-  if (session?.signedIn) sessions.set(key, session);
-  else sessions.delete(key);
+  const previous = sessions.get(key);
+  if (session?.signedIn) {
+    const unchanged =
+      previous !== undefined &&
+      previous.address.toLowerCase() === session.address.toLowerCase() &&
+      previous.expiresAt === session.expiresAt &&
+      previous.csrfToken === session.csrfToken;
+    sessions.set(key, session);
+    if (!unchanged) notifySessionListeners();
+  } else if (previous !== undefined) {
+    sessions.delete(key);
+    notifySessionListeners();
+  }
+}
+
+/** The live session stored for base's origin, pruning expired entries automatically. */
+export function activeSessionFor(base: URL | string | undefined, now = Date.now()): SignedIn | undefined {
+  if (!base) return undefined;
+  let key: string;
+  try {
+    key = new URL(base).origin;
+  } catch {
+    return undefined;
+  }
+  const s = sessions.get(key);
+  if (!s) return undefined;
+  if (Date.parse(s.expiresAt) <= now) {
+    sessions.delete(key);
+    notifySessionListeners();
+    return undefined;
+  }
+  return s;
 }
 
 /** The fetch credentials mode for a read from base: "include" only while signed in there. */
 export function credentialsFor(base: URL | string, now = Date.now()): RequestCredentials {
-  const key = new URL(base).origin;
-  const s = sessions.get(key);
-  if (!s) return "omit";
-  if (Date.parse(s.expiresAt) <= now) {
-    sessions.delete(key);
-    return "omit";
-  }
-  return "include";
+  return activeSessionFor(base, now) ? "include" : "omit";
+}
+
+/**
+ * Stable cache-scoping token for base's origin: "omit" when disconnected, signed out, expired, or on another account;
+ * "include:<lowercase-address>" only while the connected wallet holds a live session on base.
+ */
+export function sessionScopeFor(base: URL | string | undefined, now = Date.now()): string {
+  const s = activeSessionFor(base, now);
+  return s ? `include:${s.address.toLowerCase()}` : "omit";
+}
+
+/** The signed-in owner address currently active for base's origin, or undefined when reads use "omit". */
+export function sessionAddressFor(base: URL | string | undefined, now = Date.now()): Address | undefined {
+  return activeSessionFor(base, now)?.address;
+}
+
+/**
+ * Returns true if a payload fetched under `fetchedSession` (an owner address for an include-mode read, or
+ * null/undefined for a public omit-mode read) may be rendered under the current walletSession state.
+ */
+export function sessionMatchesPayload(
+  fetchedSession: Address | string | null | undefined,
+  walletSession: WalletSessionState | undefined,
+): boolean {
+  if (!fetchedSession) return true;
+  if (!walletSession || walletSession.status !== "signed-in") return false;
+  return walletSession.address.toLowerCase() === fetchedSession.toLowerCase();
 }

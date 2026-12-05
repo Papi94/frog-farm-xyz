@@ -142,7 +142,7 @@ export function buildSetPlanEndDate(context: MoneyPlanContext, expiry: bigint) {
 export function buildResumePlan(context: MoneyPlanContext) {
   const { state, grants } = context;
   const facts = planFacts(context);
-  if (facts.settings.farmhand !== "weathervane" || facts.settings.schemaVersion !== "2" || facts.settings.resumeNonce >= 0xffff_ffff) {
+  if (facts.settings.farmhand !== "weathervane" || facts.settings.schemaVersion === "1" || facts.settings.resumeNonce >= 0xffff_ffff) {
     throw new Error("Only a current Weathervane plan can be resumed this way.");
   }
   const active = grants.filter(({ grant }) => isLivePermit(grant, state.nowSeconds));

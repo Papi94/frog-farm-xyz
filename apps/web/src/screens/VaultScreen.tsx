@@ -64,6 +64,8 @@ import {
 import { VaultProtectionsPanel } from "@/components/vault/VaultProtectionsPanel";
 import { collectActivityReportRecords, verifyActivityReports } from "@/components/vault/verifyActivityReports";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
+import { useWalletSessionContext } from "@/components/WalletSessionContext";
+import { useSessionScope } from "@/lib/auth/useWalletSession";
 import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
@@ -115,7 +117,7 @@ export function vaultUsdSummary(state: VaultState): { value?: number; partial: b
   return { value: undefined, partial: usd.partial || hasNative, empty };
 }
 
-function resolveTab(rawTab: string | null): Tab {
+export function resolveVaultTab(rawTab: string | null): Tab {
   if (rawTab === "farmhand") return "overview";
   return TABS.find(([id]) => id === rawTab)?.[0] ?? "overview";
 }
@@ -137,7 +139,7 @@ function indexerViewStatus(query: {
 
 export function VaultScreen() {
   const search = useSearchParams();
-  const requestedTab = resolveTab(search.get("tab"));
+  const requestedTab = resolveVaultTab(search.get("tab"));
   const [needsRpcState, setNeedsRpcState] = useState(false);
   const loadState =
     requestedTab === "balances" ||
@@ -256,20 +258,38 @@ function VaultBody({
   const router = useRouter();
   const publicClient = usePublicClient({ chainId: scope.config.id });
   const watched = useWatchedVaults(scope.config.id, scope.account);
+  const { state: walletSession, openModal: openSignInModal } = useWalletSessionContext();
+  const sessionScope = useSessionScope(scope.config.indexerUrl);
+  const activityScopeKey = `${scope.config.id}:${vault.toLowerCase()}:${sessionScope}`;
   const [tab, setTab] = useState<Tab>(initialTab);
   const [directLink, setDirectLink] = useState(true);
   const [historyRange, setHistoryRange] = useState<HistoryRange>("7d");
   const [olderActivity, setOlderActivity] = useState<{
+    scopeKey: string;
     items: GroupedActivityItem[];
     nextCursor: string | null;
     initialized: boolean;
-  }>({ items: [], nextCursor: null, initialized: false });
-  const [loadingMoreActivity, setLoadingMoreActivity] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState<string>();
+  }>({ scopeKey: activityScopeKey, items: [], nextCursor: null, initialized: false });
+  const [loadingMoreScope, setLoadingMoreScope] = useState<string | null>(null);
+  const [loadMoreErrorState, setLoadMoreErrorState] = useState<{ scopeKey: string; message: string }>();
   const loadMoreAbort = useRef<AbortController | null>(null);
+  const activityScopeRef = useRef(activityScopeKey);
   const stockSection = useRef<HTMLElement>(null);
 
+  const activeOlderActivity =
+    olderActivity.scopeKey === activityScopeKey
+      ? olderActivity
+      : { scopeKey: activityScopeKey, items: [], nextCursor: null, initialized: false };
+  const loadingMoreActivity = loadingMoreScope === activityScopeKey;
+  const loadMoreError =
+    loadMoreErrorState?.scopeKey === activityScopeKey ? loadMoreErrorState.message : undefined;
+
   useEffect(() => () => loadMoreAbort.current?.abort(), []);
+  useEffect(() => {
+    activityScopeRef.current = activityScopeKey;
+    // Abort any in-flight pagination read from a prior session, chain, or vault immediately.
+    loadMoreAbort.current?.abort();
+  }, [activityScopeKey]);
   useEffect(() => {
     if (!initialDepositAmount || tab !== "balances") return;
     const frame = requestAnimationFrame(() => {
@@ -374,12 +394,12 @@ function VaultBody({
   ]);
 
   const mergedActivityItems = useMemo(
-    () => mergeActivityPages(activityQuery.data?.items ?? [], olderActivity.items),
-    [activityQuery.data?.items, olderActivity.items],
+    () => mergeActivityPages(activityQuery.data?.items ?? [], activeOlderActivity.items),
+    [activityQuery.data?.items, activeOlderActivity.items],
   );
 
-  const nextActivityCursor = olderActivity.initialized
-    ? olderActivity.nextCursor
+  const nextActivityCursor = activeOlderActivity.initialized
+    ? activeOlderActivity.nextCursor
     : activityQuery.data?.nextCursor ?? null;
 
   const knownHeartbeatMap = useMemo(
@@ -406,6 +426,7 @@ function VaultBody({
       verifiedSettingsHash,
       summaryData?.plan?.planId,
       activityProofFingerprint,
+      sessionScope,
     ],
     enabled: Boolean(
       publicClient &&
@@ -511,11 +532,12 @@ function VaultBody({
 
   const loadMoreActivity = useCallback(async () => {
     if (!nextActivityCursor || loadingMoreActivity) return;
+    const scopeAtStart = activityScopeRef.current;
     loadMoreAbort.current?.abort();
     const controller = new AbortController();
     loadMoreAbort.current = controller;
-    setLoadingMoreActivity(true);
-    setLoadMoreError(undefined);
+    setLoadingMoreScope(scopeAtStart);
+    setLoadMoreErrorState(undefined);
     try {
       const snapshot = await readActivity(
         scope.config,
@@ -523,22 +545,24 @@ function VaultBody({
         { limit: 30, cursor: nextActivityCursor },
         controller.signal,
       );
+      if (controller.signal.aborted || activityScopeRef.current !== scopeAtStart) return;
       if (snapshot.status === "available") {
         setOlderActivity((prev) => ({
-          items: mergeActivityPages(prev.items, snapshot.data.items),
+          scopeKey: scopeAtStart,
+          items: mergeActivityPages(prev.scopeKey === scopeAtStart ? prev.items : [], snapshot.data.items),
           nextCursor: snapshot.data.nextCursor,
           initialized: true,
         }));
       } else {
-        setLoadMoreError(snapshot.message);
+        setLoadMoreErrorState({ scopeKey: scopeAtStart, message: snapshot.message });
       }
     } catch (error) {
-      if (!controller.signal.aborted) {
-        setLoadMoreError(errorMessage(error));
+      if (!controller.signal.aborted && activityScopeRef.current === scopeAtStart) {
+        setLoadMoreErrorState({ scopeKey: scopeAtStart, message: errorMessage(error) });
       }
     } finally {
-      if (!controller.signal.aborted) {
-        setLoadingMoreActivity(false);
+      if (!controller.signal.aborted && activityScopeRef.current === scopeAtStart) {
+        setLoadingMoreScope((current) => (current === scopeAtStart ? null : current));
       }
     }
   }, [nextActivityCursor, loadingMoreActivity, scope.config, vault]);
@@ -764,6 +788,7 @@ function VaultBody({
     verifiedLiveness: heartbeatQuery.verifiedLiveness,
     proofsPending: heartbeatQuery.proofsPending,
     proofError: heartbeatQuery.proofError ? errorMessage(heartbeatQuery.proofError) : undefined,
+    sessionAddress: heartbeatQuery.sessionAddress,
     unavailableMessage: heartbeatQuery.unavailableMessage,
     errorMessage: heartbeatQuery.error ? errorMessage(heartbeatQuery.error) : undefined,
     retrying: heartbeatQuery.isFetching,
@@ -793,6 +818,7 @@ function VaultBody({
   const activityView = {
     status: activityStatus,
     items: mergedActivityItems,
+    sessionAddress: activityQuery.sessionAddress,
     unavailableMessage: activityQuery.unavailableMessage,
     errorMessage: activityQuery.error ? errorMessage(activityQuery.error) : undefined,
     retrying: activityQuery.isFetching,
@@ -874,6 +900,8 @@ function VaultBody({
             onOpenBalances={originVerified ? openStock : undefined}
             onOpenFullActivity={() => selectTab("activity")}
             fullActivityHref={fullActivityHref}
+            walletSession={walletSession}
+            onSignIn={openSignInModal}
           />
         )}
         {tab === "balances" &&
@@ -946,6 +974,9 @@ function VaultBody({
             loadingMore={loadingMoreActivity}
             loadMoreError={loadMoreError}
             onLoadMore={() => void loadMoreActivity()}
+            walletSession={walletSession}
+            payloadSessionAddress={activityQuery.sessionAddress}
+            onSignIn={openSignInModal}
           />
         )}
       </div>

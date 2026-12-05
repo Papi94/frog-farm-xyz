@@ -148,6 +148,7 @@ type Config struct {
 type Fleet struct {
 	cfg      Config
 	backend  *NonceManager
+	nonces   fills.Nonces
 	indexer  Indexer
 	verifier settings.Chain
 	txs      *txCache
@@ -238,7 +239,13 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	if err != nil {
 		return nil, err
 	}
-	return &Fleet{cfg: cfg, backend: nm, indexer: indexer, verifier: verifier, txs: &txCache{src: verifier, m: map[common.Hash]settings.Tx{}},
+	// Receipt reconciliation needs the mined nonce from the underlying RPC. The nonce manager only exposes
+	// the pending nonce used to sign and the log reader may be a separate client.
+	nonces, _ := backend.(fills.Nonces)
+	if nonces == nil {
+		nonces, _ = cfg.Logs.(fills.Nonces)
+	}
+	return &Fleet{cfg: cfg, backend: nm, nonces: nonces, indexer: indexer, verifier: verifier, txs: &txCache{src: verifier, m: map[common.Hash]settings.Tx{}},
 		pricer: pricer, units: map[unitKey]*unit{},
 		seqs: map[common.Address]*reporter.Sequences{}}, nil
 }

@@ -8,10 +8,25 @@ import {
   type ReportField,
 } from "@/components/plan";
 import { durationLabel, type StatusKind } from "@/components/ui";
-import type { GrantFields, ProposalKind, ProposalPayload, ProposalReason } from "@/lib/byo/bundle";
+import {
+  parseProposalPayload,
+  type GrantFields,
+  type ProposalKind,
+  type ProposalPayload,
+  type ProposalReason,
+} from "@/lib/byo/bundle";
 import type { GrantTightening, reviewPairingFragment, reviewProposalFragment } from "@/lib/byo/proposal";
-import type { BlockCode, Risk } from "@/lib/byo/risk";
+import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { parseAmount, shortAddress } from "@/lib/format";
+import type { ProposalsPageProposal } from "@/lib/indexer/generated";
+import {
+  ORACLE_CHECK_REQUIRED_TEXT,
+  UNBOUNDED_PRICE_MAINNET_TEXT,
+  UNBOUNDED_PRICE_TESTNET_TEXT,
+  type PriceBound,
+} from "@/lib/priceCheck";
+import { same } from "@/lib/reports/envelopes";
+import { decodePayloadBytes } from "@/lib/reports/payload";
 
 /** Mandatory plain-language notice parts shown wherever owners set up or pair a BYO agent. */
 export const BYO_NO_LIABILITY_PARTS = {
@@ -120,6 +135,20 @@ export function describeBlockCode(code: BlockCode, options?: { targetChainName?:
       return {
         heading: "Frog Farm will not build this.",
         detail: "These token settings do not keep the Chainlink price check enabled within the default spread.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "unbounded-price":
+      return {
+        heading: "No on-chain price bound on mainnet.",
+        detail: UNBOUNDED_PRICE_MAINNET_TEXT,
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "oracle-check-required":
+      return {
+        heading: "Price check required on this route.",
+        detail: ORACLE_CHECK_REQUIRED_TEXT,
         isTampered: false,
         needsWalletOrNetwork: false,
       };
@@ -280,6 +309,63 @@ export function riskStatusKind(risk: Risk | "Blocked"): StatusKind {
   }
 }
 
+export interface PriceBoundDisplay {
+  label: string;
+  kind: StatusKind;
+  tileNote: string;
+  finePrint: string;
+  warningText?: string;
+}
+
+/**
+ * Translates lib/byo's PriceBound ("vault-floor" | "guard-twap" | "unbounded") into honest, chain-aware badge
+ * and warning copy. Fails closed when `bound` is absent rather than claiming Chainlink protection.
+ */
+export function describePriceBound(bound?: PriceBound, testnet = true): PriceBoundDisplay {
+  switch (bound) {
+    case "unbounded":
+      if (!testnet) {
+        return {
+          label: "No on-chain price bound",
+          kind: "danger",
+          tileNote: "Unbounded on-chain · blocked on mainnet",
+          finePrint: "Unbounded on-chain · blocked on mainnet",
+          warningText: UNBOUNDED_PRICE_MAINNET_TEXT,
+        };
+      }
+      return {
+        label: "No on-chain price bound",
+        kind: "warning",
+        tileNote: "Unbounded on-chain · testnet only",
+        finePrint: "Unbounded on-chain · testnet only",
+        warningText: UNBOUNDED_PRICE_TESTNET_TEXT,
+      };
+    case "guard-twap":
+      return {
+        label: "Guarded TWAP",
+        kind: "info",
+        tileNote: "Guarded adapter TWAP slippage floor",
+        finePrint: "Guarded adapter TWAP slippage floor",
+      };
+    case "vault-floor":
+      return {
+        label: "Chainlink checked",
+        kind: "neutral",
+        tileNote: "Chainlink price check active",
+        finePrint: "Vault Chainlink price floor",
+      };
+    default:
+      return {
+        label: "Price bound unknown",
+        kind: "danger",
+        tileNote: "Price bound could not be verified",
+        finePrint: "Price bound could not be verified",
+        warningText:
+          "Frog Farm could not confirm what bounds fills on-chain for this request. Reopen the link before signing.",
+      };
+  }
+}
+
 /** Formats a raw token amount cleanly for display, removing insignificant trailing fractional zeros. */
 export function formatCleanTokenAmount(raw: bigint, decimals: number, symbol: string): string {
   const formatted = formatUnits(raw, decimals);
@@ -360,6 +446,71 @@ export function formatProposalHeadline(
     return `Change ${details.pairLabel} limits to ${details.maxPerTradeLabel} per trade and ${details.totalBudgetLabel} total`;
   }
   return `Let your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel}`;
+}
+
+/** Looks up reviewed token and adapter metadata from the pinned manifest for a BYO proposal payload. */
+export function resolveAssetsForPayload(chainId: number, payload: ProposalPayload): ByoAssetSummary | undefined {
+  if (payload.kind === "permit.revoke") return undefined;
+  const deployment = pinnedDeployment(chainId);
+  if (!deployment) return undefined;
+  const entries = Object.entries(deployment.tokens);
+  const input = entries.find(([, token]) => same(token.address, payload.grant.tokenIn));
+  const output = entries.find(([, token]) => same(token.address, payload.grant.tokenOut));
+  const adapter = deployment.adapters.find((item) => same(item.address, payload.grant.adapter));
+  if (!input || !output || !adapter) return undefined;
+  return {
+    input: { symbol: input[0], decimals: input[1].decimals },
+    output: { symbol: output[0], decimals: output[1].decimals },
+    adapter: { name: adapter.name, address: adapter.address },
+  };
+}
+
+export interface IndexedProposalPreview {
+  headline: string;
+  kindLabel: string;
+  reason: RenderedProposalReason | null;
+  pairLabel?: string;
+  maxPerTradeLabel?: string;
+  totalBudgetLabel?: string;
+  rateLabel?: string;
+  payloadValid: boolean;
+}
+
+/**
+ * Produces an advisory typed summary for one indexer-listed proposal without rendering free prose.
+ * Opening the item still runs full browser signature verification and live on-chain vault checks.
+ */
+export function summarizeIndexedProposal(
+  item: ProposalsPageProposal,
+  chainId: number,
+): IndexedProposalPreview {
+  const kindLabel = formatProposalKindLabel(item.kind);
+  try {
+    const decoded = decodePayloadBytes(item.request.payloadBase64);
+    if (typeof decoded === "string") {
+      return { headline: kindLabel, kindLabel, reason: null, payloadValid: false };
+    }
+    const payload = parseProposalPayload(decoded, item.kind);
+    const assets = resolveAssetsForPayload(chainId, payload);
+    const headline = formatProposalHeadline(payload, assets);
+    const reason = renderProposalReasonView(payload.reason);
+    if (payload.kind === "permit.revoke") {
+      return { headline, kindLabel, reason, payloadValid: true };
+    }
+    const details = formatByoGrantDetails(payload.grant, assets);
+    return {
+      headline,
+      kindLabel,
+      reason,
+      pairLabel: details.pairLabel,
+      maxPerTradeLabel: details.maxPerTradeLabel,
+      totalBudgetLabel: details.totalBudgetLabel,
+      rateLabel: details.rateLabel,
+      payloadValid: true,
+    };
+  } catch {
+    return { headline: kindLabel, kindLabel, reason: null, payloadValid: false };
+  }
 }
 
 export interface RenderedProposalReason {

@@ -2,7 +2,10 @@
 
 import "@/styles/plan.css";
 import Link from "next/link";
+import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
+import type { DetailsAccess } from "@/lib/auth/gated";
+import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import { formatTokenAmount } from "@/lib/format";
 import { Meter } from "../ui/Meter";
 import { PlanPath } from "../ui/PlanPath";
@@ -44,6 +47,14 @@ export interface PlanStoryProps {
   takeProfitValuations?: ReadonlyMap<string, TakeProfitValuationState>;
   /** Optional money actions rendered as tiles beneath the plan summary. */
   actions?: readonly PlanStoryAction[];
+  /** Result of detailsAccess(withheld, session) when the latest check payload is withheld for the owner. */
+  detailsAccess?: DetailsAccess;
+  /** Opens the Wallet Sign-In prompt when detailsAccess is "sign-in" or "switch-account". */
+  onSignIn?: () => void;
+  /** Owner wallet address when latestReport/proof came from an authenticated include-mode read. */
+  payloadSessionAddress?: Address | null;
+  /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
+  walletSession?: WalletSessionState;
   className?: string;
 }
 
@@ -278,16 +289,23 @@ export function PlanStory({
   config,
   takeProfitValuations,
   actions = [],
+  detailsAccess,
+  onSignIn,
+  payloadSessionAddress = null,
+  walletSession,
   className = "",
 }: PlanStoryProps) {
+  const sessionAllowed = sessionMatchesPayload(payloadSessionAddress, walletSession);
+  const safeLatestReport = sessionAllowed ? latestReport : null;
+  const safeProof = sessionAllowed ? proof : null;
   const settingsUnverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
   const verifiedFarmhand = settingsUnverified ? null : plan.farmhand;
   const displayName = catalogDisplayName(verifiedFarmhand, plan.kind, plan.settingsStatus);
   const badge = planBadge(plan);
-  const headline = planHeadline(plan, latestReport);
+  const headline = planHeadline(plan, safeLatestReport);
 
   const fallbackNow = Number(
-    nowSeconds ?? latestReport?.checkedAt ?? plan.liveness.lastCheckAt ?? plan.hiredAt.time,
+    nowSeconds ?? safeLatestReport?.checkedAt ?? plan.liveness.lastCheckAt ?? plan.hiredAt.time,
   );
   const term = computeTermProgress(plan.hiredAt.time, plan.endsAt, fallbackNow);
 
@@ -379,8 +397,8 @@ export function PlanStory({
 
       <Heartbeat
         liveness={plan.liveness}
-        report={latestReport}
-        proof={proof}
+        report={safeLatestReport}
+        proof={safeProof}
         expectedSettingsHash={plan.settings?.hash ?? null}
         farmhand={verifiedFarmhand}
         kind={plan.kind}
@@ -391,10 +409,14 @@ export function PlanStory({
         config={config}
         omitLeadingReason={headline.usedPrimaryReason}
         omitStartingSentence={headline.usedStartingLine}
+        detailsAccess={detailsAccess}
+        onSignIn={onSignIn}
+        payloadSessionAddress={payloadSessionAddress}
+        walletSession={walletSession}
       />
 
-      {latestReport && latestReport.watch.length > 0 && (
-        <WatchLine watch={latestReport.watch} strategy={latestReport.strategy.name} />
+      {safeLatestReport && safeLatestReport.watch.length > 0 && (
+        <WatchLine watch={safeLatestReport.watch} strategy={safeLatestReport.strategy.name} />
       )}
 
       {takeProfitAssets.map((asset) => (
@@ -403,7 +425,7 @@ export function PlanStory({
           asset={asset}
           exitRule={plan.settings?.exit}
           valuation={takeProfitValuations?.get(asset.asset.address.toLowerCase())}
-          reportCheckedAt={latestReport?.checkedAt ?? null}
+          reportCheckedAt={safeLatestReport?.checkedAt ?? null}
         />
       ))}
     </div>

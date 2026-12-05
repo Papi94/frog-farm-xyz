@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { cookieSupport, credentialsFor, deriveSessionState, rememberSession, siteOf, type SessionInputs } from "./session";
+import {
+  cookieSupport,
+  credentialsFor,
+  deriveSessionState,
+  rememberSession,
+  sessionAddressFor,
+  sessionMatchesPayload,
+  sessionScopeFor,
+  siteOf,
+  type SessionInputs,
+} from "./session";
+import { activeSessionForWallet } from "./useWalletSession";
 
 const alice = "0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6" as Address;
 const bob = "0x00000000000000000000000000000000000000Bb" as Address;
@@ -43,15 +54,59 @@ describe("session state", () => {
     expect(deriveSessionState({ ...base, error: "Signing was cancelled." })).toEqual({ status: "error", message: "Signing was cancelled." });
   });
 
-  it("sends cookies only to an indexer with a live session", () => {
+  it("sends cookies only to an indexer with a live matching session and omits for disconnected, expired, and other-account", () => {
     const url = "https://indexer-hedera.frogfarm.xyz/";
-    expect(credentialsFor(url)).toBe("omit");
-    rememberSession(url, signedIn);
+    expect(credentialsFor(url, now)).toBe("omit");
+    expect(sessionScopeFor(url, now)).toBe("omit");
+    expect(sessionAddressFor(url, now)).toBeUndefined();
+
+    // Disconnected wallet: activeSessionForWallet refuses to activate the session -> omit.
+    rememberSession(url, activeSessionForWallet(signedIn, undefined, now));
+    expect(credentialsFor(url, now)).toBe("omit");
+    expect(sessionScopeFor(url, now)).toBe("omit");
+
+    // Other-account wallet: activeSessionForWallet refuses to activate -> omit.
+    rememberSession(url, activeSessionForWallet(signedIn, bob, now));
+    expect(credentialsFor(url, now)).toBe("omit");
+    expect(sessionScopeFor(url, now)).toBe("omit");
+
+    // Connected matching wallet with live session -> include on this chain's indexer only.
+    rememberSession(url, activeSessionForWallet(signedIn, alice, now));
     expect(credentialsFor(new URL("https://indexer-hedera.frogfarm.xyz/v1/x"), now)).toBe("include");
+    expect(sessionScopeFor(url, now)).toBe(`include:${alice.toLowerCase()}`);
+    expect(sessionAddressFor(url, now)).toBe(alice);
     expect(credentialsFor("https://indexer-base.frogfarm.xyz/", now)).toBe("omit");
+    expect(sessionScopeFor("https://indexer-base.frogfarm.xyz/", now)).toBe("omit");
+
+    // Expired session -> omit and pruned automatically.
     expect(credentialsFor(url, Date.parse(signedIn.expiresAt))).toBe("omit");
+    expect(sessionScopeFor(url, now)).toBe("omit");
+    expect(activeSessionForWallet(signedIn, alice, Date.parse(signedIn.expiresAt))).toBeUndefined();
+
+    // Explicit sign-out -> omit.
     rememberSession(url, signedIn);
     rememberSession(url, { signedIn: false, chainId: 296 });
     expect(credentialsFor(url, now)).toBe("omit");
+    expect(sessionScopeFor(url, now)).toBe("omit");
+  });
+
+  it("gates authenticated owner payloads to the matching signed-in session while allowing public omit-mode reads", () => {
+    expect(sessionMatchesPayload(null, { status: "signed-out" })).toBe(true);
+    expect(sessionMatchesPayload(undefined, { status: "disconnected" })).toBe(true);
+    expect(sessionMatchesPayload(alice, { status: "signed-out" })).toBe(false);
+    expect(sessionMatchesPayload(alice, { status: "disconnected" })).toBe(false);
+    expect(sessionMatchesPayload(alice, { status: "other-account", address: alice })).toBe(false);
+    expect(sessionMatchesPayload(alice, { status: "signing-in" })).toBe(false);
+    expect(
+      sessionMatchesPayload(alice, { status: "signed-in", address: bob, expiresAt: signedIn.expiresAt, csrfToken: "x" }),
+    ).toBe(false);
+    expect(
+      sessionMatchesPayload(alice, {
+        status: "signed-in",
+        address: alice.toLowerCase() as Address,
+        expiresAt: signedIn.expiresAt,
+        csrfToken: "x",
+      }),
+    ).toBe(true);
   });
 });

@@ -6,13 +6,19 @@ import { Providers } from "@/app/providers";
 import { art } from "@/art/manifest";
 import { AppShell } from "./AppShell";
 import { FarmProvider } from "./FarmContext";
+import { PendingRequestsProvider } from "./PendingRequestsContext";
 import { SpotArt } from "./SpotArt";
+import { WalletSessionProvider } from "./WalletSessionContext";
 
 function Shell({ children }: { children: ReactNode }) {
   return (
     <Providers>
       <FarmProvider>
-        <AppShell>{children}</AppShell>
+        <WalletSessionProvider>
+          <PendingRequestsProvider>
+            <AppShell>{children}</AppShell>
+          </PendingRequestsProvider>
+        </WalletSessionProvider>
       </FarmProvider>
     </Providers>
   );

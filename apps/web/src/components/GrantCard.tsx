@@ -44,16 +44,40 @@ export function GrantCard({
   const status = grantStatus(g, state.nowSeconds);
   const cfgIn = state.tokens.find((t) => t.address.toLowerCase() === g.tokenIn.toLowerCase())?.config;
   const cfgOut = state.tokens.find((t) => t.address.toLowerCase() === g.tokenOut.toLowerCase())?.config;
-  const eligibility = defaultFarmhandEligibility([
-    { label: tIn.symbol, config: cfgIn },
-    { label: tOut.symbol, config: cfgOut },
-  ]);
+  const eligibility = defaultFarmhandEligibility(
+    [
+      { label: tIn.symbol, config: cfgIn },
+      { label: tOut.symbol, config: cfgOut },
+    ],
+    undefined,
+    { chainId: config.id, adapter: g.adapter, guardedAdapters: config.guardedAdapters },
+  );
+  const checkOffBadge: { label: string; kind: StatusKind } | undefined =
+    eligibility.checkOff === "oracle-check-required"
+      ? { label: "Price check required", kind: "danger" }
+      : eligibility.checkOff === "unbounded-price"
+        ? config.testnet
+          ? { label: "Testnet only", kind: "warning" }
+          : { label: "No on-chain price bound", kind: "danger" }
+        : eligibility.checkOff === "guard-twap" || grantPermitProtection(g, state).kind === "unprotected"
+          ? { label: "Price check off", kind: "neutral" }
+          : undefined;
+  const defaultFarmhandSummary = !eligibility.eligible
+    ? eligibility.checkOff === "oracle-check-required" || eligibility.checkOff === "unbounded-price"
+      ? `Blocked: ${eligibility.reasons.join(" ")}`
+      : `Will refuse: ${eligibility.reasons.join(" ")}`
+    : eligibility.checkOff === "unbounded-price"
+      ? `Testnet only: ${eligibility.notes.join(" ")}`
+      : eligibility.checkOff === "guard-twap"
+        ? `Eligible · ${eligibility.notes.join(" ")}`
+        : "Eligible";
   const retired = status !== "active";
   return (
     <article
       className="card ws-grant-card read-permit"
       data-selected={selected || undefined}
       data-retired={retired || undefined}
+      data-check-off={eligibility.checkOff}
       aria-label={`Grant #${g.id}`}
     >
       <div className="ws-grant-heading">
@@ -63,7 +87,7 @@ export function GrantCard({
         </div>
         <div className="read-permit-badges">
           <Status {...STATUS[status]} />
-          {grantPermitProtection(g, state).kind === "unprotected" && <Status label="Price check off" kind="neutral" />}
+          {checkOffBadge && <Status {...checkOffBadge} />}
         </div>
       </div>
       <GrantPermit grant={g} state={state} config={config} />
@@ -79,7 +103,7 @@ export function GrantCard({
             ["Rate limit", `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
             ["Expiry UTC", `${formatUtc(g.expiry)} · ${formatRelative(g.expiry, state.nowSeconds)}`],
             ["Output recipient", "This vault, enforced by both the adapter and the vault"],
-            ["Default Farmhand", eligibility.eligible ? "Eligible" : `Will refuse: ${eligibility.reasons.join(" ")}`],
+            ["Default Farmhand", defaultFarmhandSummary],
           ]}
         />
       </details>

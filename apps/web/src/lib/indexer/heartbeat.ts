@@ -10,6 +10,7 @@ import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
 import { readCurrentFarmhandSettings } from "@/farmhands/settings/current";
 import { readFarmhandSettings } from "@/farmhands/settings/validation";
+import { useSessionScope } from "@/lib/auth/useWalletSession";
 import schema from "../../../../../schemas/indexer/heartbeat.v1.schema.json";
 import { isReportRecord, same, type ReportRecord } from "../reports/envelopes";
 import { reportClient } from "../reports/indexer";
@@ -152,6 +153,7 @@ export function useHeartbeat(config: ChainConfig, vault: Address | undefined,
   { hireConfirmedAtMs, verifiedSettingsHash }: { hireConfirmedAtMs?: number; verifiedSettingsHash?: Hex } = {}) {
   const client = usePublicClient({ chainId: config.id });
   const visible = useTabVisible();
+  const sessionScope = useSessionScope(config.indexerUrl);
   const [clock, setClock] = useState(0);
   const heartbeat = useIndexerView(config, vault, "heartbeat", heartbeatParams, parseHeartbeat,
     () => heartbeatPollInterval(hireConfirmedAtMs) || NORMAL_POLL_MS);
@@ -165,7 +167,7 @@ export function useHeartbeat(config: ChainConfig, vault: Address | undefined,
   const fingerprint = useMemo(() => data?.reports.length ? keccak256(toBytes(JSON.stringify(data.reports))) : undefined, [data]);
   const reports = useQuery({
     queryKey: ["heartbeat-proofs", config.id, config.indexerUrl, config.rpcUrl, vault?.toLowerCase(), data?.planId,
-      data?.planKind, data?.indexedBlock, data?.settingsHash, verifiedSettingsHash, config.farmhandOperator, houseOperators, fingerprint],
+      data?.planKind, data?.indexedBlock, data?.settingsHash, verifiedSettingsHash, config.farmhandOperator, houseOperators, fingerprint, sessionScope],
     enabled: Boolean(client && data?.reports.length && visible), retry: false,
     queryFn: ({ signal }) => verifyHeartbeatReports(client!, config, data!, signal,
       BigInt(Math.floor(Date.now() / 1000)), verifiedSettingsHash, houseOperators),

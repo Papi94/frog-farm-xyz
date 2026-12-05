@@ -25,10 +25,11 @@ type File struct {
 const (
 	CatalogPath       = "schemas/reports/catalog.json"
 	EmbeddedPath      = "backend/internal/report/catalog.json"
+	AgentEmbeddedPath = "backend/internal/agent/schemas/catalog.json"
 	RenderVectorsPath = "schemas/reports/render-vectors.json"
 )
 
-// Generate builds the catalog from the roster and returns the catalog file, its embedded copy, and the render
+// Generate builds the catalog from the roster and returns the catalog file, its embedded copies, and the render
 // vectors with every want filled, for the repository at root.
 func Generate(root string) ([]File, error) {
 	d, err := Build(Roster()...)
@@ -51,6 +52,7 @@ func Generate(root string) ([]File, error) {
 	return []File{
 		{filepath.Join(root, CatalogPath), cat},
 		{filepath.Join(root, EmbeddedPath), cat},
+		{filepath.Join(root, AgentEmbeddedPath), cat},
 		{rvPath, rv},
 	}, nil
 }

@@ -46,6 +46,13 @@ it.each(vectors.cases)("maps $name to money actions", ({ name, input, want }) =>
   expect(planActions({ ...summary, asOf: { ...summary.asOf, time: input.now }, plan })).toEqual(cases.get(name));
 });
 
+it("offers resume for a parked Weathervane v3 plan", () => {
+  const parked = vectors.cases.find(({ name }) => name === "parked-parked")!;
+  const plan = { ...summary.plan!, state: "parked", activity: null, endReason: null, farmhand: "weathervane",
+    settings: { schema: "weathervane.v3", hash: parked.want.settingsHash as Hex, exitBeforeExpiry: true } } as VaultSummaryPlan;
+  expect(planActions({ ...summary, plan })[0]).toBe("resume");
+});
+
 it("does not offer withdrawal with zero balances and surfaces a legacy overlap explicitly", () => {
   const empty = { ...summary.money, byToken: summary.money.byToken.map((token) => ({ ...token, balanceNowRaw: "0" })),
     nativeExcluded: { ...summary.money.nativeExcluded, balanceRaw: "0" } };

@@ -5,6 +5,7 @@ import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
 import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
 import { buildSettingsOnlyTransaction, buildSettingsTransaction } from "@/farmhands/settings/transaction";
+import { rememberSession } from "@/lib/auth/session";
 import type { VaultState } from "@/lib/chainReads";
 import { encodeGrant, type GrantParamsInput } from "@/lib/vaultCalls";
 import oldSettings from "../../../../../schemas/examples/farmhands/weathervane.v2/valid/hedera-btc-defaults.json";
@@ -42,6 +43,8 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  rememberSession(hedera.indexerUrl, undefined);
+  rememberSession(base.indexerUrl, undefined);
 });
 
 describe("reports query routing", () => {
@@ -94,6 +97,47 @@ describe("reports query routing", () => {
     await expect(options(hedera).queryFn({ signal })).resolves.toEqual({ missing: "no-authorization" });
     expect(get.mock.calls.at(-1)![0].pathname).toBe(`/v1/vaults/${vault}/grants/1/authorization`);
     expect(readGrantEvidence).not.toHaveBeenCalled();
+  });
+
+  it("scopes signed-reports queryKey and fetch credentials by wallet session identity", async () => {
+    const owner = "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9" as const;
+    const other = "0x00000000000000000000000000000000000000Bb" as const;
+    const get = vi.fn((url: URL, _init?: RequestInit) => {
+      void _init;
+      if (url.pathname === "/v1/status") return Promise.resolve(json(hederaStatus));
+      if (url.pathname.endsWith("/authorization")) return Promise.resolve(json(authorization));
+      return Promise.resolve(json({ items: [], total: 0, nextOffset: null }));
+    });
+    vi.stubGlobal("fetch", get);
+
+    const omitQuery = options(hedera);
+    expect(omitQuery.queryKey.at(-1)).toBe("omit");
+    await expect(omitQuery.queryFn({ signal })).resolves.toMatchObject({ rows: [], sessionAddress: undefined });
+    expect(get.mock.calls[1][1]).toMatchObject({ credentials: "omit", cache: "no-store" });
+
+    rememberSession(hedera.indexerUrl, {
+      signedIn: true,
+      chainId: 296,
+      address: owner,
+      expiresAt: "2999-01-01T00:00:00Z",
+      csrfToken: "c".repeat(32),
+    });
+    const ownerQuery = options(hedera);
+    expect(ownerQuery.queryKey.at(-1)).toBe(`include:${owner.toLowerCase()}`);
+    expect(ownerQuery.queryKey).not.toEqual(omitQuery.queryKey);
+    await expect(ownerQuery.queryFn({ signal })).resolves.toMatchObject({ rows: [], sessionAddress: owner });
+    expect(get.mock.calls[4][1]).toMatchObject({ credentials: "include", cache: "no-store" });
+
+    rememberSession(hedera.indexerUrl, {
+      signedIn: true,
+      chainId: 296,
+      address: other,
+      expiresAt: "2999-01-01T00:00:00Z",
+      csrfToken: "d".repeat(32),
+    });
+    const otherQuery = options(hedera);
+    expect(otherQuery.queryKey.at(-1)).toBe(`include:${other.toLowerCase()}`);
+    expect(otherQuery.queryKey).not.toEqual(ownerQuery.queryKey);
   });
 });
 

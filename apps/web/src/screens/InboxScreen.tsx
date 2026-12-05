@@ -1,20 +1,24 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { art } from "@/art/manifest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   BYO_WORST_CASE_LINE,
   ByoBadge,
   INBOX_FRAGMENT_SESSION_KEY,
+  IndexedProposalsList,
   TightenLimitsForm,
   checkPreSignProposalDrift,
   clearByoFragment,
   describeBlockCode,
+  describePriceBound,
   dismissedStorageKey,
   extractFragmentInput,
   formatByoGrantDetails,
@@ -26,15 +30,18 @@ import {
   proposalDismissId,
   readInitialByoFragment,
   renderProposalReasonView,
+  resolveAssetsForPayload,
   resolveScopedValue,
   riskStatusKind,
   saveByoFragment,
   type ByoAssetSummary,
+  type InboxFeedState,
   type ScopedState,
 } from "@/components/byo";
 import { useFarm, useFarmVaults, vaultHref } from "@/components/FarmContext";
 import { ConnectWalletModal } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
+import { usePendingRequests } from "@/components/PendingRequestsContext";
 import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "@/components/SignedFlowState";
 import {
   AddressText,
@@ -47,16 +54,32 @@ import {
   WalletPreview,
 } from "@/components/ui";
 import { FieldLoading } from "@/components/VaultGate";
+import { useWalletSessionContext } from "@/components/WalletSessionContext";
 import { chainConfigs, getChainConfig, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
-import { ByoError, decodeFragment, type GrantFields, type ProposalPayload } from "@/lib/byo/bundle";
+import type { WalletSessionState } from "@/lib/auth/session";
+import {
+  ByoError,
+  decodeFragment,
+  encodeProposalRequestFragment,
+  type GrantFields,
+  type ProposalPayload,
+} from "@/lib/byo/bundle";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
-import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
+import type { BlockCode, Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyProposalRequest, type VerifiedProposal } from "@/lib/byo/verify";
+import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage, useTx } from "@/lib/hooks";
+import {
+  describeProposalStatus,
+  useVaultProposals,
+  type ProposalStatus,
+  type ProposalsPageProposal,
+} from "@/lib/indexer/proposals";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
+import type { PriceBound } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import type { TxState } from "@/lib/tx";
 
@@ -76,6 +99,7 @@ export type InboxReviewState =
       kind: "ready";
       verified: VerifiedProposal;
       risk: Risk;
+      priceBound?: PriceBound;
       stateChanged: boolean;
       blockNumber: bigint;
       transaction: { chainId: number; account: Address; to: Address; data: Hex; value: 0n };
@@ -111,22 +135,21 @@ export interface InboxViewProps {
   onConnectWallet?: () => void;
   /** Allows tests or story views to open the Tighten editor by default. */
   defaultTightenOpen?: boolean;
-}
-
-function resolveAssetsForPayload(chainId: number, payload: ProposalPayload): ByoAssetSummary | undefined {
-  if (payload.kind === "permit.revoke") return undefined;
-  const deployment = pinnedDeployment(chainId);
-  if (!deployment) return undefined;
-  const entries = Object.entries(deployment.tokens);
-  const input = entries.find(([, token]) => same(token.address, payload.grant.tokenIn));
-  const output = entries.find(([, token]) => same(token.address, payload.grant.tokenOut));
-  const adapter = deployment.adapters.find((item) => same(item.address, payload.grant.adapter));
-  if (!input || !output || !adapter) return undefined;
-  return {
-    input: { symbol: input[0], decimals: input[1].decimals },
-    output: { symbol: output[0], decimals: output[1].decimals },
-    adapter: { name: adapter.name, address: adapter.address },
-  };
+  /** Optional indexer-backed proposals feed state (U6). When omitted, shows only the U5 link flow. */
+  inboxFeed?: InboxFeedState;
+  vaultOptions?: readonly Address[];
+  selectedVault?: Address;
+  onSelectVault?: (vault: Address) => void;
+  selectedProposalId?: string;
+  selectedProposalAdvisoryStatus?: ProposalStatus;
+  dismissedIds?: readonly string[];
+  walletSession?: WalletSessionState;
+  otherChainPending?: ReadonlyArray<{ chainId: number; chainName: string; count: number; vault: Address }>;
+  onOpenIndexedProposal?: (item: ProposalsPageProposal) => void;
+  onClearLoadedRequest?: () => void;
+  onRefreshFeed?: () => void;
+  onLoadMoreFeed?: () => void;
+  onOpenSignIn?: () => void;
 }
 
 /**
@@ -153,6 +176,20 @@ export function InboxView({
   onSwitchNetwork,
   onConnectWallet,
   defaultTightenOpen = false,
+  inboxFeed,
+  vaultOptions,
+  selectedVault,
+  onSelectVault,
+  selectedProposalId,
+  selectedProposalAdvisoryStatus,
+  dismissedIds,
+  walletSession,
+  otherChainPending,
+  onOpenIndexedProposal,
+  onClearLoadedRequest,
+  onRefreshFeed,
+  onLoadMoreFeed,
+  onOpenSignIn,
 }: InboxViewProps) {
   const [pasteText, setPasteText] = useState(fragmentInput);
   const [tightenOpenRecord, setTightenOpenRecord] = useState<ScopedState<boolean | null>>({ key: "", value: null });
@@ -186,10 +223,10 @@ export function InboxView({
     onFragmentSubmit(pasteText);
   };
 
-  const renderPasteForm = (compact = false) => (
+  const renderPasteForm = (compact = false, label?: string) => (
     <form className={`byo-paste-form${compact ? " byo-paste-form--compact" : ""}`} onSubmit={handlePasteSubmit}>
       <label className="field">
-        <span>{compact ? "Paste another agent request link" : "Agent request link"}</span>
+        <span>{label ?? (compact ? "Paste another agent request link" : "Agent request link")}</span>
         <textarea
           className="input mono byo-link-textarea"
           rows={compact ? 2 : 3}
@@ -227,6 +264,53 @@ export function InboxView({
 
       {config.routeUnavailable && <Notice kind="warning">{config.routeUnavailable}</Notice>}
 
+      {otherChainPending && otherChainPending.length > 0 && (
+        <Notice kind="info">
+          <div className="ff-inbox-crosschain-row">
+            <span>
+              Pending agent requests are waiting on{" "}
+              {otherChainPending
+                .map((entry) => `${entry.chainName} · ${entry.count}`)
+                .join(", ")}
+              .
+            </span>
+            {onSwitchNetwork && (
+              <div className="actions">
+                {otherChainPending.map((entry) => (
+                  <button
+                    key={entry.chainId}
+                    type="button"
+                    className="game-btn game-btn-wood game-btn-sm"
+                    onClick={() => onSwitchNetwork(entry.chainId)}
+                  >
+                    Use {entry.chainName}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </Notice>
+      )}
+
+      {(loading || review.kind !== "empty") && inboxFeed && (
+        <div className="ff-inbox-active-bar">
+          {onClearLoadedRequest && (
+            <button
+              type="button"
+              className="game-btn game-btn-parchment game-btn-sm"
+              onClick={onClearLoadedRequest}
+            >
+              Back to all requests
+            </button>
+          )}
+          {selectedProposalAdvisoryStatus && selectedProposalAdvisoryStatus !== "pending" && (
+            <span className="small muted">
+              Advisory indexer status: {describeProposalStatus(selectedProposalAdvisoryStatus).label}. Browser verification below checks the signature and live chain state directly.
+            </span>
+          )}
+        </div>
+      )}
+
       {loading ? (
         <section className="barn-hero-card">
           <div className="byo-section-body">
@@ -234,18 +318,49 @@ export function InboxView({
           </div>
         </section>
       ) : review.kind === "empty" ? (
-        <section className="barn-hero-card" data-byo-state="empty">
-          <header className="barn-hero-rail">
-            <ByoBadge showArt compact />
-            <span className="badge">{config.name}</span>
-          </header>
-          <div className="byo-section-body">
-            <p className="small">
-              No agent request link is loaded right now. Open a request link printed by your agent, or paste it below to verify and review.
-            </p>
-            {renderPasteForm(false)}
-          </div>
-        </section>
+        inboxFeed ? (
+          <>
+            <IndexedProposalsList
+              config={config}
+              feed={inboxFeed}
+              vaultOptions={vaultOptions}
+              selectedVault={selectedVault}
+              onSelectVault={onSelectVault}
+              selectedProposalId={selectedProposalId}
+              dismissedIds={dismissedIds}
+              walletSession={walletSession}
+              onOpenProposal={(item) => onOpenIndexedProposal?.(item)}
+              onRefresh={onRefreshFeed}
+              onLoadMore={onLoadMoreFeed}
+              onOpenSignIn={onOpenSignIn}
+            />
+            <section className="barn-hero-card ff-inbox-paste-card" data-byo-state="paste">
+              <header className="barn-hero-rail">
+                <span className="eyebrow">Direct request link</span>
+                <span className="badge">Local verification</span>
+              </header>
+              <div className="byo-section-body">
+                <p className="small muted">
+                  Have a link printed by your agent? Paste it below to verify its signature and review it directly in your browser.
+                </p>
+                {renderPasteForm(true, "Agent request link")}
+              </div>
+            </section>
+          </>
+        ) : (
+          <section className="barn-hero-card" data-byo-state="empty">
+            <header className="barn-hero-rail">
+              <ByoBadge showArt compact />
+              <span className="badge">{config.name}</span>
+            </header>
+            <div className="byo-section-body">
+              <p className="small">
+                No agent request link is loaded right now. Open a request link printed by your agent, or paste it below to verify and review.
+              </p>
+              {renderPasteForm(false)}
+            </div>
+          </section>
+        )
       ) : review.kind === "dismissed" ? (
         <section className="barn-hero-card" data-byo-state="dismissed">
           <header className="barn-hero-rail">
@@ -373,6 +488,7 @@ export function InboxView({
           const {
             verified,
             risk,
+            priceBound,
             stateChanged,
             blockNumber,
             transaction,
@@ -384,25 +500,31 @@ export function InboxView({
           } = review;
 
           const { proposal, payload } = verified;
-          const canTighten = payload.kind !== "permit.revoke" && Boolean(effectiveGrant && assets);
+          const isRevoke = payload.kind === "permit.revoke";
+          const priceBoundInfo = describePriceBound(priceBound, config.testnet);
+          const isUnboundedPrice = !isRevoke && priceBound === "unbounded";
+          const priceBoundBlocked = !isRevoke && (priceBound === undefined || (isUnboundedPrice && !config.testnet));
+          const canTighten = !isRevoke && Boolean(effectiveGrant && assets);
           const effectivePayload: ProposalPayload =
-            payload.kind !== "permit.revoke" && effectiveGrant
-              ? { ...payload, grant: effectiveGrant }
-              : payload;
+            !isRevoke && effectiveGrant ? { ...payload, grant: effectiveGrant } : payload;
           const headline = formatProposalHeadline(effectivePayload, assets);
           const reasonView = renderProposalReasonView(payload.reason);
           const isReporterSigned = !same(proposal.proposer, proposal.operator);
           const isDangerous = risk === "Dangerous";
           const dangerConfirmed = !isDangerous || dangerInput.trim().toLowerCase() === "i understand";
           const driftConfirmed = !stateChanged || confirmedStateDrift;
-          const readyToSign = canSign && driftConfirmed && dangerConfirmed && phase === "editing";
-          const signDisabledReason = !canSign
-            ? "Connect the vault owner wallet to sign."
-            : stateChanged && !confirmedStateDrift
-              ? "Tick the updated vault state box above first."
-              : isDangerous && !dangerConfirmed
-                ? "Type I understand above to approve higher limits."
-                : undefined;
+          const readyToSign = canSign && !priceBoundBlocked && driftConfirmed && dangerConfirmed && phase === "editing";
+          const signDisabledReason = priceBoundBlocked
+            ? priceBound === undefined
+              ? "Price bound could not be verified. Reopen this link before signing."
+              : "Blocked on mainnet: turn the Chainlink price check on or use a guarded adapter."
+            : !canSign
+              ? "Connect the vault owner wallet to sign."
+              : stateChanged && !confirmedStateDrift
+                ? "Tick the updated vault state box above first."
+                : isDangerous && !dangerConfirmed
+                  ? "Type I understand above to approve higher limits."
+                  : undefined;
           const primaryCtaLabel =
             payload.kind === "permit.revoke"
               ? "Stop agent in MetaMask"
@@ -438,6 +560,9 @@ export function InboxView({
               : []),
             ...(payload.kind === "permit.revoke"
               ? ([["Permissions stopped", payload.grantIds.map((id) => id.toString()).join(", ")]] as [string, string][])
+              : []),
+            ...(payload.kind !== "permit.revoke"
+              ? ([["Price bound", priceBoundInfo.finePrint]] as [string, string][])
               : []),
             ["Proposal digest", verified.digest],
             ["Calldata size", `${(transaction.data.length - 2) / 2} bytes`],
@@ -584,6 +709,12 @@ export function InboxView({
                   </div>
                 )}
 
+                {!isRevoke && priceBoundInfo.warningText && (
+                  <Notice kind={priceBoundInfo.kind === "danger" ? "danger" : "warning"}>
+                    <strong>{priceBoundInfo.label}.</strong> {priceBoundInfo.warningText}
+                  </Notice>
+                )}
+
                 {payload.kind === "permit.revoke" ? (
                   <MetricTileGrid columns={2} ariaLabel="Stop request summary">
                     <MetricTile
@@ -626,10 +757,16 @@ export function InboxView({
                         <MetricTile
                           label="TRADE PAIR"
                           value={grantDetails.pairLabel}
-                          badge={<span className="badge">Chainlink checked</span>}
+                          badge={
+                            priceBoundInfo.kind === "neutral" ? (
+                              <span className="badge">{priceBoundInfo.label}</span>
+                            ) : (
+                              <Status label={priceBoundInfo.label} kind={priceBoundInfo.kind} />
+                            )
+                          }
                           compact
                         >
-                          <p className="small muted">Chainlink price check active</p>
+                          <p className="small muted">{priceBoundInfo.tileNote}</p>
                         </MetricTile>
                         <MetricTile
                           label="MAX PER TRADE"
@@ -676,13 +813,20 @@ export function InboxView({
                   />
                 )}
 
-                {isDangerous && (
+                {isDangerous && !priceBoundBlocked && (
                   <>
                     <Notice kind="danger">
-                      <strong>Higher risk change.</strong> Tighten limits downward above, or confirm explicitly before signing.
+                      <strong>{isUnboundedPrice ? "No on-chain price bound on this request." : "Higher risk change."}</strong>{" "}
+                      {isUnboundedPrice
+                        ? "Tightening limits above does not add a price floor. Turn the Chainlink price check on or use a guarded adapter, or confirm explicitly before signing on testnet."
+                        : "Tighten limits downward above, or confirm explicitly before signing."}
                     </Notice>
                     <label className="field byo-danger-confirm">
-                      <span>Type I understand to sign these higher limits</span>
+                      <span>
+                        {isUnboundedPrice
+                          ? "Type I understand to sign without an on-chain price bound on testnet"
+                          : "Type I understand to sign these higher limits"}
+                      </span>
                       <input
                         type="text"
                         className="input"
@@ -740,17 +884,40 @@ export function InboxView({
           );
         })()
       )}
+
+      {(loading || review.kind !== "empty") && inboxFeed && (
+        <IndexedProposalsList
+          config={config}
+          feed={inboxFeed}
+          vaultOptions={vaultOptions}
+          selectedVault={selectedVault}
+          onSelectVault={onSelectVault}
+          selectedProposalId={selectedProposalId}
+          dismissedIds={dismissedIds}
+          walletSession={walletSession}
+          onOpenProposal={(item) => onOpenIndexedProposal?.(item)}
+          onRefresh={onRefreshFeed}
+          onLoadMore={onLoadMoreFeed}
+          onOpenSignIn={onOpenSignIn}
+        />
+      )}
     </div>
   );
 }
 
 /**
- * Live `/inbox` screen for BYO fragment requests (`/inbox/#<bundle>`).
- * Verifies signatures, authorization, and stateHash strictly via lib/byo and stores local browser dismissals with zero off-chain signatures.
+ * Live `/inbox` screen for BYO agent requests:
+ * - Lists indexer-backed proposals for the active vault (pending first, then executed, superseded, expired).
+ * - Opening any item (or loading a fragment link `/inbox/#<bundle>`) runs the exact U5 fragment-link flow:
+ *   browser EIP-712 verification, live on-chain vault state checks, simulation, and local browser dismissals.
  */
 export function InboxScreen() {
-  const { config, account, canSign, pickChain, selectVault } = useFarm();
+  const { config, account, canSign, pickChain, selectedVault, selectVault } = useFarm();
   const { list } = useFarmVaults();
+  const { summary: pendingSummary } = usePendingRequests();
+  const walletSession = useWalletSessionContext();
+  const queryClient = useQueryClient();
+  const router = useRouter();
   const listRef = useRef(list);
   useEffect(() => {
     listRef.current = list;
@@ -767,6 +934,7 @@ export function InboxScreen() {
       ? readInitialByoFragment(INBOX_FRAGMENT_SESSION_KEY, window.location.hash, window.sessionStorage)
       : "",
   );
+  const [selectedIndexed, setSelectedIndexed] = useState<{ id: string; status: ProposalStatus }>();
   const [connectOpen, setConnectOpen] = useState(false);
   const [tighten, setTighten] = useState<GrantTightening | undefined>();
   const [reviewRecord, setReviewRecord] = useState<{ key: string; state: InboxReviewState }>();
@@ -783,6 +951,7 @@ export function InboxScreen() {
         clearByoFragment(INBOX_FRAGMENT_SESSION_KEY, window.sessionStorage);
       }
       setFragmentInput(next);
+      setSelectedIndexed(undefined);
       setTighten(undefined);
       setTxCancelled(false);
       resetTx();
@@ -809,6 +978,83 @@ export function InboxScreen() {
   const urlVaultParam = params.get("vault")?.trim();
   const explicitUrlVault =
     urlVaultParam && isAddress(urlVaultParam, { strict: false }) ? (urlVaultParam.toLowerCase() as Address) : undefined;
+
+  const vaultOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Address[] = [];
+    const push = (addr: Address | undefined) => {
+      if (!addr) return;
+      const lower = addr.toLowerCase() as Address;
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        options.push(lower);
+      }
+    };
+    push(explicitUrlVault);
+    for (const item of list) push(item.vault);
+    if (selectedVault && list.some((item) => same(item.vault, selectedVault))) push(selectedVault);
+    return options;
+  }, [explicitUrlVault, list, selectedVault]);
+
+  const activeInboxVault: Address | undefined =
+    explicitUrlVault ??
+    (selectedVault && list.some((item) => same(item.vault, selectedVault))
+      ? (selectedVault.toLowerCase() as Address)
+      : undefined) ??
+    (list[0]?.vault.toLowerCase() as Address | undefined);
+
+  const proposalsQuery = useVaultProposals(config, activeInboxVault, walletSession.state);
+
+  const inboxFeed: InboxFeedState = useMemo(() => {
+    if (!activeInboxVault) return { kind: "no-vault" };
+    if (!config.indexerUrl) {
+      return { kind: "not-configured", message: "The indexer is not connected on this network." };
+    }
+    if (proposalsQuery.isLoading) return { kind: "loading" };
+
+    const snap = proposalsQuery.snapshot;
+    if (snap?.status === "sign-in-required" || snap?.status === "not-vault-owner") {
+      return { kind: "sign-in-required", reason: snap.status, message: snap.message };
+    }
+    if (snap?.status === "not-configured") {
+      return { kind: "not-configured", message: snap.message };
+    }
+    if (snap?.status === "available") {
+      return {
+        kind: "ready",
+        vault: activeInboxVault,
+        items: proposalsQuery.items,
+        stale: proposalsQuery.stale,
+        staleReason: proposalsQuery.staleError,
+        indexedBlock: proposalsQuery.indexedBlock,
+        hasMore: proposalsQuery.hasMore,
+        loadingMore: proposalsQuery.loadingMore,
+        loadMoreError: proposalsQuery.loadMoreError,
+      };
+    }
+    if (snap?.status === "unknown-vault") {
+      return {
+        kind: "ready",
+        vault: activeInboxVault,
+        items: [],
+        stale: false,
+        hasMore: false,
+        emptyNote: "The indexer has not found this vault yet. Requests will appear here once indexed.",
+      };
+    }
+    if (snap?.status === "owner-check-unavailable" || snap?.status === "not-available") {
+      return { kind: "error", message: snap.message };
+    }
+    if (proposalsQuery.isError) {
+      return { kind: "error", message: errorMessage(proposalsQuery.error) };
+    }
+    return { kind: "loading" };
+  }, [activeInboxVault, config.indexerUrl, proposalsQuery]);
+
+  const otherChainPending = useMemo(() => {
+    if (pendingSummary.kind !== "count") return [];
+    return pendingSummary.byChain.filter((entry) => entry.chainId !== config.id);
+  }, [pendingSummary, config.id]);
 
   const reviewKey = extractedFragment
     ? JSON.stringify([
@@ -841,7 +1087,7 @@ export function InboxScreen() {
   const activeVaultForDismiss =
     rawReview.kind === "ready" || rawReview.kind === "preview-only" || rawReview.kind === "dismissed"
       ? rawReview.verified.proposal.vault
-      : explicitUrlVault;
+      : activeInboxVault;
   const [dismissedRaw, setDismissedRaw] = useLocalStorage(dismissedStorageKey(config.id, activeVaultForDismiss));
   const dismissedIds = parseDismissedIds(dismissedRaw);
 
@@ -946,6 +1192,10 @@ export function InboxScreen() {
         setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: result.code, verified } });
         return;
       }
+      if (result.verified.payload.kind !== "permit.revoke" && !result.priceBound) {
+        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: "state-unavailable", verified } });
+        return;
+      }
 
       if (listRef.current.some((item) => same(item.vault, verified.proposal.vault))) {
         selectVault(verified.proposal.vault);
@@ -964,6 +1214,7 @@ export function InboxScreen() {
           kind: "ready",
           verified: result.verified,
           risk: result.risk,
+          priceBound: result.priceBound,
           stateChanged: result.stateChanged,
           blockNumber: result.blockNumber,
           transaction: result.transaction,
@@ -985,18 +1236,60 @@ export function InboxScreen() {
   }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault]);
 
   const handleFragmentSubmit = useCallback(
-    (raw: string) => {
+    (raw: string, indexedMeta?: { id: string; status: ProposalStatus }) => {
       const extracted = extractFragmentInput(raw);
       setFragmentInput(extracted);
+      setSelectedIndexed(indexedMeta);
       setTighten(undefined);
       setTxCancelled(false);
       tx.reset();
       if (typeof window !== "undefined" && extracted.startsWith("#")) {
-        window.history.replaceState(null, "", extracted);
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${extracted}`);
       }
     },
     [tx],
   );
+
+  const handleOpenIndexedProposal = useCallback(
+    (item: ProposalsPageProposal) => {
+      const fragment = encodeProposalRequestFragment(item.request);
+      handleFragmentSubmit(fragment, { id: item.id, status: item.status });
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    },
+    [handleFragmentSubmit],
+  );
+
+  const handleClearLoadedRequest = useCallback(() => {
+    setFragmentInput("");
+    setSelectedIndexed(undefined);
+    setTighten(undefined);
+    setTxCancelled(false);
+    tx.reset();
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    }
+  }, [tx]);
+
+  const handleSelectVault = useCallback(
+    (vault: Address) => {
+      selectVault(vault);
+      setFragmentInput("");
+      setSelectedIndexed(undefined);
+      setTighten(undefined);
+      setTxCancelled(false);
+      tx.reset();
+      router.replace(vaultHref("/inbox", vault));
+    },
+    [selectVault, router, tx],
+  );
+
+  useEffect(() => {
+    if (txFlowPhase(tx.state) === "confirmed") {
+      void queryClient.invalidateQueries({ queryKey: ["owner-gated", "proposals"] });
+    }
+  }, [tx.state, queryClient]);
 
   const handleSwitchNetwork = useCallback(
     (chainId: number) => {
@@ -1022,6 +1315,12 @@ export function InboxScreen() {
 
   const handleSign = useCallback(async () => {
     if (review.kind !== "ready" || !client || !account || !canSign) return;
+    if (
+      review.verified.payload.kind !== "permit.revoke" &&
+      (review.priceBound === undefined || (review.priceBound === "unbounded" && !config.testnet))
+    ) {
+      return;
+    }
     const fragment = extractFragmentInput(fragmentInput);
     if (!fragment) return;
     setTxCancelled(false);
@@ -1067,6 +1366,7 @@ export function InboxScreen() {
           ...review,
           verified: drift.fresh.verified,
           risk: drift.fresh.risk,
+          priceBound: drift.fresh.priceBound,
           stateChanged: drift.fresh.stateChanged,
           blockNumber: drift.fresh.blockNumber,
           transaction: drift.fresh.transaction,
@@ -1104,17 +1404,23 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
+
+  const queryVaultRaw = params.get("vault");
+  const navVault =
+    (queryVaultRaw && isAddress(queryVaultRaw) ? (queryVaultRaw as Address) : undefined) ??
+    list[0]?.vault;
 
   return (
-    <>
+    <div className="ff-agents-page">
+      <AgentsSubnav active="inbox" vault={navVault} chainId={config.id} chainName={config.name} />
       <InboxView
         key={extractedFragment}
         config={config}
         account={account}
         canSign={canSign}
         fragmentInput={fragmentInput}
-        onFragmentSubmit={handleFragmentSubmit}
+        onFragmentSubmit={(raw) => handleFragmentSubmit(raw)}
         loading={loading}
         review={review}
         estimatedFeeLabel={estimatedFeeLabel}
@@ -1134,8 +1440,22 @@ export function InboxScreen() {
         onRetry={() => setReloadNonce((n) => n + 1)}
         onSwitchNetwork={handleSwitchNetwork}
         onConnectWallet={() => setConnectOpen(true)}
+        inboxFeed={inboxFeed}
+        vaultOptions={vaultOptions}
+        selectedVault={activeInboxVault}
+        onSelectVault={handleSelectVault}
+        selectedProposalId={selectedIndexed?.id}
+        selectedProposalAdvisoryStatus={selectedIndexed?.status}
+        dismissedIds={dismissedIds}
+        walletSession={walletSession.state}
+        otherChainPending={otherChainPending}
+        onOpenIndexedProposal={handleOpenIndexedProposal}
+        onClearLoadedRequest={handleClearLoadedRequest}
+        onRefreshFeed={() => void proposalsQuery.refresh()}
+        onLoadMoreFeed={() => void proposalsQuery.loadMore()}
+        onOpenSignIn={walletSession.openModal}
       />
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
-    </>
+    </div>
   );
 }
