@@ -50,4 +50,4 @@ Three focused interactive explainers built strictly with React, SVG, and CSS, re
 
 ## 4. Safe Zero-Dependency Markdown Renderer
 
-`src/docs/markdown.ts` parses a safe Markdown subset into a typed AST at build time, and `src/docs/MarkdownBody.tsx` renders React nodes with zero `dangerouslySetInnerHTML`, strict URL protocol allowlisting, and allowlisted `:::viz` mounts. Automated tests in `src/docs/markdown.test.ts` and `src/docs/content.test.ts` verify XSS safety, zero parentheses/em dashes, zero farm metaphors, and single-source roster/terms integrity.
+`src/docs/markdown.ts` parses a safe Markdown subset into a typed AST at build time, and `src/docs/MarkdownBody.tsx` renders React nodes with zero `dangerouslySetInnerHTML`, strict URL protocol allowlisting, and allowlisted `:::viz` mounts. `src/lib/copyRules.test.ts` checks the docs copy rules.

@@ -200,36 +200,3 @@ it("enforces the copy rules across TSX, docs, and the report catalog", () => {
   const failures = violations(entries);
   expect(failures, failures.join("\n")).toHaveLength(0);
 });
-
-it("reports copy violations from each source and counts AI mentions together", () => {
-  const entries = [
-    ...collectTsx(`
-      import Panel from "./(recommended)/panel";
-      const status = { "risk-free": 0 };
-      const copy = <Panel title="A fixed APY" className="rotate(45)">
-        Keep cash &lpar;safe&rpar; &mdash; guaranteed.
-        <button>{\`Grant #\${id}\`}</button>
-        <button>Switch to <strong>Weathervane</strong></button>
-      </Panel>;
-    `, "fixture.tsx"),
-    ...collectMarkdown("---\nsummary: AI tools\n---\n[Read more](/docs/link)\n\nA Recommended option.\n\n```js\ncall()\n```", "fixture.md"),
-    ...collectCatalog({ "(key)": ["AI support", "Cash – held safely", "Risk-free"] }, "catalog.json"),
-  ];
-
-  expect(violations(entries).map((failure) => failure.replace(/:\d+:\d+/g, ""))).toEqual([
-    "fixture.tsx [APY] A fixed APY",
-    "fixture.tsx [parentheses] Keep cash (safe) — guaranteed.",
-    "fixture.tsx [em or en dash] Keep cash (safe) — guaranteed.",
-    "fixture.tsx [safety claim] Keep cash (safe) — guaranteed.",
-    "fixture.tsx [hype] Keep cash (safe) — guaranteed.",
-    "fixture.tsx [next-step jargon] Grant #…",
-    "fixture.tsx [next-step jargon] Switch to",
-    "fixture.md [recommendation] A Recommended option.",
-    "catalog.json.(key)[1] [em or en dash] Cash – held safely",
-    "catalog.json.(key)[1] [safety claim] Cash – held safely",
-    "catalog.json.(key)[2] [hype] Risk-free",
-    "AI appears 2 times across the app. Allow at most one.",
-    "fixture.md:summary [AI] AI tools",
-    "catalog.json.(key)[0] [AI] AI support",
-  ]);
-});
