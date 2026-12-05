@@ -33,42 +33,6 @@ export function permissionLimitLines(grant: GrantView, state: VaultState, config
   ];
 }
 
-/**
- * The worst case if the agent's key is stolen, from the grant and the vault's own price check. A bad fill shorts the
- * output token, so the loss is stated as value: the rest of the budget's Chainlink value times the pair floor, in USD,
- * rounded up to the cent so it never understates. The same rule covers buys and sells. Null when the price check is
- * off or unknown; without a fresh price it states the floor as a share of each trade instead of a number.
- */
-export function worstCaseLine(grant: GrantView, state: VaultState, config: ChainConfig): string | null {
-  const protection = grantPermitProtection(grant, state);
-  if (protection.kind !== "protected") return null;
-  const input = tokenMeta(state, grant.tokenIn, config);
-  const output = tokenMeta(state, grant.tokenOut, config);
-  const remaining = grant.totalBudget > grant.spent ? grant.totalBudget - grant.spent : 0n;
-  const pct = formatBpsPercent(protection.spreadBps);
-  const unitUsd = state.tokens.find((token) => token.address.toLowerCase() === grant.tokenIn.toLowerCase())?.unitUsd;
-  const lossUsd =
-    unitUsd !== undefined && input.decimals !== undefined
-      ? worstCaseLossUsd(remaining, input.decimals, unitUsd, protection.spreadBps)
-      : undefined;
-  const loss =
-    lossUsd !== undefined
-      ? `so bad fills can cost at most ${lossUsd} at today's Chainlink price, as less ${output.symbol} received`
-      : `so each trade can return at most ${pct} less ${output.symbol} than the Chainlink price`;
-  return `If this agent's key is stolen: at most ${amountText(remaining, input)} more can be traded, at no worse than ${pct} under Chainlink, ${loss}, plus normal market moves. It cannot withdraw or change its limits.`;
-}
-
-/** The USD value of `raw` input at `unitUsd`, times the floor in bps, rounded up to the cent: "$10.00". */
-export function worstCaseLossUsd(raw: bigint, decimals: number, unitUsd: number, spreadBps: number): string {
-  // Micro-dollars per whole token, then exact integer math from there.
-  const unitMicro = BigInt(Math.round(unitUsd * 1_000_000));
-  const valueMicro = (raw * unitMicro) / 10n ** BigInt(decimals);
-  const lossMicro = valueMicro * BigInt(spreadBps);
-  const cents = (lossMicro + 100_000_000n - 1n) / 100_000_000n;
-  const dollars = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `$${dollars}.${(cents % 100n).toString().padStart(2, "0")}`;
-}
-
 /** How the fixed rate window works, so "4 per 6 hours" and a burst across two windows do not look contradictory. */
 export function rateWindowNote(grant: Pick<GrantView, "maxExecutionsPerWindow" | "windowSeconds">): string {
   const max = Number(grant.maxExecutionsPerWindow);
@@ -102,9 +66,6 @@ export function GrantPermit({ grant, config, state, compact = false, plainLimits
             {permissionLimitLines(grant, state, config).map((line, index) => (
               <p key={index}>{index === 0 && retired && <strong>Retired: </strong>}{line}</p>
             ))}
-            {!retired && worstCaseLine(grant, state, config) && (
-              <p className="small muted">{worstCaseLine(grant, state, config)}</p>
-            )}
           </>
         ) : (
           <p>{retired && <strong>Retired contract: </strong>}{storedPermitSentence("The operator", grant, state, config)}</p>
