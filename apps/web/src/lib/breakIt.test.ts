@@ -4,6 +4,7 @@ import {
   encodeFunctionResult,
   getAddress,
   keccak256,
+  parseAbi,
   RawContractError,
   type Address,
   type Hex,
@@ -29,6 +30,7 @@ function grantFor(config: ChainConfig, overrides: Partial<GrantView> = {}): Gran
   };
 }
 
+const erc20Errors = parseAbi(["error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)"]);
 const revert = (errorName: string, args: readonly unknown[] = []) =>
   new RawContractError({ data: encodeErrorResult({ abi: frogVaultAbi, errorName, args } as never) });
 
@@ -36,7 +38,7 @@ const revert = (errorName: string, args: readonly unknown[] = []) =>
  * A mocked public client that mimics FrogVault.execute's check order for one grant: status, cap, route, then a swap
  * that returns `amountOut`. withdraw is owner-only.
  */
-function mockVault(grant: GrantView, allowedRoute: Hex, opts: { amountOut?: bigint; withdrawSucceeds?: boolean } = {}): BreakClient {
+function mockVault(grant: GrantView, allowedRoute: Hex, opts: { amountOut?: bigint; withdrawSucceeds?: boolean; vaultBalance?: bigint } = {}): BreakClient {
   const call = vi.fn(async ({ account, data }: { account?: Address | { address: Address }; data?: Hex }) => {
     expect(account).toBe(grant.operator);
     const decoded = decodeFunctionData({ abi: frogVaultAbi, data: data! });
@@ -50,6 +52,9 @@ function mockVault(grant: GrantView, allowedRoute: Hex, opts: { amountOut?: bigi
     if (now > grant.expiry) throw revert("GrantExpired", [grant.id]);
     if (amountIn > grant.maxAmountPerTrade) throw revert("AmountAboveTradeLimit");
     if (keccak256(route) !== keccak256(allowedRoute)) throw revert("RouteNotAllowed", [keccak256(route)]);
+    if (opts.vaultBalance !== undefined && opts.vaultBalance < amountIn) {
+      throw new RawContractError({ data: encodeErrorResult({ abi: erc20Errors, errorName: "ERC20InsufficientBalance", args: [vault, opts.vaultBalance, amountIn] }) });
+    }
     return { data: encodeFunctionResult({ abi: frogVaultAbi, functionName: "execute", result: opts.amountOut ?? 11_234n }) };
   });
   return {
@@ -126,6 +131,15 @@ describe("Try to break it", () => {
     expect(report.status).toBe("expired");
     expect(lines(report)["over-cap"]).toBe("Blocked: GrantExpired");
     expect(report.results[3].outcome).toBe("skipped");
+  });
+
+  it("explains a control trade the vault cannot fund", async () => {
+    const config = hederaTestnetConfig;
+    const grant = grantFor(config);
+    const route = encodeTokenPair(grant.tokenIn, grant.tokenOut);
+    const report = await runBreakChecks({ client: mockVault(grant, route, { vaultBalance: 0n }), vault, grant, config, nowSeconds: now });
+    expect(report.results[3]).toMatchObject({ outcome: "blocked", line: "Blocked: ERC20InsufficientBalance" });
+    expect(report.results[3].detail).toContain("the vault holds 0 tUSDC and the trade needs 10 tUSDC");
   });
 
   it("flags an attack that would succeed and an RPC failure without revert data", async () => {

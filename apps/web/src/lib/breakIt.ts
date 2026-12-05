@@ -142,7 +142,7 @@ export function buildBreakChecks(input: {
 export function breakResult(
   check: BreakCheck,
   outcome: { ok: true; data?: Hex } | { ok: false; error: unknown },
-  ctx: CalldataContext & { tokenOut: Address },
+  ctx: CalldataContext & { tokenIn: Address; tokenOut: Address },
 ): BreakResult {
   const { id, label } = check;
   if (check.skip) return { id, label, outcome: "skipped", line: check.skip };
@@ -166,7 +166,11 @@ export function breakResult(
     return { id, label, outcome: "error", line: "Could not run this check.", detail: errorMessage(outcome.error) };
   }
   const args = decoded.args.map((a) => String(a)).join(", ");
-  const detail = `${decoded.name}${args ? ` ${args}` : ""}${decoded.hint ? `: ${decoded.hint}` : ""}`;
+  let hint = decoded.hint;
+  if (decoded.name === "ERC20InsufficientBalance" && ctx.vault && same(String(decoded.args[0]), ctx.vault)) {
+    hint = `the vault holds ${tokenAmount(ctx, ctx.tokenIn, decoded.args[1] as bigint)} and the trade needs ${tokenAmount(ctx, ctx.tokenIn, decoded.args[2] as bigint)}`;
+  }
+  const detail = `${decoded.name}${args ? ` ${args}` : ""}${hint ? `: ${hint}` : ""}`;
   const line = id === "withdraw" && decoded.name === "OwnableUnauthorizedAccount"
     ? "Blocked: only the owner can withdraw"
     : `Blocked: ${decoded.name}`;
@@ -189,7 +193,7 @@ export async function runBreakChecks(input: {
     findAllowedRoute(client, vault, grant, config),
   ]);
   const checks = buildBreakChecks({ ...input, allowedRoute });
-  const ctx = { config, vault, tokens: input.tokens, tokenOut: grant.tokenOut };
+  const ctx = { config, vault, tokens: input.tokens, tokenIn: grant.tokenIn, tokenOut: grant.tokenOut };
   const results = await Promise.all(checks.map(async (check) => {
     if (check.skip) return breakResult(check, { ok: true }, ctx);
     try {

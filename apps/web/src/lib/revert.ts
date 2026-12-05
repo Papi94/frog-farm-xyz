@@ -2,6 +2,7 @@ import {
   BaseError,
   decodeErrorResult,
   isHex,
+  parseAbi,
   RawContractError,
   size,
   sliceHex,
@@ -19,6 +20,13 @@ import {
 } from "@/abi";
 import { errorMessage } from "./errors";
 import { formatUtc } from "./format";
+
+const erc20ErrorsAbi = parseAbi([
+  "error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)",
+  "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
+  "error ERC20InvalidSender(address sender)",
+  "error ERC20InvalidReceiver(address receiver)",
+]);
 
 function hexData(value: unknown): Hex | undefined {
   if (typeof value === "string" && isHex(value)) return value;
@@ -52,6 +60,8 @@ const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[]; ownErro
   { source: "GuardedUniswapV3Adapter", abi: guardedUniswapV3AdapterAbi, ownErrorsOnly: true },
   { source: "UniswapV4Adapter", abi: uniswapV4AdapterAbi },
   { source: "OracleSwapAdapter", abi: oracleSwapAdapterErrorsAbi },
+  // OpenZeppelin ERC-20 errors from the test tokens, such as a swap from a vault that holds too little input.
+  { source: "ERC20", abi: erc20ErrorsAbi },
 ];
 
 type AbiError = Extract<Abi[number], { type: "error" }>;
@@ -111,6 +121,7 @@ const HINTS: Record<string, (args: readonly unknown[]) => string | undefined> = 
   InsufficientInventory: () => "the testnet adapter has too little inventory of the output token",
   InputShortfall: () => "the testnet adapter received less input than requested (fee-on-transfer token?)",
   OwnableUnauthorizedAccount: () => "only the vault owner can do this",
+  ERC20InsufficientBalance: (a) => `the sender holds ${String(a[1])} base units of the token and needs ${String(a[2])}`,
   PoolSpotTwapDeviation: (a) =>
     `the pool price is ${bps(a[3])} away from its recent average, above your ${bps(a[4])} limit; it may be manipulated`,
   PoolOracleDeviation: (a) =>
