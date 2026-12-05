@@ -68,7 +68,7 @@ describe("setTokens invalidation review", () => {
     for (let mask = 0; mask < 128; mask++) {
       const bit = (index: number) => (mask & (1 << index)) !== 0;
       const before = { ...previous, allowed: bit(0), oracleCheckDisabled: bit(1) };
-      const after = { allowed: bit(2), oracleCheckDisabled: bit(3), feed: bit(4) ? other : feed,
+      const after: TokenConfigInput = { allowed: bit(2), oracleCheckDisabled: bit(3), feed: bit(4) ? other : feed,
         maxSpreadBps: bit(5) ? 101 : 100, maxStaleness: bit(6) ? 3601 : 3600 };
       expect(weakensProtection(before, after), `contract vector ${mask}`)
         .toBe(Boolean((expected >> BigInt(mask)) & 1n));
