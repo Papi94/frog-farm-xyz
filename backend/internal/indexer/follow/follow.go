@@ -217,7 +217,8 @@ func (f *Follower) Run(ctx context.Context) error {
 	}
 }
 
-// Step processes at most one block range. It reports whether more confirmed blocks are waiting.
+// Step processes at most one block range at the head and, with money, at most one backfill range below the cursor.
+// It reports whether more confirmed blocks or backfill ranges are waiting.
 func (f *Follower) Step(ctx context.Context) (bool, error) {
 	head, err := f.rpc.BlockNumber(ctx)
 	if err != nil {
@@ -229,18 +230,21 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	if hasCursor && head < cur.Block {
 		return false, ErrDeepReorg
 	}
+	backfilled := false
 	if f.cfg.Money != nil {
 		f.readTokenMeta(ctx)
-		// Backfill money history below the cursor before going further, one range per step.
-		if did, err := f.backfill(ctx, cur, hasCursor); did || err != nil {
-			if err != nil {
-				f.rangeSize = max(1, f.rangeSize/2)
-			}
-			return did, err
+		// Backfill one range of money history below the cursor, then follow the head in the same step, so a long
+		// backfill (a token tracked late) does not hold the cursor back. The backfill only reads below the cursor
+		// it was given, which the head range below can only raise.
+		did, err := f.backfill(ctx, cur, hasCursor)
+		if err != nil {
+			f.rangeSize = max(1, f.rangeSize/2)
+			return false, err
 		}
+		backfilled = did
 	}
 	if head < f.cfg.Confirmations {
-		return false, f.checkCursor(ctx, cur, hasCursor)
+		return backfilled, f.checkCursor(ctx, cur, hasCursor)
 	}
 	safe := head - f.cfg.Confirmations
 	next := f.cfg.StartBlock
@@ -248,7 +252,7 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 		next = cur.Block + 1
 	}
 	if next > safe {
-		return false, f.checkCursor(ctx, cur, hasCursor)
+		return backfilled, f.checkCursor(ctx, cur, hasCursor)
 	}
 	to := min(safe, next+f.rangeSize-1)
 	// Read the range's last block before the cursor check and the log queries, and require the same hash after them.
@@ -289,7 +293,7 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 		f.logger.Info("indexed blocks", "from", next, "to", to, "logs", len(batch.Logs))
 	}
 	f.rangeSize = min(f.cfg.MaxBlockRange, 2*f.rangeSize)
-	return to < safe, nil
+	return to < safe || backfilled, nil
 }
 
 // checkCursor returns ErrDeepReorg when the stored cursor block is no longer canonical: its hash changed or the node

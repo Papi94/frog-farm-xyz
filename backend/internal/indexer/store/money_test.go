@@ -54,15 +54,17 @@ func TestMoneyRecords(t *testing.T) {
 	if err := st.CommitChain(batch, true); err != nil {
 		t.Fatal(err)
 	}
-	if st.Coverage(tokenA) != 21 || st.Coverage(common.Address{}) != 21 || st.Coverage(tokenB) != 10 {
+	// tokenB was never covered: its history starts at the vault's creation block (11), not the start block (10),
+	// because no vault can have money facts before the first one exists.
+	if st.Coverage(tokenA) != 21 || st.Coverage(common.Address{}) != 21 || st.Coverage(tokenB) != 11 {
 		t.Fatalf("coverage %d %d %d", st.Coverage(tokenA), st.Coverage(common.Address{}), st.Coverage(tokenB))
 	}
-	// tokenB starts being followed at 21: the range does not touch its first uncovered block, so it stays at 10.
+	// tokenB starts being followed at 21: the range does not touch its first uncovered block, so it stays at 11.
 	if err := st.CommitChain(store.ChainBatch{From: 21, To: 25, ToHash: it.BlockHash(25),
 		CoversTokens: []common.Address{tokenA, tokenB}, CoversWithdrawn: true}, true); err != nil {
 		t.Fatal(err)
 	}
-	if st.Coverage(tokenB) != 10 || st.Coverage(tokenA) != 26 {
+	if st.Coverage(tokenB) != 11 || st.Coverage(tokenA) != 26 {
 		t.Fatalf("tokenB coverage %d, tokenA %d", st.Coverage(tokenB), st.Coverage(tokenA))
 	}
 	// A backfill past the cursor is refused; one below it extends tokenB, and a repeated log is not counted twice.
