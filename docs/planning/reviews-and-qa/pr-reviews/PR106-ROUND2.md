@@ -1,0 +1,23 @@
+# PR #106 independent review, round 2
+
+> Planning document from the hackathon (Dec 2026), lightly redacted for publication.
+
+Base SHA: **0849fe818523e038780974e6f9e6b897424336a3**
+Head SHA: **7af120210ce9b97b07524687f315b0eefca31f8b**
+Verdict: **Changes required**
+
+## Findings (ordered)
+
+1. **Blocking — `apps/web/src/lib/adapterChecks.ts` `manifestEntry`/`runAdapterChecks` (~lines 300, 410-432) and `apps/web/src/lib/byo/adapterProposal.ts` `reviewAdapterProposal` (~line 300 and 322).** Awarding `reviewed` needs `reviewedCodeMatches`, which needs either `entry.codehash` from the signed manifest or an `input.baselineCodehash`. The manifest's reviewed entry has neither available here: the new test itself proves the entry has no pinned `codehash` — `adapterChecks.test.ts:~291-309` expects `matched.reviewedBaseline === "indexer"`, which the code only sets when `entry.codehash` is falsy. `reviewAdapterProposal` calls `runAdapterChecks` without any `baselineCodehash` (the inbox runs before the adapter is enabled, so no indexer baseline exists), so `reviewedCodeMatches` is always false for a manifest adapter in the review flow. The consequences are concrete: on mainnet `mainnetSuppressed = report.tier !== "reviewed"` turns true, so a genuinely reviewed adapter is shown "Testnet only" and has no sign button; on testnet it is mislabelled "Not reviewed · checks passed" and demands the typed short-address confirmation. The component test does not catch this because `adapterFixtureReview` hardcodes `report.tier`. Smallest corrective direction: pin each reviewed adapter's reviewed codehash in the signed manifest and require live code to equal it (or thread that baseline into `reviewAdapterProposal`), and add an integration test asserting `reviewAdapterProposal` returns `tier: "reviewed"` for the manifest adapter.
+
+2. **Non-blocking — `apps/web/src/components/EnabledAdapters.tsx` (~line 45) with `adapterChecks.ts` (~line 420).** The Adapters screen can still badge "Reviewed by Frog Farm" from the indexer's `recordedCodehash` when the manifest has no pin, so a reviewed manifest address whose enabled code differs from the reviewed code (e.g., enabled on testnet through the typed confirmation) can read as reviewed. Preferring a pinned manifest codehash, as in finding 1, closes this; until then, require `reviewedBaseline === "manifest"` for the reviewed badge or label the indexer-derived baseline as advisory.
+
+3. **Non-blocking (material evidence) — `apps/web/src/lib/adapterChecks.ts` `lookupSourcify` (~line 340).** The tightened parser now requires the reply to carry `address`, `chainId`, and a known `match`/`runtimeMatch`, even with `?fields=abi`; the packet contains only mocked responses, no captured live Sourcify v2 reply. If the real v2 response omits any of those under `fields=abi`, check b is always "not run" and no unreviewed adapter can be enabled (safe-fail, but the feature never works). Add a captured live response as a fixture or confirm the field set.
+
+## Verification evidence considered
+
+The supplied results at 7af1202 show a clean tree and pass: gen-hire/gen-indexer `--check`, `tsc --noEmit`, `eslint --max-warnings 0`, `vitest` (101 files/1799 passed, 1 file/2 skipped), `pnpm build`, `go vet`, `go test -race -count=1 ./...` (23 packages ok), `catalog -check`, and secret scan (no leaks). Per the packet, there are no CI workflows; I did not rerun anything.
+
+For the earlier six findings: (1) the opcode scan no longer strips a suffix on the code's say-so; it skips PUSH data, treats JUMPDEST as reachable, and resets only after STOP/JUMP/RETURN/REVERT/INVALID/SELFDESTRUCT, so the crafted JUMPDEST+DELEGATECALL metadata is caught and the real fixture still passes — sound as an over-approximation (it may false-block a hash containing 0x5b, safe direction); (2) Sourcify now returns `unavailable` for unknown/foreign/non-object replies and `none` only for 404/`match:null`, with tests; (4) the vault-as-pair-token rule and tests are added; (5) links use `/contracts/{full|partial}_match/{chainId}/{address}/`; (6) partial scans no longer print "No adapters are on", and per-row failures show "Checks failed to load" with a retry. The operator-only `adapter.enable` rule runs at the kind step before signature work, and the purpose rejects Unicode Cc/Cf/Zl/Zp plus `<`/`>`, both matching the backend.
+
+The tests still do not exercise the real `reviewAdapterProposal` → `runAdapterChecks` → tier path for the manifest adapter (fixtures hardcode tier), nor a live Sourcify response, nor the adapters screen with a manifest adapter lacking a pin. Finding 1 requires the manifest adapter entry (specifically whether it carries `codehash`) and an integration test before a pass.

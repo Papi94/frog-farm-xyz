@@ -327,7 +327,7 @@ Each commit written or co-written by an AI agent names the model in a `Co-Author
 
 DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of pull requests. It wrote no commits.
 
-<!-- TODO(owner): add the redacted planning specs, prompts and agent briefs under docs/planning/ and link the folder here. -->
+The planning specs, strategy studies, reviews, the PR review prompt and the agent briefs are in [docs/planning](docs/planning/README.md), lightly redacted for publication.
 
 ### Runtime AI components
 
