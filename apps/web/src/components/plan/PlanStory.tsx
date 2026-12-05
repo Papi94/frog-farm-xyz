@@ -406,6 +406,7 @@ export function PlanStory({
         settingsInvalidCode={plan.settingsInvalidCode}
         planState={plan.state}
         activity={plan.activity}
+        endReason={plan.endReason}
         config={config}
         omitLeadingReason={headline.usedPrimaryReason}
         omitStartingSentence={headline.usedStartingLine}

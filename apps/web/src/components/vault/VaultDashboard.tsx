@@ -10,7 +10,7 @@ import { MoneyActions } from "@/components/money/MoneyActions";
 import { MoneyTiles } from "@/components/money/MoneyTiles";
 import { PlanResults } from "@/components/money/PlanResults";
 import type { HistoryRange, MoneyActionKind, PlanFill } from "@/components/money/types";
-import { ValueChart } from "@/components/money/ValueChart";
+import { DEFAULT_CHART_RANGES, ValueChart } from "@/components/money/ValueChart";
 import { PlanStory } from "@/components/plan/PlanStory";
 import { proofSignerLabel } from "@/components/plan/catalogAdapter";
 import { EmptyState, explorerUrl, Notice, Status } from "@/components/ui";
@@ -171,7 +171,13 @@ export interface VaultDashboardProps extends VaultOverviewContentProps {
   fallbackHero?: ReactNode;
 }
 
-const CHART_RANGES: readonly HistoryRange[] = ["24h", "7d", "30d", "all"];
+const CHART_RANGES: readonly HistoryRange[] = DEFAULT_CHART_RANGES;
+const CHART_RANGE_LABELS: Record<HistoryRange, string> = {
+  "24h": "24H",
+  "7d": "7D",
+  "30d": "30D",
+  all: "All",
+};
 
 function renderOriginBadge(origin?: OriginStatusView): ReactNode {
   if (!origin) return null;
@@ -810,11 +816,28 @@ export function VaultOverviewContent({
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
         />
       ) : history.status === "loading" ? (
-        <section className="vault-ledger" aria-label="Vault value over time">
-          <header className="vault-ledger-rail">
+        <section className="vault-ledger" aria-label="Vault value over time" aria-busy="true">
+          <header className="vault-ledger-rail money-chart-rail">
             <h2>
               <Icon name="activity" /> Vault value over time
             </h2>
+            <div className="game-segment" role="group" aria-label="Chart time range">
+              {CHART_RANGES.map((rangeKey) => {
+                const active = history.range === rangeKey;
+                return (
+                  <button
+                    key={rangeKey}
+                    type="button"
+                    className={`game-segment-btn ${active ? "is-active" : ""}`}
+                    aria-pressed={active}
+                    disabled={!history.onRangeChange && !active}
+                    onClick={() => history.onRangeChange?.(rangeKey)}
+                  >
+                    {CHART_RANGE_LABELS[rangeKey]}
+                  </button>
+                );
+              })}
+            </div>
           </header>
           <div className="vault-dash-section-body">
             <Skeleton label="Loading vault value history" />

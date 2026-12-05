@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { art } from "@/art/manifest";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
@@ -42,6 +42,8 @@ export interface MoneyTilesProps {
   explorerBaseUrl?: string;
   /** Optional factory-origin verification chip rendered in the vault header. */
   originBadge?: ReactNode;
+  /** Optional initial selected asset tab ("all" or lowercase token address) when the vault holds several assets. */
+  initialSelectedToken?: string;
 }
 
 /**
@@ -59,7 +61,10 @@ export function MoneyTiles({
   showHero = true,
   explorerBaseUrl,
   originBadge,
+  initialSelectedToken = "all",
 }: MoneyTilesProps) {
+  const basketTabsId = useId();
+  const [selectedTokenKey, setSelectedTokenKey] = useState<string>(initialSelectedToken.toLowerCase());
   const { money } = summary;
   const referenceTime = nowSeconds ?? summary.asOf.time;
   const heading = vaultName ?? `Vault ${shortAddress(summary.vault)}`;
@@ -98,6 +103,116 @@ export function MoneyTiles({
 
   const hasWithdrawn = BigInt(money.totalWithdrawnUsdE6) > 0n;
   const hasNativeBalance = BigInt(money.nativeExcluded.balanceRaw) > 0n;
+  const showVaultBasketTabs = money.byToken.length >= 3;
+  const basketChoices = showVaultBasketTabs
+    ? [
+        { key: "all", label: "All assets" },
+        ...money.byToken.map((token) => ({
+          key: token.token.toLowerCase(),
+          label: token.symbol,
+        })),
+      ]
+    : [];
+  const activeBasketKey =
+    showVaultBasketTabs && basketChoices.some((choice) => choice.key === selectedTokenKey)
+      ? selectedTokenKey
+      : "all";
+  const selectedToken =
+    activeBasketKey === "all"
+      ? null
+      : money.byToken.find((token) => token.token.toLowerCase() === activeBasketKey) ?? null;
+
+  const activeBasketIdx = Math.max(
+    0,
+    basketChoices.findIndex((choice) => choice.key === activeBasketKey),
+  );
+
+  const basketSection = showVaultBasketTabs ? (
+    <div className="money-basket-panel" aria-label="Vault assets breakdown">
+      <div className="money-basket-bar">
+        <span className="fh-qa-kicker">VAULT ASSETS · {money.byToken.length}</span>
+        <div className="game-segment" role="tablist" aria-label="Vault asset breakdown">
+          {basketChoices.map((choice, idx) => {
+            const active = choice.key === activeBasketKey;
+            return (
+              <button
+                key={choice.key}
+                id={`${basketTabsId}-tab-${idx}`}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-controls={`${basketTabsId}-panel`}
+                tabIndex={active ? 0 : -1}
+                className={`game-segment-btn ${active ? "is-active" : ""}`}
+                onClick={() => setSelectedTokenKey(choice.key)}
+                onKeyDown={(event) => {
+                  const nextIdx =
+                    event.key === "ArrowRight"
+                      ? (idx + 1) % basketChoices.length
+                      : event.key === "ArrowLeft"
+                        ? (idx - 1 + basketChoices.length) % basketChoices.length
+                        : event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? basketChoices.length - 1
+                            : null;
+                  if (nextIdx === null) return;
+                  event.preventDefault();
+                  setSelectedTokenKey(basketChoices[nextIdx].key);
+                  document.getElementById(`${basketTabsId}-tab-${nextIdx}`)?.focus();
+                }}
+              >
+                {choice.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div
+        id={`${basketTabsId}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${basketTabsId}-tab-${activeBasketIdx}`}
+        className="money-basket-detail"
+      >
+        {selectedToken ? (
+          <>
+            <div className="money-tile-head">
+              <strong>
+                {selectedToken.symbol} · {formatTokenRaw(selectedToken.balanceNowRaw, selectedToken.decimals, selectedToken.symbol)}
+              </strong>
+              <span className="badge badge-info">
+                {selectedToken.priceStatus === "fresh" && selectedToken.worthTodayUsdE6 !== null
+                  ? formatUsdE6(selectedToken.worthTodayUsdE6)
+                  : selectedToken.priceStatus === "stale"
+                    ? "Price unavailable right now"
+                    : "No price feed"}
+              </span>
+            </div>
+            <p className="small muted">
+              Deposited {formatTokenRaw(selectedToken.depositedRaw, selectedToken.decimals, selectedToken.symbol)} · Withdrawn{" "}
+              {formatTokenRaw(selectedToken.withdrawnRaw, selectedToken.decimals, selectedToken.symbol)}
+              {selectedToken.priceStatus === "fresh" && selectedToken.priceE8 !== null
+                ? ` · Chainlink ${formatPriceE8(selectedToken.priceE8)}`
+                : ""}
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="money-tile-head">
+              <strong>All {money.byToken.length} vault assets</strong>
+              <span className="badge badge-info">{formatUsdE6(money.worthTodayUsdE6)}</span>
+            </div>
+            <p className="small muted">
+              {money.byToken
+                .map((token) => formatTokenRaw(token.balanceNowRaw, token.decimals, token.symbol))
+                .join(" · ")}
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
 
   const tiles = (
     <MetricTileGrid columns={hasComparison ? 4 : 3} ariaLabel="Vault money summary">
@@ -193,6 +308,7 @@ export function MoneyTiles({
       <section className="stack" aria-label="Vault money tiles">
         {chainNoteText && <Notice kind="warning">{chainNoteText}</Notice>}
         {tiles}
+        {basketSection}
         {money.pricing.partial && (
           <Notice kind="warning">
             <p>
@@ -285,6 +401,8 @@ export function MoneyTiles({
         </div>
 
         {tiles}
+
+        {basketSection}
 
         <footer className="money-honesty-foot">
           <span className="small muted">

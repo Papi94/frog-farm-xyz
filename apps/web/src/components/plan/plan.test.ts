@@ -19,6 +19,7 @@ import {
   ProofPill,
   renderCatalogReason,
   renderPlanHowItEndsLine,
+  resolveFarmhandArt,
   settingsHashMatches,
   TakeProfitBar,
   WatchLine,
@@ -263,6 +264,84 @@ describe("FarmhandSprite & plan.css token purity", () => {
       ["waiting", waitingHtml],
       ["acting", actingHtml],
       ["byo", byoHtml],
+    ]) {
+      assertCopyRules(html, `FarmhandSprite:${name}`);
+    }
+  });
+
+  it("maps idle, working, celebrating, and parked sprite states strictly from real plan states and manifest art", () => {
+    expect(deriveSpriteState({ planState: "running", activity: "holding", liveness: "live" })).toBe("working");
+    expect(deriveSpriteState({ planState: "running", activity: "sell-only", liveness: "live" })).toBe("working");
+    expect(deriveSpriteState({ planState: "finished", endReason: "took-profit", liveness: "live" })).toBe("celebrating");
+    expect(deriveSpriteState({ planState: "parked", liveness: "live" })).toBe("parked");
+    expect(deriveSpriteState({ planState: "running", activity: "paused", liveness: "live" })).toBe("parked");
+    expect(deriveSpriteState({ planState: "finished", endReason: "stopped", liveness: "live" })).toBe("idle");
+    expect(deriveSpriteState({ planState: "running", activity: "no-cash", liveness: "live" })).toBe("idle");
+    expect(deriveSpriteState({ planState: "running", activity: "waiting", liveness: "quiet" })).toBe("idle");
+    expect(deriveSpriteState({ planState: "running", unverifiedHosted: true })).toBe("idle");
+    // Unverified hosted and parked plans must never celebrate even if endReason is took-profit.
+    expect(
+      deriveSpriteState({ planState: "finished", endReason: "took-profit", liveness: "live", unverifiedHosted: true }),
+    ).toBe("idle");
+    expect(
+      deriveSpriteState({ planState: "parked", endReason: "took-profit", liveness: "live", unverifiedHosted: true }),
+    ).toBe("idle");
+    expect(deriveSpriteState({ planState: "parked", endReason: "took-profit", liveness: "live" })).toBe("parked");
+
+    expect(resolveFarmhandArt("weathervane", "hosted", "parked", true).src).toContain("farmhand-weathervane-resting.webp");
+    expect(resolveFarmhandArt("trench-digger", "hosted", "idle", true).src).toContain("resting-farmhand.webp");
+    expect(resolveFarmhandArt("blue-chip", "hosted", "working", false).src).toContain("blue-chip-at-work.webp");
+    expect(resolveFarmhandArt(null, "hosted", "working", false).src).toContain("hash-at-work.webp");
+    expect(resolveFarmhandArt(null, "hosted", "celebrating", false).src).toContain("farmer-welcome.webp");
+    expect(resolveFarmhandArt(null, "byo", "parked", true).src).toContain("custom-agent-farmhand.webp");
+
+    const workingHtml = renderToStaticMarkup(
+      createElement(FarmhandSprite, { farmhand: "blue-chip", state: "working" }),
+    );
+    const celebratingHtml = renderToStaticMarkup(
+      createElement(FarmhandSprite, { farmhand: "trench-digger", state: "celebrating" }),
+    );
+    const parkedSpriteHtml = renderToStaticMarkup(
+      createElement(FarmhandSprite, { farmhand: "weathervane", state: "parked", resting: true }),
+    );
+    const idleHtml = renderToStaticMarkup(
+      createElement(FarmhandSprite, { farmhand: "trench-digger", state: "idle", resting: true }),
+    );
+
+    expect(workingHtml).toContain('data-sprite-state="working"');
+    expect(workingHtml).toContain("Working");
+    expect(workingHtml).toContain("blue-chip-at-work.webp");
+    expect(celebratingHtml).toContain('data-sprite-state="celebrating"');
+    expect(celebratingHtml).toContain("Target reached");
+    expect(parkedSpriteHtml).toContain('data-sprite-state="parked"');
+    expect(parkedSpriteHtml).toContain("Parked");
+    expect(parkedSpriteHtml).toContain("farmhand-weathervane-resting.webp");
+    expect(idleHtml).toContain('data-sprite-state="idle"');
+    expect(idleHtml).toContain("Idle");
+    expect(idleHtml).toContain("resting-farmhand.webp");
+
+    const hbCelebratingHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbLive.liveness!,
+        report: null,
+        farmhand: "trench-digger",
+        planState: "finished",
+        endReason: "took-profit",
+      }),
+    );
+    expect(hbCelebratingHtml).toContain('data-sprite-state="celebrating"');
+
+    const css = readFileSync(path.resolve(process.cwd(), "src/styles/plan.css"), "utf8");
+    for (const state of ["checking", "waiting", "working", "acting", "celebrating", "parked", "idle"]) {
+      expect(css).toContain(`data-sprite-state="${state}"`);
+    }
+    expect(css).toContain(".vault-toast");
+
+    for (const [name, html] of [
+      ["working", workingHtml],
+      ["celebrating", celebratingHtml],
+      ["parked", parkedSpriteHtml],
+      ["idle", idleHtml],
     ]) {
       assertCopyRules(html, `FarmhandSprite:${name}`);
     }

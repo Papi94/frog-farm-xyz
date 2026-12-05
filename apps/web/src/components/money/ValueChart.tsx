@@ -28,6 +28,67 @@ const RANGE_LABELS: Record<HistoryRange, string> = {
   all: "All",
 };
 
+/** Default range chips shown on Vault value over time (24H, 7D, 30D, and All). */
+export const DEFAULT_CHART_RANGES: readonly HistoryRange[] = ["24h", "7d", "30d", "all"];
+
+const RANGE_SECONDS: Record<Exclude<HistoryRange, "all">, number> = {
+  "24h": 86_400,
+  "7d": 7 * 86_400,
+  "30d": 30 * 86_400,
+};
+
+export interface HistoryCoverageInfo {
+  kind: "empty" | "unpriced" | "single-point" | "short" | "full";
+  summary: string | null;
+}
+
+function formatCoveredSpan(seconds: number): string {
+  if (seconds < 3_600) return "under 1 hour";
+  if (seconds < 86_400) {
+    const hours = Math.max(1, Math.round(seconds / 3_600));
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  const days = Math.max(1, Math.round(seconds / 86_400));
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+/**
+ * Classifies how much real history exists in the returned /history response so empty, unpriced,
+ * single-snapshot, and shorter-than-window ranges are labelled honestly instead of implied full.
+ */
+export function describeHistoryCoverage(history: VaultHistoryV1): HistoryCoverageInfo {
+  if (history.points.length === 0) {
+    return { kind: "empty", summary: "No chart history in this range yet." };
+  }
+  const priced = history.points.filter((point) => point.vaultValueUsdE6 !== null);
+  if (priced.length === 0) {
+    return {
+      kind: "unpriced",
+      summary: "No priced vault snapshots in this range yet. Missing Chainlink prices are left blank instead of estimated.",
+    };
+  }
+  if (history.points.length === 1 || priced.length === 1) {
+    return {
+      kind: "single-point",
+      summary: "Showing 1 priced snapshot in this range so far. A line appears after the next indexed update.",
+    };
+  }
+  if (history.range !== "all") {
+    const times = history.points.map((point) => Number(point.t)).filter((n) => Number.isFinite(n));
+    if (times.length >= 2) {
+      const span = Math.max(...times) - Math.min(...times);
+      const expected = RANGE_SECONDS[history.range];
+      if (span < expected / 2) {
+        return {
+          kind: "short",
+          summary: `Vault history covers ${formatCoveredSpan(span)} in this ${RANGE_LABELS[history.range]} window so far.`,
+        };
+      }
+    }
+  }
+  return { kind: "full", summary: null };
+}
+
 const SVG_W = 760;
 const SVG_H = 236;
 const PAD_L = 72;
@@ -45,7 +106,7 @@ export interface ValueChartProps {
   testnet?: boolean;
   /** Callback when a range chip is clicked. */
   onRangeChange?: (range: HistoryRange) => void;
-  /** Range chips to display; defaults to ["7d", "all"] per PLAN 1.3. */
+  /** Range chips to display; defaults to 24H, 7D, 30D, and All. */
   ranges?: readonly HistoryRange[];
   /** Optional explorer base URL for marker transaction links. */
   explorerBaseUrl?: string;
@@ -145,7 +206,7 @@ export function ValueChart({
   tokens,
   testnet = false,
   onRangeChange,
-  ranges = ["7d", "all"],
+  ranges = DEFAULT_CHART_RANGES,
   explorerBaseUrl,
 }: ValueChartProps) {
   const rawId = useId();
@@ -203,13 +264,16 @@ export function ValueChart({
       return { value, y: yOf(value), label: formatAxisDollar(value) };
     });
 
-    // X-axis ticks (up to 5)
-    const tickCount = spanT <= 1 ? 2 : 5;
-    const xTicks = Array.from({ length: tickCount }, (_, idx) => {
-      const t = Math.round(minT + (idx / (tickCount - 1)) * spanT);
-      const label = history.range === "24h" ? formatUtcTime(t) : formatUtcShortDate(t);
-      return { t, x: xOf(t), label };
-    });
+    // X-axis ticks (1 when all points share one timestamp, otherwise up to 5)
+    const tickCount = spanT <= 1 ? 1 : 5;
+    const xTicks =
+      tickCount === 1
+        ? [{ t: minT, x: PAD_L + PLOT_W / 2, label: history.range === "24h" ? formatUtcTime(minT) : formatUtcShortDate(minT) }]
+        : Array.from({ length: tickCount }, (_, idx) => {
+            const t = Math.round(minT + (idx / (tickCount - 1)) * spanT);
+            const label = history.range === "24h" ? formatUtcTime(t) : formatUtcShortDate(t);
+            return { t, x: xOf(t), label };
+          });
 
     // Net deposited step polyline
     const stepCoords: string[] = [];
@@ -320,6 +384,8 @@ export function ValueChart({
   const activeMarkerInfo = activeMarker ? describeHistoryMarker(activeMarker, tokenLookup) : null;
   const activeMarkerTxUrl = activeMarker ? formatExplorerTxUrl(explorerBaseUrl, activeMarker.txHash) : undefined;
   const baseY = PAD_T + PLOT_H;
+  const coverage = useMemo(() => describeHistoryCoverage(history), [history]);
+  const canTryAll = history.range !== "all" && Boolean(onRangeChange) && ranges.includes("all");
 
   return (
     <section className="vault-ledger" aria-label="Vault value over time">
@@ -421,6 +487,17 @@ export function ValueChart({
                 ? ` Tracked Chainlink feeds: ${history.feeds.map((f) => f.symbol).join(", ")}.`
                 : ""}
             </p>
+            {canTryAll && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() => onRangeChange?.("all")}
+                >
+                  View All history
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="money-chart-svg-wrap">
@@ -523,7 +600,7 @@ export function ValueChart({
                   r={4.5}
                   className="money-chart-partial-dot"
                 >
-                  <title>Partial price total at {formatUtcDateTime(pt.t)}</title>
+                  <title>{`Partial price total at ${formatUtcDateTime(pt.t)}`}</title>
                 </circle>
               ))}
 
@@ -573,6 +650,12 @@ export function ValueChart({
               })}
             </svg>
           </div>
+        )}
+
+        {geometry && coverage.summary && (
+          <p className="small muted" role="status" data-chart-coverage={coverage.kind}>
+            {coverage.summary}
+          </p>
         )}
 
         {activeMarker && activeMarkerInfo && (

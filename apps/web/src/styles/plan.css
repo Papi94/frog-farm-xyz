@@ -4,7 +4,7 @@
    and game.css. Zero hardcoded colors.
    ============================================================================ */
 
-/* --- Farmhand Sprite Stage (3 motion states: checking, waiting, acting) --- */
+/* --- Farmhand Sprite Stage (checking, waiting, working, acting, celebrating, parked, idle) --- */
 
 .plan-sprite {
   position: relative;
@@ -66,6 +66,28 @@
   animation: plan-gold-pulse 1.4s ease-in-out infinite;
 }
 
+.plan-sprite[data-sprite-state="working"] .plan-sprite-halo {
+  border: 2px solid var(--ff-pine);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-moss) 22%, transparent) 0%, transparent 72%);
+  animation: plan-work-pulse 2.2s ease-in-out infinite;
+}
+
+.plan-sprite[data-sprite-state="celebrating"] .plan-sprite-halo {
+  border: 2.5px solid var(--ff-gold);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-gold) 38%, transparent) 0%, transparent 74%);
+  animation: plan-gold-pulse 1.2s ease-in-out infinite;
+}
+
+.plan-sprite[data-sprite-state="parked"] .plan-sprite-halo {
+  border: 1.5px dashed var(--ff-wood);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-wood) 16%, transparent) 0%, transparent 72%);
+}
+
+.plan-sprite[data-sprite-state="idle"] .plan-sprite-halo {
+  border: 1.5px solid var(--ff-linen-deep);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-linen-deep) 24%, transparent) 0%, transparent 72%);
+}
+
 .plan-sprite-art {
   position: relative;
   z-index: 1;
@@ -92,6 +114,19 @@
 
 .plan-sprite[data-sprite-state="acting"] .plan-sprite-art {
   animation: plan-sprite-hop 1.1s ease-in-out infinite;
+}
+
+.plan-sprite[data-sprite-state="working"] .plan-sprite-art {
+  animation: plan-sprite-work 2.2s ease-in-out infinite;
+}
+
+.plan-sprite[data-sprite-state="celebrating"] .plan-sprite-art {
+  animation: plan-sprite-celebrate 1.4s ease-in-out infinite;
+}
+
+.plan-sprite[data-sprite-state="parked"] .plan-sprite-art,
+.plan-sprite[data-sprite-state="idle"] .plan-sprite-art {
+  animation: none;
 }
 
 .plan-sprite-pill {
@@ -126,6 +161,22 @@
 
 .plan-sprite[data-sprite-state="acting"] .plan-sprite-dot {
   background: var(--ff-gold);
+}
+
+.plan-sprite[data-sprite-state="working"] .plan-sprite-dot {
+  background: var(--ff-pine);
+}
+
+.plan-sprite[data-sprite-state="celebrating"] .plan-sprite-dot {
+  background: var(--ff-gold);
+}
+
+.plan-sprite[data-sprite-state="parked"] .plan-sprite-dot {
+  background: var(--ff-wood);
+}
+
+.plan-sprite[data-sprite-state="idle"] .plan-sprite-dot {
+  background: var(--ff-linen-deep);
 }
 
 .plan-sprite-caption {
@@ -183,6 +234,47 @@
   50% {
     opacity: 1;
     transform: scale(1.04);
+  }
+}
+
+@keyframes plan-work-pulse {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes plan-sprite-work {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  30% {
+    transform: translateY(-3px) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(-2px) rotate(2deg);
+  }
+}
+
+@keyframes plan-sprite-celebrate {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  25% {
+    transform: translateY(-8px) scale(1.04) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-2px) scale(1);
+  }
+  75% {
+    transform: translateY(-6px) scale(1.03) rotate(2deg);
   }
 }
 
@@ -741,9 +833,117 @@
   margin-top: 10px;
 }
 
+/* --- On-Chain Trade Toast Stack (U7) --- */
+
+.vault-toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 60;
+  display: grid;
+  gap: 10px;
+  width: min(410px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.vault-toast {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--surface) 0%, var(--ff-parchment) 100%);
+  box-shadow: inset 0 2px 0 var(--surface), 0 4px 0 var(--ff-ink);
+  color: var(--ff-ink);
+  pointer-events: auto;
+  animation: vault-toast-enter 180ms ease-out;
+}
+
+.vault-toast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.vault-toast-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ff-pine);
+}
+
+.vault-toast-kicker .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.vault-toast-body {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ff-ink);
+  overflow-wrap: anywhere;
+}
+
+.vault-toast-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.vault-toast-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--ff-linen);
+  color: var(--ff-ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vault-toast-dismiss:hover {
+  background: var(--surface);
+}
+
+@keyframes vault-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* --- Responsive (390px mobile) --- */
 
 @media (max-width: 720px) {
+  .vault-toast-stack {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
+  }
+
+  .vault-toast-dismiss {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+
   .plan-heartbeat-card,
   .wakeup-grid {
     grid-template-columns: 1fr;
@@ -773,7 +973,8 @@
   .plan-sprite-halo,
   .plan-sprite-art,
   .plan-proof-pill,
-  .plan-action-tile {
+  .plan-action-tile,
+  .vault-toast {
     animation: none !important;
     transition: none !important;
   }
@@ -782,7 +983,8 @@
 .reduce-motion .plan-sprite-halo,
 .reduce-motion .plan-sprite-art,
 .reduce-motion .plan-proof-pill,
-.reduce-motion .plan-action-tile {
+.reduce-motion .plan-action-tile,
+.reduce-motion .vault-toast {
   animation: none !important;
   transition: none !important;
 }

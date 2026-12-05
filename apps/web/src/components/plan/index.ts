@@ -16,7 +16,12 @@ export {
   settingsHashMatches,
 } from "./catalogAdapter";
 export type { PlanExitSummaryInput } from "./catalogAdapter";
-export { deriveSpriteState, FarmhandSprite, type FarmhandSpriteProps } from "./FarmhandSprite";
+export {
+  deriveSpriteState,
+  FarmhandSprite,
+  resolveFarmhandArt,
+  type FarmhandSpriteProps,
+} from "./FarmhandSprite";
 export { Heartbeat, type HeartbeatProps } from "./Heartbeat";
 export { PLAN_ACTION_COPY, PlanStory, type PlanStoryProps } from "./PlanStory";
 export { ProofPill, type ProofPillProps } from "./ProofPill";

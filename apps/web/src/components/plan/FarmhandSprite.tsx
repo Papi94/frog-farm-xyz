@@ -3,15 +3,21 @@
 import "@/styles/plan.css";
 import { art, type ArtAsset } from "@/art/manifest";
 import { SpotArt } from "../SpotArt";
-import type { LivenessStatus, PlanActivity, PlanState, SpriteMotionState } from "./types";
+import type {
+  LivenessStatus,
+  PlanActivity,
+  PlanEndReason,
+  PlanState,
+  SpriteMotionState,
+} from "./types";
 
 export interface FarmhandSpriteProps {
   /** Strategy or Farmhand slug, e.g. "weathervane", "trench-digger", or null for BYO. */
   farmhand?: string | null;
   kind?: "hosted" | "byo";
-  /** Three motion states: checking, waiting, acting. */
+  /** Sprite motion state mapped from real plan state, activity, end reason, and liveness. */
   state: SpriteMotionState;
-  /** Uses resting art when the plan is parked or finished and not acting. */
+  /** Uses resting art when the plan is paused, parked, or finished and not acting. */
   resting?: boolean;
   /** Optional plain label overriding the default state pill text. */
   statusLabel?: string;
@@ -21,13 +27,40 @@ export interface FarmhandSpriteProps {
   className?: string;
 }
 
-/** Maps plan state, activity, liveness, and report state to the three sprite motion states. */
+/**
+ * Maps real plan state, activity, end reason, liveness, and verified report state to the Farmhand sprite state.
+ * Never invents states beyond the indexer summary and v2 report schemas.
+ */
 export function deriveSpriteState(input: {
   planState?: PlanState;
   activity?: PlanActivity;
+  endReason?: PlanEndReason;
   liveness?: LivenessStatus;
   reportState?: string;
+  unverifiedHosted?: boolean;
 }): SpriteMotionState {
+  if (input.unverifiedHosted) {
+    return "idle";
+  }
+  if (
+    input.planState === "parked" ||
+    input.reportState === "parked" ||
+    input.activity === "paused" ||
+    input.reportState === "paused"
+  ) {
+    return "parked";
+  }
+  if (input.endReason === "took-profit") {
+    return "celebrating";
+  }
+  if (
+    input.planState === "finished" ||
+    input.reportState === "finished" ||
+    input.activity === "no-cash" ||
+    input.liveness === "quiet"
+  ) {
+    return "idle";
+  }
   if (
     input.reportState === "buying" ||
     input.reportState === "selling" ||
@@ -43,26 +76,42 @@ export function deriveSpriteState(input: {
   ) {
     return "checking";
   }
+  if (
+    input.activity === "holding" ||
+    input.activity === "sell-only" ||
+    input.reportState === "holding"
+  ) {
+    return "working";
+  }
   return "waiting";
 }
 
-function resolveFarmhandArt(
+/** Selects Farmhand artwork strictly from the checked-in art manifest for the sprite's current state. */
+export function resolveFarmhandArt(
   farmhand: string | null | undefined,
   kind: "hosted" | "byo" | undefined,
   state: SpriteMotionState,
   resting: boolean,
 ): ArtAsset {
+  const calm = state === "parked" || state === "idle" || (resting && state === "waiting");
   if (farmhand === "weathervane") {
-    return resting && state === "waiting" ? art.weathervaneResting : art.weathervane;
+    return calm ? art.weathervaneResting : art.weathervane;
   }
   if (farmhand === "trench-digger") {
-    return art.trenchDigger;
+    return calm ? art.restingFarmhand : art.trenchDigger;
   }
   if (farmhand === "blue-chip") {
-    return art.blueChipPepe;
+    if (calm) return art.restingFarmhand;
+    return state === "working" || state === "acting" ? art.blueChipAtWork : art.blueChipPepe;
   }
   if (kind === "byo") {
     return art.customAgentFarmhand;
+  }
+  if (state === "celebrating") {
+    return art.farmerWelcome;
+  }
+  if (state === "working" || state === "acting") {
+    return art.hashAtWork;
   }
   return art.restingFarmhand;
 }
@@ -73,6 +122,14 @@ function defaultStatusLabel(state: SpriteMotionState, resting: boolean): string 
       return "Checking now";
     case "acting":
       return "Acting now";
+    case "working":
+      return "Working";
+    case "celebrating":
+      return "Target reached";
+    case "parked":
+      return "Parked";
+    case "idle":
+      return "Idle";
     case "waiting":
       return resting ? "Resting" : "Watching";
   }

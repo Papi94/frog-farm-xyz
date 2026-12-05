@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { formatUnits } from "viem";
-import { art, type ArtAsset } from "@/art/manifest";
+import { type ArtAsset } from "@/art/manifest";
 import { Icon } from "@/components/icons";
 import {
   isHostedSettingsUnverified,
@@ -11,6 +11,7 @@ import {
   renderPlanHowItEndsLine,
   renderPlanParkedLine,
 } from "@/components/plan/catalogAdapter";
+import { deriveSpriteState, resolveFarmhandArt } from "@/components/plan/FarmhandSprite";
 import { SpotArt } from "@/components/SpotArt";
 import { Notice, Status, durationLabel } from "@/components/ui";
 import { Meter } from "@/components/ui/Meter";
@@ -66,17 +67,87 @@ export interface PlanResultsProps {
   showPartialPricingNotice?: boolean;
   /** Set to false when MoneyTiles already renders the plan status badge in the vault header on the same page. */
   showStatusBadge?: boolean;
+  /** Optional controlled asset address for multi-asset basket plans. */
+  selectedAssetAddress?: string;
+  /** Callback when the owner switches basket asset tabs on a multi-asset plan. */
+  onSelectAsset?: (assetAddress: string) => void;
+}
+
+/** Resolves the active basket asset from a plan's asset list, defaulting to the first asset. */
+export function resolveSelectedPlanAsset(
+  assets: readonly PlanAsset[],
+  selectedAssetAddress?: string | null,
+): PlanAsset | undefined {
+  if (assets.length === 0) return undefined;
+  if (!selectedAssetAddress) return assets[0];
+  const wanted = selectedAssetAddress.toLowerCase();
+  return assets.find((entry) => entry.asset.address.toLowerCase() === wanted) ?? assets[0];
+}
+
+/** Matches buy and sell grants to the selected basket asset on multi-asset plans. */
+export function grantsForPlanAsset(
+  plan: Pick<SummaryPlan, "grants" | "assets">,
+  planAsset: PlanAsset | undefined,
+): { buyGrant: PlanGrant | undefined; sellGrant: PlanGrant | undefined } {
+  if (!planAsset || plan.assets.length <= 1) {
+    return {
+      buyGrant: plan.grants.find((grant) => grant.role === "buy"),
+      sellGrant: plan.grants.find((grant) => grant.role === "sell"),
+    };
+  }
+  const assetAddr = planAsset.asset.address.toLowerCase();
+  const buyGrant =
+    plan.grants.find((grant) => grant.role === "buy" && grant.tokenOut.toLowerCase() === assetAddr) ??
+    plan.grants.find((grant) => grant.role === "buy");
+  const sellGrant =
+    plan.grants.find((grant) => grant.role === "sell" && grant.tokenIn.toLowerCase() === assetAddr) ??
+    plan.grants.find((grant) => grant.role === "sell");
+  return { buyGrant, sellGrant };
+}
+
+/** Filters plan fills to the active basket asset when a plan holds multiple assets. */
+export function fillsForPlanAsset(
+  fills: readonly PlanFill[] | undefined,
+  plan: Pick<SummaryPlan, "grants" | "assets">,
+  planAsset: PlanAsset | undefined,
+): PlanFill[] | undefined {
+  if (!fills) return undefined;
+  const planGrantIds = new Set(plan.grants.map((grant) => grant.grantId));
+  const scoped = fills.filter((fill) => planGrantIds.has(fill.grantId));
+  if (!planAsset || plan.assets.length <= 1) return scoped;
+  const assetAddr = planAsset.asset.address.toLowerCase();
+  const assetGrantIds = new Set(
+    plan.grants
+      .filter(
+        (grant) =>
+          (grant.role === "buy" && grant.tokenOut.toLowerCase() === assetAddr) ||
+          (grant.role === "sell" && grant.tokenIn.toLowerCase() === assetAddr),
+      )
+      .map((grant) => grant.grantId),
+  );
+  return scoped.filter(
+    (fill) =>
+      assetGrantIds.has(fill.grantId) ||
+      fill.tokenIn.toLowerCase() === assetAddr ||
+      fill.tokenOut.toLowerCase() === assetAddr,
+  );
 }
 
 function artworkForPlan(plan: SummaryPlan): ArtAsset {
-  if (plan.kind === "byo") return art.customAgentFarmhand;
-  if (isHostedSettingsUnverified(plan.kind, plan.settingsStatus)) return art.restingFarmhand;
-  if (plan.farmhand === "trench-digger") return art.trenchDigger;
-  if (plan.farmhand === "weathervane") {
-    return plan.state === "parked" ? art.weathervaneResting : art.weathervane;
-  }
-  if (plan.farmhand === "blue-chip") return art.blueChipPepe;
-  return art.restingFarmhand;
+  const unverifiedHosted = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
+  const spriteState = deriveSpriteState({
+    planState: plan.state,
+    activity: plan.activity,
+    endReason: plan.endReason,
+    liveness: plan.liveness.status,
+    unverifiedHosted,
+  });
+  return resolveFarmhandArt(
+    unverifiedHosted ? null : plan.farmhand,
+    plan.kind,
+    spriteState,
+    unverifiedHosted || plan.state === "parked" || plan.state === "finished",
+  );
 }
 
 export type WeathervaneStance =
@@ -389,7 +460,11 @@ export function PlanResults({
   showPlanPath = true,
   showPartialPricingNotice = true,
   showStatusBadge = true,
+  selectedAssetAddress,
+  onSelectAsset,
 }: PlanResultsProps) {
+  const basketTabsId = useId();
+  const [internalAssetAddress, setInternalAssetAddress] = useState<string | null>(null);
   const plan = summary.plan;
   const referenceTime = nowSeconds ?? summary.asOf.time;
   const partialPricingNotice =
@@ -425,7 +500,16 @@ export function PlanResults({
   const hostedUnverified = unverifiedSettingsStatus !== null;
   const farmhandName = formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus);
   const statusBadge = describeSummaryStatus(summary);
-  const planAsset = plan.assets[0];
+  const hasBasketTabs = plan.assets.length > 1;
+  const planAsset = resolveSelectedPlanAsset(
+    plan.assets,
+    selectedAssetAddress ?? internalAssetAddress,
+  );
+  const activeAssetAddress = planAsset?.asset.address.toLowerCase() ?? "";
+  const selectAsset = (address: string) => {
+    setInternalAssetAddress(address);
+    onSelectAsset?.(address);
+  };
   const book = planAsset?.book ?? null;
   const price = planAsset?.price ?? null;
   const assetSymbol = planAsset?.asset.symbol ?? "asset";
@@ -436,10 +520,8 @@ export function PlanResults({
   const isByo = plan.kind === "byo";
   const howItEndsLine = renderPlanHowItEndsLine(plan);
 
-  const buyGrant = plan.grants.find((grant) => grant.role === "buy");
-  const sellGrant = plan.grants.find((grant) => grant.role === "sell");
-  const planGrantIds = new Set(plan.grants.map((grant) => grant.grantId));
-  const planFills = fills ? fills.filter((fill) => planGrantIds.has(fill.grantId)) : undefined;
+  const { buyGrant, sellGrant } = grantsForPlanAsset(plan, planAsset);
+  const planFills = fillsForPlanAsset(fills, plan, planAsset);
 
   const priceBadgeText = price
     ? `Chainlink · ${formatUtcTime(price.updatedAt)}`
@@ -776,6 +858,64 @@ export function PlanResults({
             />
           )}
 
+          {hasBasketTabs && (
+            <div className="money-basket-bar">
+              <span className="fh-qa-kicker">BASKET ASSETS · {plan.assets.length}</span>
+              <div className="game-segment" role="tablist" aria-label="Plan basket assets">
+                {plan.assets.map((entry, idx) => {
+                  const addr = entry.asset.address.toLowerCase();
+                  const active = addr === activeAssetAddress;
+                  const tabId = `${basketTabsId}-tab-${idx}`;
+                  return (
+                    <button
+                      key={entry.asset.address}
+                      id={tabId}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-controls={`${basketTabsId}-panel`}
+                      tabIndex={active ? 0 : -1}
+                      className={`game-segment-btn ${active ? "is-active" : ""}`}
+                      onClick={() => selectAsset(entry.asset.address)}
+                      onKeyDown={(event) => {
+                        const nextIdx =
+                          event.key === "ArrowRight"
+                            ? (idx + 1) % plan.assets.length
+                            : event.key === "ArrowLeft"
+                              ? (idx - 1 + plan.assets.length) % plan.assets.length
+                              : event.key === "Home"
+                                ? 0
+                                : event.key === "End"
+                                  ? plan.assets.length - 1
+                                  : null;
+                        if (nextIdx === null) return;
+                        event.preventDefault();
+                        selectAsset(plan.assets[nextIdx].asset.address);
+                        document.getElementById(`${basketTabsId}-tab-${nextIdx}`)?.focus();
+                      }}
+                    >
+                      {entry.asset.symbol}
+                      {entry.book && entry.book.fills > 0 ? ` · ${entry.book.fills}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div
+            className="stack"
+            id={hasBasketTabs ? `${basketTabsId}-panel` : undefined}
+            role={hasBasketTabs ? "tabpanel" : undefined}
+            aria-labelledby={
+              hasBasketTabs
+                ? `${basketTabsId}-tab-${Math.max(
+                    0,
+                    plan.assets.findIndex((entry) => entry.asset.address.toLowerCase() === activeAssetAddress),
+                  )}`
+                : undefined
+            }
+          >
           {/* TRENCH DIGGER VIEW */}
           {isTrenchDigger && planAsset && (
             <>
@@ -1071,6 +1211,7 @@ export function PlanResults({
               )}
             </>
           )}
+          </div>
 
           {summary.previousPlans.length > 0 && (
             <details className="game-fine-print">
