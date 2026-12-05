@@ -6,7 +6,7 @@ import (
 )
 
 // settingsSchemas are the Farmhand settings schemas whose fixtures the browser validators reuse.
-var settingsSchemas = []string{"trench-digger.v1", "trench-digger.v2", "balancer.v1", "weathervane.v1", "weathervane.v2"}
+var settingsSchemas = []string{"trench-digger.v1", "trench-digger.v2", "balancer.v1", "weathervane.v1", "weathervane.v2", "weathervane.v3"}
 
 // TestSettingsSchemaFixtures checks every settings fixture against its schema: valid/ passes, invalid/ fails, and the
 // settings in every rules/ case pass the schema, because those cases exercise the cross-field rules only.

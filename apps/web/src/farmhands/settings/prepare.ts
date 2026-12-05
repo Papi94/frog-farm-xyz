@@ -1,10 +1,11 @@
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import { findHireAsset, getHireRegistry, sameToken } from "@/config/hireRegistry";
 import { errorMessage } from "@/lib/errors";
 import { buildCanonicalSettings, buildSignedHirePlan, type HireSettingsDraft, type HostedHireAdvanced, type SignedHirePlan } from "@/lib/hireSettings";
 import { describeRevert } from "@/lib/revert";
 import { withRouteDeadline } from "@/lib/routeAvailability";
+import type { VaultCall } from "@/lib/vaultCalls";
 import { HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
 import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, readLiveHireGrantIds, type HireCheck } from "./chainFacts";
 import {
@@ -25,15 +26,23 @@ export type HirePreparationCheck = HireCheck | {
   path?: string;
   text: string;
 };
+export type CustomHireTransaction = {
+  vault: Address;
+  calls: VaultCall[];
+  inner: Hex[];
+  data: Hex;
+};
 export type HireReview = {
   chainId: number;
   account?: Address;
-  mode: "hire" | "settings-only";
-  /** The exact settings encoded in the reviewed transaction. */
+  mode: "hire" | "settings-only" | "custom";
+  /** The exact settings encoded in the reviewed transaction (hosted modes only). */
   settings?: FarmhandSettings;
   permit?: BasketPermit;
   plan?: SignedHirePlan;
   transaction?: SettingsTransaction;
+  /** Exact simulated multicall bytes for custom / BYO hires without hosted FFS1 settings. */
+  customTransaction?: CustomHireTransaction;
   simulation: "not-run" | "passed" | "failed";
   checks: HirePreparationCheck[];
   canSign: boolean;

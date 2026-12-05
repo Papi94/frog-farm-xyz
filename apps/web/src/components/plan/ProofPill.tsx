@@ -2,7 +2,9 @@
 
 import "@/styles/plan.css";
 import { useState, type ReactNode } from "react";
+import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
+import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
 import { Icon } from "../icons";
 import { AddressText, Kv, Modal } from "../ui";
@@ -33,6 +35,10 @@ export interface ProofPillProps {
   signerLabel?: string;
   /** Opens the proof modal initially when true. */
   defaultOpen?: boolean;
+  /** Owner wallet address if this proof came from an authenticated include-mode read; null/undefined for public reads. */
+  payloadSessionAddress?: Address | null;
+  /** Current wallet sign-in session; authenticated owner proofs stay hidden unless this matches payloadSessionAddress. */
+  walletSession?: WalletSessionState;
   className?: string;
 }
 
@@ -43,6 +49,7 @@ export interface ProofPillProps {
  * - Never fabricates `verified: true`.
  * - Absent, pending, or failed proofs render a neutral "Not verified yet" pill and NEVER render
  *   the "Matches your signed settings" chip, even when report and plan settings hashes are identical.
+ * - Authenticated owner proofs are suppressed unless the current wallet session matches payloadSessionAddress.
  */
 export function ProofPill({
   proof = null,
@@ -51,23 +58,34 @@ export function ProofPill({
   config,
   signerLabel = "your Farmhand",
   defaultOpen = false,
+  payloadSessionAddress = null,
+  walletSession,
   className = "",
 }: ProofPillProps) {
   const [open, setOpen] = useState(defaultOpen);
 
-  const isVerified = proof?.status === "verified" && proof.verified === true;
-  const isFailed = proof?.status === "failed";
-  const verifiedSettingsHash = isVerified ? (proof.settingsHash ?? reportSettingsHash) : null;
+  const sessionAllowed = sessionMatchesPayload(payloadSessionAddress, walletSession);
+  const effectiveProof = sessionAllowed ? proof : null;
+  const effectiveReportSettingsHash = sessionAllowed ? reportSettingsHash : null;
+
+  const isVerified = effectiveProof?.status === "verified" && effectiveProof.verified === true;
+  const isWithheld = effectiveProof?.status === "failed" && effectiveProof.failureCode === "withheld";
+  const isFailed = effectiveProof?.status === "failed" && !isWithheld;
+  const verifiedSettingsHash = isVerified ? (effectiveProof.settingsHash ?? effectiveReportSettingsHash) : null;
   const settingsVerifiedMatch = isVerified && settingsHashMatches(verifiedSettingsHash, expectedSettingsHash);
 
   const signatureSummary = isVerified
     ? "Verified in your browser"
-    : isFailed
-      ? `Not verified yet: ${proof.failureCode}`
-      : "Not verified yet";
+    : isWithheld
+      ? "Signed · private details withheld for vault owner"
+      : isFailed
+        ? `Not verified yet: ${effectiveProof.failureCode}`
+        : "Not verified yet";
 
   const settingsSummary = !isVerified
-    ? "Not confirmed until signature verifies"
+    ? isWithheld
+      ? "Sign in with the owner wallet to unlock details"
+      : "Not confirmed until signature verifies"
     : settingsVerifiedMatch
       ? "Matches your signed settings"
       : verifiedSettingsHash
@@ -79,21 +97,21 @@ export function ProofPill({
     ["Signed settings", settingsSummary],
   ];
 
-  if (proof?.grantId) {
-    rows.push(["Grant", <span key="grant" className="mono">#{proof.grantId}</span>]);
+  if (effectiveProof?.grantId) {
+    rows.push(["Grant", <span key="grant" className="mono">#{effectiveProof.grantId}</span>]);
   }
-  if (proof?.sequence) {
-    rows.push(["Check sequence", <span key="seq" className="mono">{proof.sequence}</span>]);
+  if (effectiveProof?.sequence) {
+    rows.push(["Check sequence", <span key="seq" className="mono">{effectiveProof.sequence}</span>]);
   }
-  if (proof?.reporter) {
-    rows.push(["Reporter", <AddressText key="rep" config={config} address={proof.reporter} />]);
+  if (effectiveProof?.reporter) {
+    rows.push(["Reporter", <AddressText key="rep" config={config} address={effectiveProof.reporter} />]);
   }
-  if (proof?.operator) {
-    rows.push(["Operator", <AddressText key="op" config={config} address={proof.operator} />]);
+  if (effectiveProof?.operator) {
+    rows.push(["Operator", <AddressText key="op" config={config} address={effectiveProof.operator} />]);
   }
 
-  const eip712 = proof && "eip712" in proof ? proof.eip712 : undefined;
-  const effectivePayloadHash = proof?.payloadHash ?? eip712?.computedPayloadHash;
+  const eip712 = effectiveProof && "eip712" in effectiveProof ? effectiveProof.eip712 : undefined;
+  const effectivePayloadHash = effectiveProof?.payloadHash ?? eip712?.computedPayloadHash;
   if (effectivePayloadHash) {
     rows.push([
       "Payload hash",
@@ -102,7 +120,7 @@ export function ProofPill({
       </span>,
     ]);
   }
-  const displayedSettingsHash = proof?.settingsHash ?? reportSettingsHash;
+  const displayedSettingsHash = effectiveProof?.settingsHash ?? effectiveReportSettingsHash;
   if (displayedSettingsHash) {
     rows.push([
       "Settings hash",
@@ -128,8 +146,14 @@ export function ProofPill({
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
       >
-        <Icon name={isVerified ? "shield" : "clock"} />
-        <span>{isVerified ? `Signed by ${signerLabel}` : "Not verified yet"}</span>
+        <Icon name={isVerified ? "shield" : isWithheld ? "lock" : "clock"} />
+        <span>
+          {isVerified
+            ? `Signed by ${signerLabel}`
+            : isWithheld
+              ? "Signed · details private"
+              : "Not verified yet"}
+        </span>
       </button>
 
       {settingsVerifiedMatch && (

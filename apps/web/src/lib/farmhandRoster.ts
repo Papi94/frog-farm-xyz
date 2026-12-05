@@ -1,4 +1,5 @@
 import type { Address } from "viem";
+import manifest from "../../public/agents/v1/manifest.json";
 import type { ArtAsset } from "@/art/manifest";
 import { art } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
@@ -42,7 +43,7 @@ export const WEATHERVANE_STEPS = [
   {
     step: "3",
     title: "Decision model double-check",
-    body: "An AI decision model can confirm or veto a proposed trade. It never starts a trade on its own.",
+    body: "A decision model can veto a proposed buy; it never starts a trade or reviews a sell.",
   },
   {
     step: "4",
@@ -55,7 +56,65 @@ export const WEATHERVANE_STEPS = [
 export const HOSTED_FARMHAND_AVAILABILITY =
   "Live on Hedera testnet and Base Sepolia. The hosted runner checks each hired vault every 5 minutes.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
-export const BYO_AVAILABILITY = "Coming soon";
+export const BYO_AVAILABILITY =
+  "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.";
+
+export interface ByoChainAvailability {
+  status: "live" | "live-limited" | "not-deployed";
+  canPair: boolean;
+  stageLabel: string;
+  shortLabel: string;
+  ctaLabel: string;
+  badgeLabel: string;
+  badgeKind: "success" | "warning" | "neutral";
+  detail: string;
+}
+
+/**
+ * Single-source BYO availability derived directly from the pinned agent manifest:
+ * - Hedera testnet (296) and Base Sepolia (84532): live pairing, trading, and signed reports.
+ * - Mainnets and unlisted chains: not deployed yet.
+ */
+export function byoChainAvailability(chainId: number, chainName?: string): ByoChainAvailability {
+  const entry = (
+    manifest.chains as Record<string, { name: string; status: string; testnet: boolean } | undefined>
+  )[String(chainId)];
+  const label = chainName ?? entry?.name ?? `chain ${chainId}`;
+  if (entry?.status === "live") {
+    return {
+      status: "live",
+      canPair: true,
+      stageLabel: `Pair on ${label}`,
+      shortLabel: `Ready on ${label}`,
+      ctaLabel: "Connect your agent",
+      badgeLabel: `Live on ${label}`,
+      badgeKind: "success",
+      detail: `Pairing, trading, and signed check-ins are live on ${label}.`,
+    };
+  }
+  if (entry?.status === "live-limited") {
+    return {
+      status: "live-limited",
+      canPair: true,
+      stageLabel: `Pairing and simulation on ${label}`,
+      shortLabel: `Pairing on ${label}`,
+      ctaLabel: "Pair for simulation",
+      badgeLabel: "Pairing and simulation",
+      badgeKind: "warning",
+      detail: `Pairing and simulation work on ${label}; test pool prices often sit outside the Chainlink floor.`,
+    };
+  }
+  return {
+    status: "not-deployed",
+    canPair: false,
+    stageLabel: "Not deployed yet",
+    shortLabel: "Not deployed yet",
+    ctaLabel: "Not deployed yet",
+    badgeLabel: "Not deployed yet",
+    badgeKind: "neutral",
+    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet or Base Sepolia to pair and trade.`,
+  };
+}
 
 /** Concise plain-language warning kept visible wherever a chain's test pool cannot clear the price check (e.g. Base Sepolia). */
 export function routeUnavailableNotice(
@@ -99,6 +158,7 @@ export function farmhandAvailabilityStatus(
   profile: StrategyProfile,
   registryAvailability: RegistryAvailability,
   chainName: string,
+  chainId?: number,
 ): FarmhandAvailabilityDisplay {
   if (profile.id === "blue-chip") {
     return {
@@ -111,12 +171,37 @@ export function farmhandAvailabilityStatus(
     };
   }
   if (profile.id === "custom") {
+    const manifestStatus = chainId !== undefined ? byoChainAvailability(chainId, chainName) : undefined;
+    if (
+      registryAvailability === "not-deployed" ||
+      registryAvailability === "unavailable" ||
+      (manifestStatus && !manifestStatus.canPair)
+    ) {
+      return {
+        stageLabel: "Not deployed yet",
+        shortLabel: "Not deployed yet",
+        ctaLabel: "Not deployed yet",
+        badgeLabel: "Not deployed yet",
+        kind: "info",
+        hireable: false,
+      };
+    }
+    if (manifestStatus?.status === "live-limited") {
+      return {
+        stageLabel: manifestStatus.stageLabel,
+        shortLabel: manifestStatus.shortLabel,
+        ctaLabel: manifestStatus.ctaLabel,
+        badgeLabel: manifestStatus.badgeLabel,
+        kind: "info",
+        hireable: false,
+      };
+    }
     return {
-      stageLabel: BYO_AVAILABILITY,
-      shortLabel: BYO_AVAILABILITY,
-      ctaLabel: BYO_AVAILABILITY,
-      badgeLabel: BYO_AVAILABILITY,
-      kind: "info",
+      stageLabel: `Pair on ${chainName}`,
+      shortLabel: `Ready on ${chainName}`,
+      ctaLabel: "Pair your agent",
+      badgeLabel: "Your own agent",
+      kind: "success",
       hireable: false,
     };
   }
@@ -169,9 +254,9 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "trench-digger.v1",
     name: "Trench Digger",
     badge: "Dip buyer",
-    tagline: "Buys dips by amounts you set and never sells.",
-    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
-    riskLine: "Never sells and keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market.",
+    tagline: "Buys dips in chunks. Hold, or take profit on your target.",
+    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Holds what it buys by default, or takes profit at a gain target you choose. Pauses new buys around major news or shocks.",
+    riskLine: "Keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market, and take profit only runs if your bought position reaches your target.",
     markets: "Works on any whitelisted pair your vault permits.",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.trenchDigger,
@@ -193,16 +278,15 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
   {
     id: "custom",
     name: "Bring your own agent",
-    badge: "Custom operator",
-    tagline: "Give your own bot or trading agent permission to trade.",
-    howItDecides: "Enter the operator wallet address your bot uses to submit swaps. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
+    badge: "Your own agent",
+    tagline: "Pair OpenCode, Claude Code, or your own custom runner with on-chain limits.",
+    howItDecides: "Connect your own agent through the hosted skill and local MCP server, or enter its operator wallet address directly. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
     riskLine: "Not operated or audited by Frog Farm. Bugs in your own bot can spend up to the full permission budget you sign.",
     markets: "Any whitelisted pair and enabled swap adapter on your vault.",
     availability: BYO_AVAILABILITY,
     activeArt: art.customAgentFarmhand,
     restingArt: art.customAgentFarmhand,
     isOutsideAgent: true,
-    comingLater: true,
   },
 ];
 
@@ -318,7 +402,6 @@ export function deriveFarmhandStatus(input: {
       pose: "resting",
     };
   }
-
   if (swaps.length > 0) {
     return {
       code: "working",
@@ -332,9 +415,9 @@ export function deriveFarmhandStatus(input: {
   const win = activeGrants[0];
   return {
     code: "resting",
-    label: "Resting",
-    kind: "neutral",
-    sentence: `Permitted for up to ${win.maxExecutionsPerWindow} trades per ${formatDuration(win.windowSeconds)}. Nothing to do right now, and that is normal.`,
+    label: "Watching",
+    kind: "info",
+    sentence: `Permitted for up to ${win.maxExecutionsPerWindow} trades per ${formatDuration(win.windowSeconds)}. Watching for the next rule signal.`,
     pose: "resting",
   };
 }

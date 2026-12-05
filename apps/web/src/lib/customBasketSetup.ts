@@ -68,8 +68,8 @@ export function validateCustomOperatorAddress(input: {
 
 /**
  * Builds the custom / Bring-your-own-agent setup multicall from the Hire draft + Advanced token settings.
- * Enforces explicit confirmations for both spreads above 100 bps (`advancedConfirmed`) and disabled
- * Chainlink oracle checks (`row.confirmDisable`) across single-asset and multi-asset baskets.
+ * Enforces explicit confirmation for spreads above 100 bps (`advancedConfirmed`) across single-asset and
+ * multi-asset baskets; turning the per-token Chainlink price check off needs no extra confirmation checkbox.
  */
 export function buildCustomBasketSetup({
   config,
@@ -97,9 +97,6 @@ export function buildCustomBasketSetup({
   for (const row of advancedForm.tokens) {
     if (!usedAddrs.has(row.address.toLowerCase())) continue;
     if (row.disableOracle) {
-      if (!row.confirmDisable) {
-        confirmationErrors.push(`${row.symbol}: confirm disabling the Chainlink price check under Advanced.`);
-      }
       continue;
     }
     const spreadRaw = row.spreadBps.trim();

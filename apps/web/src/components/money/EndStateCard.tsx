@@ -18,6 +18,7 @@ import {
   formatUtcDateTime,
   formatUtcTime,
 } from "./format";
+import type { PlanAction } from "@/lib/money/actions";
 import type { MoneyActionKind, PlanEndStateKind, VaultSummaryV1 } from "./types";
 
 export interface EndStateActionButton {
@@ -44,9 +45,24 @@ export interface EndStateCardProps {
   summary: VaultSummaryV1;
   /** Optional explicit end state to render; defaults to deriveEndStateKind(summary.plan). */
   state?: PlanEndStateKind;
+  /** Optional policy list from lib/money/actions.ts `planActions(summary)` to filter rendered action buttons. */
+  allowedActions?: readonly PlanAction[];
   onAction?: (action: MoneyActionKind) => void;
   actionHrefs?: Partial<Record<MoneyActionKind, string>>;
 }
+
+const END_ACTION_TO_PLAN_ACTION: Record<MoneyActionKind, PlanAction> = {
+  "withdraw-asset": "withdraw",
+  "withdraw-stable": "withdraw",
+  "withdraw-all": "withdraw-everything",
+  deposit: "deposit",
+  "stop-buying": "stop-buying",
+  "stop-plan": "stop-plan",
+  "extend-budget": "extend",
+  "set-new-end-date": "set-end-date",
+  "resume-plan": "resume",
+  "keep-holding": "keep-holding",
+};
 
 function withdrawTokenLabel(
   token:
@@ -476,9 +492,13 @@ function buttonClassFor(tone: EndStateActionButton["tone"]): string {
  * Plan ending and attention card covering took-profit, budget-used, ended-on-date, stopped, parked, sell-only,
  * and no-cash. Offers plain money actions only, never grant IDs, operator addresses, or "switch Farmhand" prompts.
  */
-export function EndStateCard({ summary, state, onAction, actionHrefs }: EndStateCardProps) {
+export function EndStateCard({ summary, state, allowedActions, onAction, actionHrefs }: EndStateCardProps) {
   const view = buildEndStateView(summary, state);
   if (!view) return null;
+  const allowedSet = allowedActions ? new Set(allowedActions) : null;
+  const visibleActions = allowedSet
+    ? view.actions.filter((item) => allowedSet.has(END_ACTION_TO_PLAN_ACTION[item.id]))
+    : view.actions;
 
   return (
     <article
@@ -504,36 +524,40 @@ export function EndStateCard({ summary, state, onAction, actionHrefs }: EndState
 
         {view.honestyNote && <Notice kind="warning">{view.honestyNote}</Notice>}
 
-        <ol className="flow-done-list">
-          {view.actions.map((item) => (
-            <li key={item.id}>
-              <strong>{item.label}:</strong> {item.description}
-            </li>
-          ))}
-        </ol>
+        {visibleActions.length > 0 && (
+          <ol className="flow-done-list">
+            {visibleActions.map((item) => (
+              <li key={item.id}>
+                <strong>{item.label}:</strong> {item.description}
+              </li>
+            ))}
+          </ol>
+        )}
 
-        <div className="flow-stage-actions">
-          {view.actions.map((item) => {
-            const href = actionHrefs?.[item.id];
-            if (href && !onAction) {
+        {visibleActions.length > 0 && (
+          <div className="flow-stage-actions">
+            {visibleActions.map((item) => {
+              const href = actionHrefs?.[item.id];
+              if (href && !onAction) {
+                return (
+                  <Link key={item.id} className={buttonClassFor(item.tone)} href={href}>
+                    {item.label}
+                  </Link>
+                );
+              }
               return (
-                <Link key={item.id} className={buttonClassFor(item.tone)} href={href}>
+                <button
+                  key={item.id}
+                  type="button"
+                  className={buttonClassFor(item.tone)}
+                  onClick={() => onAction?.(item.id)}
+                >
                   {item.label}
-                </Link>
+                </button>
               );
-            }
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={buttonClassFor(item.tone)}
-                onClick={() => onAction?.(item.id)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+            })}
+          </div>
+        )}
 
         {summary.testnet && (
           <p className="small muted">Testnet values use Chainlink test feeds and have no real dollar value.</p>

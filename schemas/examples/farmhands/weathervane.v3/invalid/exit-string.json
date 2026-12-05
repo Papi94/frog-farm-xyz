@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "3",
+  "farmhand": "weathervane",
+  "rulebook": "regime-switch-2.0.0",
+  "chainId": 296,
+  "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+  "asset": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+  "maDays": 50,
+  "hysteresisPct": 3,
+  "riskOnSharePct": 60,
+  "rebalanceBandPct": 10,
+  "lossParkPct": 12,
+  "onPark": "hold",
+  "resumeNonce": 0,
+  "decisionModel": "off",
+  "newsGate": "on",
+  "exitBeforeExpiry": "true"
+}

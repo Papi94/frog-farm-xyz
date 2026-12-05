@@ -162,6 +162,21 @@ export function catalogDisplayName(
   return catalog.names[slug] ?? "Hosted plan";
 }
 
+/**
+ * Resolves the signer phrase used after "Signed by ..." in ProofPill across check cards and activity rows.
+ * Uses lowercase "your agent" for BYO plans (matching schemas/reports/catalog.json) and catalog.names for
+ * verified hosted Farmhands so check cards and activity rows share one capitalization.
+ */
+export function proofSignerLabel(
+  slug: string | null | undefined,
+  kind: PlanKind = "hosted",
+  settingsStatus?: PlanSettingsStatus | null,
+): string {
+  if (kind === "byo") return "your agent";
+  if (isHostedSettingsUnverified(kind, settingsStatus) || !slug) return "your Farmhand";
+  return catalog.names[slug] ?? "your Farmhand";
+}
+
 function lookupCatalogEntry(code: string, strategy?: string | null): CatalogEntry | undefined {
   if (strategy && catalog.strategies[strategy]?.[code]) {
     return catalog.strategies[strategy][code];

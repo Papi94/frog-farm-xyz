@@ -285,14 +285,15 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	// A strategy that sells on its cost basis reconciles its book of fills before every sale; its checkpoint lives in
 	// the unit's state directory, so a restart rescans the chain, if ever, only from the last agreed block.
 	var basis farmhand.BasisChecker
-	if spec.VerifyBasis && eng.Sells() && cfg.Fills != nil {
-		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
-			Logs: cfg.Logs, Receipts: f.backend, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
+	expiryExit := ver.Settings.WeathervaneV3 != nil && ver.Settings.WeathervaneV3.ExitBeforeExpiry
+	if expiryExit && f.nonces == nil {
+		cfg.Logger.Warn("fleet: expiry exit cannot reconcile replacements without a mined nonce reader",
+			"vault", k.vault.Hex(), "asset", assetTok.Symbol)
 	}
-	if rc, ok := basis.(*fills.Reconciler); ok {
-		if n, ok := cfg.Logs.(fills.Nonces); ok {
-			rc.Nonces = n
-		}
+	if (spec.VerifyBasis && eng.Sells() && cfg.Fills != nil) || expiryExit {
+		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
+			Logs: cfg.Logs, Receipts: f.backend, Nonces: f.nonces, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange,
+			StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
 	}
 	fh := &farmhand.Farmhand{
 		Params: prm,

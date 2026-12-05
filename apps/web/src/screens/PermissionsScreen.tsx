@@ -1,44 +1,56 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useId, useState } from "react";
-import { getAddress, isAddress, type Address } from "viem";
-import { useConfig, usePublicClient } from "wagmi";
-import { writeContract } from "wagmi/actions";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { getAbiItem, getAddress, isAddress, toFunctionSelector, toFunctionSignature, type Address } from "viem";
+import { usePublicClient } from "wagmi";
 import { erc20Abi, frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { useFarmVaults, vaultHref } from "@/components/FarmContext";
-import { HireWorkspace, type HireCompletionState, type HireReviewSnapshot } from "@/components/HireWorkspace";
+import { HireWorkspace, type HireCompletionState } from "@/components/HireWorkspace";
 import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
+import type { WakeupExecutionSummary } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
+import { resolveTradeSide, selectLatestVerifiedReport } from "@/components/vault/vaultAdapters";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
+import { findHireAsset } from "@/config/hireRegistry";
+import { hireReadClient, readHireSnapshot } from "@/farmhands/settings/chainFacts";
 import { useCurrentFarmhandSettings, useHireFarmhand } from "@/farmhands/settings/hooks";
-import type { HireReview } from "@/farmhands/settings/prepare";
+import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { buildCustomBasketSetup } from "@/lib/customBasketSetup";
 import { checkHostedHireGuard, deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
+import { formatTokenAmount, shortAddress } from "@/lib/format";
+import { orderedGrantIds } from "@/lib/grantReplacement";
 import {
-  buildBasketPermitOptions,
   buildCanonicalSettings,
+  buildSignedHirePlan,
   createInitialHireDraft,
   type HireFarmhandId,
   type HireSettingsDraft,
+  type HostedHireAdvanced,
 } from "@/lib/hireSettings";
-import { useActivity, useCompleteHostedGrants, useTx } from "@/lib/hooks";
-import { extractConfirmedGrants, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
+import { useCompleteHostedGrants } from "@/lib/hooks";
+import { useActivity as useGroupedActivity } from "@/lib/indexer/activity";
+import { useTabVisible } from "@/lib/indexer/client";
+import { useHeartbeat } from "@/lib/indexer/heartbeat";
+import { useVaultSummary } from "@/lib/indexer/summary";
+import { extractConfirmedGrants, txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
-import { buildSetupPreview } from "@/lib/preview";
+import { isLivePermit } from "@/lib/policy";
+import { buildSetupPreview, type PreviewCall } from "@/lib/preview";
+import { chainlinkOffLine, probeVaultGuardSettings } from "@/lib/protections";
 import { describeRevert } from "@/lib/revert";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { checkSetupRouteAvailability, type RouteAvailability } from "@/lib/routeAvailability";
-import { wasSubmitted, type TxOutcome } from "@/lib/tx";
 import {
   buildFloorSimulation,
   buildSetupCalls,
@@ -46,7 +58,6 @@ import {
   encodeMulticall,
   type FloorResult,
   type SetupInput,
-  type VaultCall,
 } from "@/lib/vaultCalls";
 import {
   buildWizardSetup,
@@ -55,6 +66,13 @@ import {
   type WizardForm,
   type WizardTokenRow,
 } from "@/lib/wizard";
+import {
+  buildConfirmedFromUnconfirmed,
+  buildCustomBuiltReview,
+  buildHostedBuiltReview,
+  executeHireSign,
+  type BuiltHireReview,
+} from "./hireSignFlow";
 
 const ENCODING_LABEL: Record<RouteEncoding, string> = {
   "uniswap-v3-path": "Uniswap v3 packed path · tokenIn | fee | tokenOut",
@@ -62,15 +80,26 @@ const ENCODING_LABEL: Record<RouteEncoding, string> = {
   "token-pair": "OracleSwapAdapter pair · tokenIn + tokenOut",
 };
 
-interface BuiltReview extends HireReviewSnapshot {
-  calls?: VaultCall[];
-  hireReview?: HireReview;
-}
-
-function parseInitialFarmhand(rawFarmhand: string | null, customOperator: boolean, hasKnownOperator: boolean): HireFarmhandId {
-  if (customOperator || !hasKnownOperator) return "custom";
-  if (rawFarmhand === "weathervane" || rawFarmhand === "trench-digger" || rawFarmhand === "blue-chip" || rawFarmhand === "custom") {
-    return rawFarmhand;
+export function resolveDefaultHireFarmhand(input: {
+  rawFarmhand: string | null;
+  customOperator: boolean;
+  hasKnownOperator: boolean;
+  activeHostedFarmhand?: "weathervane" | "trench-digger" | "balancer";
+}): HireFarmhandId {
+  if (input.customOperator || !input.hasKnownOperator) return "custom";
+  if (
+    input.rawFarmhand === "weathervane" ||
+    input.rawFarmhand === "trench-digger" ||
+    input.rawFarmhand === "blue-chip" ||
+    input.rawFarmhand === "custom"
+  ) {
+    return input.rawFarmhand;
+  }
+  if (
+    input.activeHostedFarmhand === "trench-digger" ||
+    input.activeHostedFarmhand === "weathervane"
+  ) {
+    return input.activeHostedFarmhand;
   }
   return "weathervane";
 }
@@ -87,19 +116,19 @@ export function PermissionsScreen() {
         <div className="permit-hero-lead">
           <SpotArt asset={art.contractScrollSeal} className="permit-hero-scroll" />
           <div>
-            <p className="eyebrow">PERMISSIONS</p>
-            <h1>Hire a Farmhand</h1>
+            <p className="eyebrow">HIRE A FARMHAND</p>
+            <h1>Set up your plan</h1>
             {scope.vault && (
               <p>
-                Set your basket, strategy settings, and on-chain permissions in one signature for vault{" "}
-                <strong>{scope.name}</strong> <span aria-hidden="true">·</span> {scope.config.name}
+                See what happens to your money, pick how careful to be, and choose how your plan ends in one signature for vault{" "}
+                <strong>{scope.name}</strong> <span aria-hidden="true">·</span> {scope.config.name}.
               </p>
             )}
           </div>
         </div>
         {scope.vault && (
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/revoke", scope.vault)}>
-            <Icon name="gate" /> Revoke permissions
+            <Icon name="gate" /> Stop permissions
           </Link>
         )}
       </header>
@@ -130,9 +159,7 @@ function HireController({
   rawFarmhand: string | null;
 }) {
   const { config } = scope;
-  const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
-  const tx = useTx();
   const hire = useHireFarmhand({
     config,
     vault: state.address,
@@ -140,28 +167,66 @@ function HireController({
     ownerActions: scope.ownerActions,
   });
   const { list: ownedVaults } = useFarmVaults();
-  const activity = useActivity(config, state.address);
+  const tabVisible = useTabVisible();
+  const summaryQuery = useVaultSummary(config, state.address);
   const completeHosted = useCompleteHostedGrants(config, state);
+  const liveHostedGrantIds = useMemo(() => {
+    const hosted = config.farmhandOperator?.toLowerCase();
+    if (!hosted) return [];
+    return orderedGrantIds(
+      completeHosted.grants
+        .filter((grant) => grant.operator.toLowerCase() === hosted && isLivePermit(grant, completeHosted.nowSeconds))
+        .map((grant) => grant.id),
+    );
+  }, [config.farmhandOperator, completeHosted.grants, completeHosted.nowSeconds]);
+  const summaryPlan = summaryQuery.data?.plan ?? null;
+  const activeHostedPlanId = useMemo(() => {
+    if (!summaryPlan || summaryPlan.kind !== "hosted" || liveHostedGrantIds.length === 0) return undefined;
+    const liveSet = new Set(liveHostedGrantIds.map(String));
+    return summaryPlan.grants.some((grant) => liveSet.has(grant.grantId))
+      ? summaryPlan.planId
+      : undefined;
+  }, [summaryPlan, liveHostedGrantIds]);
+  const activeHostedExpectedFarmhand =
+    activeHostedPlanId &&
+    summaryPlan?.settingsStatus === "verified" &&
+    (summaryPlan.farmhand === "weathervane" || summaryPlan.farmhand === "trench-digger")
+      ? summaryPlan.farmhand
+      : undefined;
   const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
-    activity: activity.data?.items,
+    transactionHash: activeHostedPlanId,
+    expectedFarmhand: activeHostedExpectedFarmhand,
+    liveGrantIds: liveHostedGrantIds,
+    scanRecent: !config.indexerUrl,
+    enabled: liveHostedGrantIds.length > 0 || !completeHosted.complete,
   });
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const hostedFarmhand = deriveVaultHostedFarmhand({
     config,
     state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
     settingsState: currentSettingsState,
+    summaryPlan,
   });
   const activeHostedName = hostedFarmhand.status === "active" ? hostedFarmhand.identity.name : undefined;
+  const activeHostedFarmhandId =
+    completeHosted.complete &&
+    hostedFarmhand.status === "active" &&
+    (hostedFarmhand.identity.farmhand === "weathervane" ||
+      hostedFarmhand.identity.farmhand === "trench-digger")
+      ? hostedFarmhand.identity.farmhand
+      : undefined;
   const stopHostedFarmhand = useRevoke(scope, state, {
     pause: true,
     farmhandLabel: activeHostedName,
     onConfirmed: () => {
       hire.clearReview();
+      hire.tx.reset();
       setReview(null);
       setAcknowledged(false);
+      setWalletCancelled(false);
       void completeHosted.refetch();
       void currentSettingsQuery.refetch();
-      void activity.refetch();
+      void summaryQuery.refetch();
     },
   });
   const fieldId = useId();
@@ -173,33 +238,346 @@ function HireController({
       ? undefined
       : operatorAddress;
 
-  const initialFarmhand = parseInitialFarmhand(rawFarmhand, customOperator, Boolean(knownOperator));
+  const initialFarmhand = resolveDefaultHireFarmhand({
+    rawFarmhand,
+    customOperator,
+    hasKnownOperator: Boolean(knownOperator),
+    activeHostedFarmhand: activeHostedFarmhandId,
+  });
   const stableDefault = hire.registry.settlement ?? config.tokens.find((t) => /USD/i.test(t.symbol)) ?? config.tokens[0];
   const initialAssets =
     hire.registry.assets.length > 0
       ? hire.registry.assets.slice(0, 1)
       : config.tokens.filter((t) => t.address.toLowerCase() !== stableDefault?.address.toLowerCase()).slice(0, 1);
 
-  const [draft, setDraft] = useState<HireSettingsDraft>(() =>
-    createInitialHireDraft({ farmhand: initialFarmhand, stable: stableDefault, initialAssets }),
-  );
+  const [draftState, setDraftState] = useState<{ draft: HireSettingsDraft; userTouched: boolean }>(() => ({
+    draft: createInitialHireDraft({ farmhand: initialFarmhand, stable: stableDefault, initialAssets }),
+    userTouched: false,
+  }));
+  const autoFarmhand =
+    !rawFarmhand &&
+    !customOperator &&
+    knownOperator &&
+    !draftState.userTouched &&
+    activeHostedFarmhandId &&
+    draftState.draft.farmhand !== activeHostedFarmhandId
+      ? activeHostedFarmhandId
+      : undefined;
+  const draft = autoFarmhand
+    ? createInitialHireDraft({ farmhand: autoFarmhand, stable: stableDefault, initialAssets })
+    : draftState.draft;
   const [customOperatorAddress, setCustomOperatorAddress] = useState("");
   const [advancedForm, setAdvancedForm] = useState<WizardForm>(() => initialWizardForm(config));
   const [advancedConfirmed, setAdvancedConfirmed] = useState(false);
-  const [review, setReview] = useState<BuiltReview | null>(null);
+  const [review, setReview] = useState<BuiltHireReview | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
   const [acknowledged, setAcknowledged] = useState(false);
+  const [walletCancelled, setWalletCancelled] = useState(false);
   const [completion, setCompletion] = useState<HireCompletionState>(null);
   const [checkingAgain, setCheckingAgain] = useState(false);
+  const [wakeupClockMs, setWakeupClockMs] = useState(0);
 
-  const draftKey = JSON.stringify({ draft, customOperatorAddress, advancedForm, advancedConfirmed });
+  const wakeupActive = Boolean(completion?.kind === "confirmed" && completion.isKnownFarmhand);
+  const wakeupHeartbeat = useHeartbeat(
+    config,
+    wakeupActive ? state.address : undefined,
+    {
+      hireConfirmedAtMs:
+        wakeupActive && completion?.kind === "confirmed" ? completion.confirmedAtMs : undefined,
+      verifiedSettingsHash:
+        wakeupActive && completion?.kind === "confirmed" && completion.settingsBound
+          ? completion.settingsHash
+          : undefined,
+    },
+  );
+  const wakeupActivity = useGroupedActivity(
+    config,
+    wakeupActive ? state.address : undefined,
+    { limit: 10 },
+  );
+  const confirmedGrantIds = useMemo(
+    () =>
+      completion?.kind === "confirmed"
+        ? completion.grants.map((grant) => grant.grantId.toString())
+        : [],
+    [completion],
+  );
+  const heartbeatMatchesNewPlan = Boolean(
+    wakeupActive &&
+      completion?.kind === "confirmed" &&
+      wakeupHeartbeat.data?.planId &&
+      wakeupHeartbeat.data.planId.toLowerCase() === completion.hash.toLowerCase(),
+  );
+  const wakeupLatestExecution = useMemo<WakeupExecutionSummary | null>(() => {
+    if (!wakeupActive || completion?.kind !== "confirmed") return null;
+    const formatSideAndAmounts = (
+      tokenIn: Address,
+      tokenOut: Address,
+      amountInRaw: string,
+      amountOutRaw: string,
+      txHash: `0x${string}`,
+      blockTime?: string | null,
+      grantId?: string | null,
+      explicitSide?: "buy" | "sell",
+    ): WakeupExecutionSummary => {
+      const inMeta =
+        state.tokens.find((t) => t.address.toLowerCase() === tokenIn.toLowerCase()) ??
+        config.tokens.find((t) => t.address.toLowerCase() === tokenIn.toLowerCase());
+      const outMeta =
+        state.tokens.find((t) => t.address.toLowerCase() === tokenOut.toLowerCase()) ??
+        config.tokens.find((t) => t.address.toLowerCase() === tokenOut.toLowerCase());
+      const inSymbol = inMeta?.symbol ?? shortAddress(tokenIn);
+      const outSymbol = outMeta?.symbol ?? shortAddress(tokenOut);
+      const amountInLabel =
+        inMeta?.decimals !== undefined
+          ? formatTokenAmount(BigInt(amountInRaw), inMeta.decimals, inSymbol)
+          : `${amountInRaw} ${inSymbol}`;
+      const amountOutLabel =
+        outMeta?.decimals !== undefined
+          ? formatTokenAmount(BigInt(amountOutRaw), outMeta.decimals, outSymbol)
+          : `${amountOutRaw} ${outSymbol}`;
+      const resolvedSide =
+        explicitSide ??
+        resolveTradeSide({
+          grantId,
+          tokenIn,
+          tokenOut,
+          config,
+          plan: summaryPlan,
+          stableAddress: draft.stableAddress,
+        }) ??
+        "swap";
+      return {
+        side: resolvedSide,
+        amountInLabel,
+        amountOutLabel,
+        txHash,
+        blockTime: blockTime ?? null,
+      };
+    };
+
+    const hbExec = wakeupHeartbeat.data?.latestExecution;
+    if (
+      hbExec &&
+      (heartbeatMatchesNewPlan ||
+        (confirmedGrantIds.length > 0 && confirmedGrantIds.includes(hbExec.grantId)))
+    ) {
+      return formatSideAndAmounts(
+        hbExec.tokenIn,
+        hbExec.tokenOut,
+        hbExec.amountIn,
+        hbExec.amountOut,
+        hbExec.txHash,
+        hbExec.blockTime,
+        hbExec.grantId,
+      );
+    }
+
+    const tradeItem = (wakeupActivity.data?.items ?? []).find((item) => {
+      if (item.kind !== "trade") return false;
+      if (confirmedGrantIds.length > 0) return confirmedGrantIds.includes(item.grantId);
+      if (completion.confirmedAtMs) {
+        return Number(item.time) * 1000 >= completion.confirmedAtMs - 15_000;
+      }
+      return false;
+    });
+    if (tradeItem && tradeItem.kind === "trade") {
+      return formatSideAndAmounts(
+        tradeItem.tokenIn,
+        tradeItem.tokenOut,
+        tradeItem.amountIn,
+        tradeItem.amountOut,
+        tradeItem.txHash,
+        tradeItem.time,
+        tradeItem.grantId,
+        tradeItem.side,
+      );
+    }
+    return null;
+  }, [
+    wakeupActive,
+    completion,
+    wakeupHeartbeat.data?.latestExecution,
+    heartbeatMatchesNewPlan,
+    confirmedGrantIds,
+    wakeupActivity.data?.items,
+    state.tokens,
+    config,
+    summaryPlan,
+    draft.stableAddress,
+  ]);
+  const lastWakeupTradeRef = useRef<string | null>(null);
+  const wakeupRefetchersRef = useRef({ state: scope.state.refetch, summary: summaryQuery.refetch });
+  useEffect(() => {
+    wakeupRefetchersRef.current = { state: scope.state.refetch, summary: summaryQuery.refetch };
+  });
+  const wakeupTradeTxHash = wakeupLatestExecution?.txHash.toLowerCase() ?? null;
+  useEffect(() => {
+    if (!wakeupTradeTxHash || lastWakeupTradeRef.current === wakeupTradeTxHash) return;
+    lastWakeupTradeRef.current = wakeupTradeTxHash;
+    void wakeupRefetchersRef.current.state({ cancelRefetch: false });
+    void wakeupRefetchersRef.current.summary({ cancelRefetch: false });
+  }, [wakeupTradeTxHash]);
+  const wakeupSelection = useMemo(() => {
+    if (!heartbeatMatchesNewPlan) {
+      return {
+        report: null,
+        proof: wakeupHeartbeat.proofsPending
+          ? ({ status: "pending", verified: false } as const)
+          : null,
+      };
+    }
+    return selectLatestVerifiedReport(wakeupHeartbeat.verifiedReports, {
+      grantIds: confirmedGrantIds.length > 0 ? confirmedGrantIds : undefined,
+      proofsPending: wakeupHeartbeat.proofsPending,
+    });
+  }, [
+    heartbeatMatchesNewPlan,
+    wakeupHeartbeat.verifiedReports,
+    wakeupHeartbeat.proofsPending,
+    confirmedGrantIds,
+  ]);
+  const wakeupConfirmedAtMs =
+    wakeupActive && completion?.kind === "confirmed" ? completion.confirmedAtMs : undefined;
+  const wakeupFirstCheckDone = Boolean(
+    wakeupSelection.report && wakeupSelection.proof?.status === "verified",
+  );
+  useEffect(() => {
+    if (!wakeupActive || wakeupConfirmedAtMs === undefined || wakeupFirstCheckDone) return;
+    const timer = window.setInterval(() => setWakeupClockMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [wakeupActive, wakeupConfirmedAtMs, wakeupFirstCheckDone]);
+  const wakeupElapsedSeconds =
+    wakeupActive && wakeupConfirmedAtMs !== undefined && wakeupClockMs > wakeupConfirmedAtMs
+      ? Math.floor((wakeupClockMs - wakeupConfirmedAtMs) / 1000)
+      : 0;
+
+  const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+  const activeHostedGrantIds = useMemo(
+    () =>
+      completeHosted.complete && hostedFarmhand.status === "active"
+        ? orderedGrantIds(hostedFarmhand.activeGrants.map((grant) => grant.id))
+        : [],
+    [completeHosted.complete, hostedFarmhand],
+  );
+  const activeHostedKey = activeHostedGrantIds.map(String).join(",");
+
+  const hostedAdvanced = useMemo<HostedHireAdvanced>(() => {
+    const spreadBps = Object.fromEntries(
+      advancedForm.tokens.map(({ address, spreadBps: rawSpread }) => [
+        address.toLowerCase(),
+        Number(rawSpread || DEFAULT_SPREAD_BPS),
+      ]),
+    );
+    const supportsV3Fee =
+      hire.registry.adapter?.routeEncoding === "uniswap-v3-path" &&
+      advancedForm.grant.routeEncoding === "uniswap-v3-path";
+    return {
+      spreadBps,
+      v3Fee: supportsV3Fee ? advancedForm.grant.fee : undefined,
+      confirmed: advancedConfirmed,
+    };
+  }, [advancedForm, advancedConfirmed, hire.registry.adapter?.routeEncoding]);
+
+  const selectedHireAssets = useMemo(
+    () =>
+      draft.basket
+        .map((row) => findHireAsset(hire.registry, row.address))
+        .filter((asset): asset is NonNullable<typeof asset> => asset !== undefined),
+    [draft.basket, hire.registry],
+  );
+
+  const snapshotOwner = scope.account ?? state.owner;
+  const hireSnapshotQuery = useQuery({
+    queryKey: [
+      "hire-plan-snapshot",
+      config.id,
+      state.address.toLowerCase(),
+      snapshotOwner.toLowerCase(),
+      knownOperator?.toLowerCase(),
+      hire.registry.settlement?.address.toLowerCase(),
+      selectedHireAssets.map((asset) => asset.address.toLowerCase()).join(","),
+    ],
+    enabled:
+      tabVisible &&
+      isHostedBasket &&
+      Boolean(config.factory) &&
+      Boolean(knownOperator) &&
+      Boolean(hire.registry.settlement) &&
+      selectedHireAssets.length > 0,
+    staleTime: 60_000,
+    gcTime: 300_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async () => {
+      const stable = hire.registry.settlement!;
+      return readHireSnapshot(hireReadClient(config), {
+        vault: state.address,
+        owner: snapshotOwner,
+        operator: knownOperator!,
+        stable,
+        tokens: [stable, ...selectedHireAssets],
+      });
+    },
+  });
+
+  const liveSnapshot = hireSnapshotQuery.data?.snapshot;
+  const liveSignedPlan = useMemo(() => {
+    if (!isHostedBasket || !liveSnapshot) return null;
+    try {
+      return buildSignedHirePlan({
+        mode: "hire",
+        draft,
+        advanced: hostedAdvanced,
+        registry: hire.registry,
+        snapshot: liveSnapshot,
+        liveGrantIds: activeHostedGrantIds,
+        replaceGrantIds: activeHostedGrantIds,
+      });
+    } catch {
+      return null;
+    }
+  }, [
+    isHostedBasket,
+    liveSnapshot,
+    draft,
+    hostedAdvanced,
+    hire.registry,
+    activeHostedGrantIds,
+  ]);
+
+  const draftKey = JSON.stringify({
+    draft,
+    customOperatorAddress,
+    advancedForm,
+    advancedConfirmed,
+    activeHostedKey,
+  });
   const currentReview = review?.key === draftKey ? review : null;
 
   const updateDraft = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
-    setDraft((prev) => updater(prev));
+    setDraftState((prev) => {
+      const base =
+        !rawFarmhand &&
+        !customOperator &&
+        knownOperator &&
+        !prev.userTouched &&
+        activeHostedFarmhandId &&
+        prev.draft.farmhand !== activeHostedFarmhandId
+          ? createInitialHireDraft({
+              farmhand: activeHostedFarmhandId,
+              stable: stableDefault,
+              initialAssets,
+            })
+          : prev.draft;
+      return { draft: updater(base), userTouched: true };
+    });
     hire.clearReview();
+    hire.tx.reset();
     setAcknowledged(false);
+    setWalletCancelled(false);
   };
 
   const updateAdvanced = (patch: (f: WizardForm) => void) => {
@@ -209,7 +587,9 @@ function HireController({
       return next;
     });
     hire.clearReview();
+    hire.tx.reset();
     setAcknowledged(false);
+    setWalletCancelled(false);
   };
 
   const resolveOperator = (): Address | undefined => {
@@ -237,6 +617,8 @@ function HireController({
     setReview(null);
     setReviewError(undefined);
     setAcknowledged(false);
+    setWalletCancelled(false);
+    hire.tx.reset();
     try {
       const effectiveOperator = resolveOperator();
       const guard = checkHostedHireGuard({
@@ -248,40 +630,29 @@ function HireController({
         hostedGrantsError: completeHosted.error,
         hostedFarmhand,
       });
-      if (guard.blocked) {
+      const canAtomicReplace =
+        isHostedBasket &&
+        completeHosted.complete &&
+        hostedFarmhand.status === "active" &&
+        activeHostedGrantIds.length > 0;
+      if (guard.blocked && !(guard.kind === "already-hired" && canAtomicReplace)) {
         setReviewError(guard.reason);
         return;
       }
-      const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
       if (isHostedBasket) {
-        const bundle = buildCanonicalSettings(draft, config.id);
-        if (!bundle) {
-          setReview({ key: draftKey, errors: ["Choose a settlement token and at least one basket asset."], warnings: [] });
-          return;
-        }
-        const options = buildBasketPermitOptions(draft, advancedForm, advancedConfirmed, hire.registry.settlement?.decimals);
-        const hireReview = await hire.prepareHire(bundle.payload, options, knownOperator);
-        const blockingErrors = hireReview.checks
-          .filter((c) => c.severity === "blocking" && c.code !== "simulation-failed")
-          .map((c) => c.text);
-        const warnings = hireReview.checks.filter((c) => c.severity === "warning").map((c) => c.text);
-        const simFailedCheck = hireReview.checks.find((c) => c.code === "simulation-failed");
-        const simulation: BuiltReview["simulation"] =
-          hireReview.simulation === "passed"
-            ? { ok: true }
-            : hireReview.simulation === "failed"
-              ? { ok: false, error: simFailedCheck?.text ?? "Transaction simulation failed." }
-              : !scope.ownerActions
-                ? { skipped: "Connect the vault owner wallet on this network to simulate." }
-                : undefined;
-
-        let preview: BuiltReview["preview"];
-        if (hireReview.permit && hireReview.transaction && hire.registry.adapter) {
+        const hireReview = await hire.prepareSignedHire(draft, {
+          advanced: hostedAdvanced,
+          replaceGrantIds: activeHostedGrantIds,
+        });
+        const signedPlan = hireReview.plan;
+        const permit = signedPlan ?? hireReview.permit;
+        let preview: BuiltHireReview["preview"];
+        if (permit && hireReview.transaction && hire.registry.adapter) {
           const setupInput: SetupInput = {
             adapter: hire.registry.adapter.address,
             adapterEnabled: true,
-            tokens: hireReview.permit.tokenSettings,
-            grants: hireReview.permit.grants.map((g) => g.params),
+            tokens: permit.tokenSettings,
+            grants: permit.grants.map((g) => g.params),
           };
           const tokenMeta = (t: Address) => {
             const regTok =
@@ -292,7 +663,9 @@ function HireController({
             const symbol = regTok?.symbol ?? onChain?.symbol;
             return symbol ? { symbol, decimals: regTok?.decimals ?? onChain?.decimals } : undefined;
           };
-          preview = buildSetupPreview(setupInput, {
+          const revokedIds = signedPlan?.revokedGrantIds ?? [];
+          const revokedSet = new Set(revokedIds);
+          const basePreview = buildSetupPreview(setupInput, {
             chainId: config.id,
             chainName: config.name,
             vault: state.address,
@@ -300,15 +673,43 @@ function HireController({
             tokenMeta,
             feedLabel: (f) => findFeed(config, f)?.description,
             adapterLabel: (a) => adapterInfo(config, a)?.label,
-            routesByHash: routesByHash(hireReview.permit.grants),
+            routesByHash: routesByHash(permit.grants),
             existingTokenConfig: (t) => state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase())?.config,
-            firstGrantId: state.nextGrantId,
-            existingGrants: state.grants,
+            firstGrantId: signedPlan?.firstGrantId ?? state.nextGrantId,
+            existingGrants: state.grants.filter((g) => !revokedSet.has(g.id)),
           });
+          const revokeTxCall = hireReview.transaction.calls.find((call) => call.functionName === "revoke");
+          if (revokedIds.length > 0 && revokeTxCall) {
+            const revokeItem = getAbiItem({ abi: frogVaultAbi, name: "revoke" });
+            const revokeSig = toFunctionSignature(revokeItem);
+            const revokePreviewCall: PreviewCall = {
+              index: 0,
+              functionName: "revoke",
+              signature: revokeSig,
+              selector: toFunctionSelector(revokeSig),
+              data: revokeTxCall.data,
+              items: [
+                {
+                  title: "arguments",
+                  fields: revokedIds.map((id, idx) => ({
+                    label: `grantIds[${idx}]`,
+                    value: id.toString(),
+                  })),
+                },
+              ],
+            };
+            preview = {
+              ...basePreview,
+              data: hireReview.transaction.data,
+              calls: [revokePreviewCall, ...basePreview.calls.map((c, idx) => ({ ...c, index: idx + 1 }))],
+            };
+          } else {
+            preview = { ...basePreview, data: hireReview.transaction.data };
+          }
         }
 
         const fee =
-          client && scope.account && hireReview.transaction && simulation && "ok" in simulation && simulation.ok
+          client && scope.account && hireReview.transaction && hireReview.simulation === "passed"
             ? await estimateNetworkFee(
                 client,
                 { account: scope.account, to: state.address, data: hireReview.transaction.data },
@@ -316,20 +717,15 @@ function HireController({
               )
             : undefined;
 
-        setReview({
-          key: draftKey,
-          errors: blockingErrors,
-          warnings,
-          calls: hireReview.transaction?.calls,
-          preview,
-          simulation,
-          checks: hireReview.checks,
-          limitsStatement: hireReview.permit?.limits.statement,
-          transaction: hireReview.transaction,
-          canSign: hireReview.canSign,
-          estimatedFee: fee?.label,
-          hireReview,
-        });
+        setReview(
+          buildHostedBuiltReview({
+            key: draftKey,
+            hireReview,
+            ownerActions: scope.ownerActions,
+            preview,
+            estimatedFee: fee?.label,
+          }),
+        );
         return;
       }
 
@@ -345,21 +741,13 @@ function HireController({
       }
       const input = built.input;
       const calls = buildSetupCalls(input);
+      const hireReview = await hire.prepareCustomHire(calls);
 
-      let simulation: BuiltReview["simulation"];
       let floors: (FloorResult | { error: string })[] | undefined;
       let routeChecks: RouteAvailability[] | undefined;
 
-      if (!scope.account) {
-        simulation = { skipped: "Connect the owner wallet to simulate." };
-      } else {
-        try {
-          await client.call({ account: scope.account, to: state.address, data: encodeMulticall(calls.map((c) => c.data)) });
-          simulation = { ok: true };
-        } catch (e) {
-          simulation = { ok: false, error: describeRevert(e) };
-        }
-        if (simulation.ok && draft.basket.length === 1 && draft.stableAddress) {
+      if (scope.account) {
+        if (hireReview.simulation === "passed" && draft.basket.length === 1 && draft.stableAddress) {
           const single = buildWizardSetup(
             (() => {
               const s = structuredClone(advancedForm);
@@ -425,7 +813,7 @@ function HireController({
       });
 
       const fee =
-        client && scope.account && simulation && "ok" in simulation && simulation.ok
+        client && scope.account && hireReview.simulation === "passed"
           ? await estimateNetworkFee(
               client,
               { account: scope.account, to: state.address, data: encodeMulticall(calls.map((c) => c.data)) },
@@ -433,16 +821,18 @@ function HireController({
             )
           : undefined;
 
-      setReview({
-        key: draftKey,
-        errors: built.errors,
-        warnings: built.warnings,
-        calls,
-        preview,
-        simulation,
-        routeChecks,
-        estimatedFee: fee?.label,
-      });
+      setReview(
+        buildCustomBuiltReview({
+          key: draftKey,
+          errors: built.errors,
+          warnings: built.warnings,
+          hireReview,
+          ownerActions: scope.ownerActions,
+          preview,
+          routeChecks,
+          estimatedFee: fee?.label,
+        }),
+      );
     } catch (e) {
       setReviewError(errorMessage(e));
     } finally {
@@ -451,7 +841,6 @@ function HireController({
   };
 
   const sign = async () => {
-    if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
     const effectiveOperator = resolveOperator();
     const guard = checkHostedHireGuard({
       farmhand: draft.farmhand,
@@ -462,73 +851,78 @@ function HireController({
       hostedGrantsError: completeHosted.error,
       hostedFarmhand,
     });
-    if (guard.blocked) {
-      setReviewError(guard.reason);
-      return;
-    }
-    const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
-    if (isHostedBasket && (!currentReview.hireReview || !currentReview.hireReview.canSign)) {
-      setReviewError("Build and simulate a fresh transaction for this vault before signing.");
-      return;
-    }
-    if (currentReview.hireReview && !currentReview.hireReview.canSign) return;
-    setReviewError(undefined);
+    const canAtomicReplace =
+      isHostedBasket &&
+      completeHosted.complete &&
+      hostedFarmhand.status === "active" &&
+      activeHostedGrantIds.length > 0;
+
     const expectedFirstId = state.nextGrantId;
     const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
     const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
+    const farmhandSlug =
+      draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? draft.farmhand : undefined;
     const isKnownFarmhand = draft.farmhand !== "custom";
     const bundle = buildCanonicalSettings(draft, config.id);
+    const replacedName = canAtomicReplace ? activeHostedName : undefined;
+    const reviewedTx = currentReview?.transaction;
 
-    let outcome: TxOutcome;
-    try {
-      outcome = isHostedBasket
-        ? await hire.sign(currentReview.hireReview!)
-        : await tx.run(config.id, () =>
-            writeContract(wagmiConfig, {
-              chainId: config.id,
-              address: state.address,
-              abi: frogVaultAbi,
-              functionName: "multicall",
-              args: [currentReview.calls!.map((c) => c.data)],
-            }),
-          );
-    } catch (e) {
-      setReviewError(errorMessage(e));
-      setReview(null);
-      setAcknowledged(false);
-      return;
-    }
-    if (wasSubmitted(outcome)) {
-      setReview(null);
-      setAcknowledged(false);
-      if (outcome.kind === "confirmed") {
-        const grants = extractConfirmedGrants(outcome.receipt, state.address);
-        setCompletion({
-          kind: "confirmed",
-          hash: outcome.hash,
-          grants,
-          operatorName,
-          isKnownFarmhand,
-          settingsSchemaId: bundle?.schemaId,
-          settingsHash: currentReview.transaction?.settingsHash ?? bundle?.hash,
-          hireConfirmedAtMs: isHostedBasket && currentReview.transaction ? Date.now() : undefined,
-          assetCount: draft.basket.length,
-        });
-        void scope.state.refetch();
-        void completeHosted.refetch();
-        void currentSettingsQuery.refetch();
-      } else if (outcome.kind === "unconfirmed") {
-        setCompletion({
-          kind: "unconfirmed",
-          hash: outcome.hash,
-          expectedFirstId,
-          operatorName,
-          isKnownFarmhand,
-          error: outcome.error,
-        });
-      } else if (outcome.kind === "reverted") {
-        setCompletion({ kind: "reverted", hash: outcome.hash, error: "Transaction reverted on-chain." });
+    const result = await executeHireSign({
+      currentReview,
+      guard,
+      canAtomicReplace,
+      signReview: hire.sign,
+      setReview,
+      setReviewError,
+      setAcknowledged,
+      setWalletCancelled,
+      resetTx: hire.tx.reset,
+    });
+
+    if (result.status !== "submitted") return;
+    const { outcome } = result;
+    if (outcome.kind === "confirmed") {
+      const grants = extractConfirmedGrants(outcome.receipt, state.address);
+      let settingsBound = false;
+      if (reviewedTx) {
+        try {
+          const decoded = decodeSettingsTransaction(reviewedTx.data);
+          settingsBound = decoded.settingsHash === reviewedTx.settingsHash;
+        } catch {
+          settingsBound = false;
+        }
       }
+      setCompletion({
+        kind: "confirmed",
+        hash: outcome.hash,
+        confirmedAtMs: Date.now(),
+        grants,
+        operatorName,
+        farmhandSlug,
+        isKnownFarmhand,
+        replacedName,
+        settingsSchemaId: bundle?.schemaId,
+        settingsHash: reviewedTx?.settingsHash ?? bundle?.hash,
+        settingsBound,
+        hireConfirmedAtMs: isHostedBasket && reviewedTx ? Date.now() : undefined,
+        assetCount: draft.basket.length,
+      });
+      void scope.state.refetch();
+      void completeHosted.refetch();
+      void currentSettingsQuery.refetch();
+      void summaryQuery.refetch();
+      void hireSnapshotQuery.refetch();
+    } else if (outcome.kind === "unconfirmed") {
+      setCompletion({
+        kind: "unconfirmed",
+        hash: outcome.hash,
+        expectedFirstId,
+        operatorName,
+        isKnownFarmhand,
+        error: outcome.error,
+      });
+    } else if (outcome.kind === "reverted") {
+      setCompletion({ kind: "reverted", hash: outcome.hash, error: "Transaction reverted on-chain." });
     }
   };
 
@@ -540,26 +934,34 @@ function HireController({
       const landed = (refreshed.data?.grants ?? []).filter((g) => g.id >= completion.expectedFirstId);
       if (landed.length > 0) {
         const bundle = buildCanonicalSettings(draft, config.id);
+        let settingsBound = false;
+        let verifiedHash = bundle?.hash;
+        if (client && completion.isKnownFarmhand) {
+          try {
+            const tx = await client.getTransaction({ hash: completion.hash });
+            const decoded = decodeSettingsTransaction(tx.input);
+            settingsBound = !bundle?.hash || decoded.settingsHash === bundle.hash;
+            verifiedHash = decoded.settingsHash;
+          } catch {
+            settingsBound = false;
+          }
+        }
+        const nowMs = Date.now();
         setCompletion({
-          kind: "confirmed",
-          hash: completion.hash,
-          grants: landed.map((g) => ({
-            grantId: g.id,
-            operator: g.operator,
-            tokenIn: g.tokenIn,
-            tokenOut: g.tokenOut,
-            maxAmountPerTrade: g.maxAmountPerTrade,
-            totalBudget: g.totalBudget,
-            expiry: g.expiry,
-            windowSeconds: g.windowSeconds,
-            maxExecutionsPerWindow: g.maxExecutionsPerWindow,
-          })),
-          operatorName: completion.operatorName,
-          isKnownFarmhand: completion.isKnownFarmhand,
-          settingsSchemaId: bundle?.schemaId,
-          settingsHash: bundle?.hash,
-          assetCount: draft.basket.length,
+          ...buildConfirmedFromUnconfirmed({
+            completion,
+            landed,
+            farmhand: draft.farmhand,
+            settingsSchemaId: bundle?.schemaId,
+            settingsHash: verifiedHash,
+            assetCount: draft.basket.length,
+            nowMs,
+          }),
+          confirmedAtMs: nowMs,
+          settingsBound,
         });
+        void completeHosted.refetch();
+        void currentSettingsQuery.refetch();
       }
     } finally {
       setCheckingAgain(false);
@@ -570,14 +972,34 @@ function HireController({
     setCompletion(null);
     setReview(null);
     setAcknowledged(false);
+    setWalletCancelled(false);
     hire.clearReview();
     hire.tx.reset();
-    tx.reset();
   };
+
+  const adapterSignature = state.adapters
+    .map((a) => `${a.address.toLowerCase()}:${a.enabled ? "1" : "0"}`)
+    .sort()
+    .join(",");
+  const guardProbeQuery = useQuery({
+    queryKey: ["vault-guard-settings", config.id, state.address.toLowerCase(), adapterSignature],
+    enabled: Boolean(client),
+    staleTime: 30_000,
+    retry: false,
+    queryFn: async () => {
+      if (!client) throw new Error("Network client is not ready.");
+      return probeVaultGuardSettings(client, config, state);
+    },
+  });
+  const hasGuardedAdapter = guardProbeQuery.data?.status === "active";
+  const guardedAdapterSlippageBps =
+    guardProbeQuery.data?.status === "active"
+      ? guardProbeQuery.data.settings.config.maxSlippageBps
+      : undefined;
 
   const adapter = adapterInfo(config, advancedForm.adapter);
   const v4Pool = config.uniswapV4?.pools[advancedForm.grant.v4Pool];
-  const activeTx = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? hire.tx : tx;
+  const activeTx = hire.tx;
   const phase = txFlowPhase(activeTx.state);
   const hasHighSpread = advancedForm.tokens.some((row) => Number(row.spreadBps || DEFAULT_SPREAD_BPS) > DEFAULT_SPREAD_BPS);
 
@@ -683,6 +1105,7 @@ function HireController({
           <TokenRowEditor
             key={row.address}
             config={config}
+            hasGuardedAdapter={hasGuardedAdapter}
             listId={`feeds-${config.id}-${fieldId}`}
             row={row}
             onChange={(patch) => updateAdvanced((f) => patch(f.tokens[i]))}
@@ -697,7 +1120,9 @@ function HireController({
                 onChange={(e) => {
                   setAdvancedConfirmed(e.target.checked);
                   hire.clearReview();
+                  hire.tx.reset();
                   setAcknowledged(false);
+                  setWalletCancelled(false);
                 }}
               />
               <span>Confirm spreads above {DEFAULT_SPREAD_BPS} bps for this permission batch.</span>
@@ -728,10 +1153,14 @@ function HireController({
         onCustomOperatorChange={(next) => {
           setCustomOperatorAddress(next);
           hire.clearReview();
+          hire.tx.reset();
           setAcknowledged(false);
+          setWalletCancelled(false);
         }}
         draft={draft}
         onDraftChange={updateDraft}
+        signedPlan={currentReview?.plan ?? liveSignedPlan}
+        planLoading={isHostedBasket && hireSnapshotQuery.isPending && !currentReview?.plan}
         currentSettingsState={
           hostedFarmhand.status === "active"
             ? currentSettingsState
@@ -744,8 +1173,10 @@ function HireController({
         activeHostedFarmhand={
           completeHosted.complete && hostedFarmhand.status === "active"
             ? {
+                farmhand: hostedFarmhand.identity.farmhand,
                 name: hostedFarmhand.identity.name,
                 grantCount: hostedFarmhand.activeGrants.length,
+                grantIds: activeHostedGrantIds,
                 onStop: () => stopHostedFarmhand.open(hostedFarmhand.activeGrants),
               }
             : undefined
@@ -761,6 +1192,8 @@ function HireController({
             : undefined
         }
         hasOtherVault={ownedVaults.length > 1}
+        hasGuardedAdapter={hasGuardedAdapter}
+        guardedAdapterSlippageBps={guardedAdapterSlippageBps}
         review={currentReview}
         reviewing={reviewing}
         reviewError={reviewError}
@@ -770,13 +1203,40 @@ function HireController({
         onSign={() => void sign()}
         txState={activeTx.state}
         txBusy={activeTx.busy}
+        walletCancelled={walletCancelled}
         inFlightPhase={phase === "in-flight"}
         inFlightHash={txHashOf(activeTx.state)}
         completion={completion}
+        wakeup={
+          wakeupActive
+            ? {
+                liveness: heartbeatMatchesNewPlan ? wakeupHeartbeat.verifiedLiveness : null,
+                latestReport: wakeupSelection.report,
+                proof: wakeupSelection.proof,
+                latestExecution: wakeupLatestExecution,
+                elapsedSeconds: wakeupElapsedSeconds,
+                onCheckAgain: () => {
+                  void wakeupHeartbeat.refetch();
+                  void wakeupActivity.refetch();
+                  void scope.state.refetch();
+                },
+                checking: wakeupHeartbeat.isFetching || wakeupHeartbeat.proofsPending || wakeupActivity.isFetching,
+                unavailableMessage: wakeupHeartbeat.unavailableMessage,
+                errorMessage: wakeupHeartbeat.error
+                  ? errorMessage(wakeupHeartbeat.error)
+                  : wakeupHeartbeat.proofError
+                    ? errorMessage(wakeupHeartbeat.proofError)
+                    : undefined,
+              }
+            : undefined
+        }
         checkingAgain={checkingAgain}
         onCheckAgain={() => void checkUnconfirmed()}
         onReset={resetForAnother}
-        nextLinks={nextStepAfter("hire", state.address)}
+        nextLinks={{
+          primary: { label: "Open your vault", href: vaultHref("/vault", state.address) },
+          secondary: { label: "View activity", href: vaultHref("/activity", state.address) },
+        }}
       />
       {stopHostedFarmhand.dialog}
     </>
@@ -785,11 +1245,13 @@ function HireController({
 
 function TokenRowEditor({
   config,
+  hasGuardedAdapter,
   listId,
   row,
   onChange,
 }: {
   config: ChainConfig;
+  hasGuardedAdapter: boolean;
   listId: string;
   row: WizardTokenRow;
   onChange: (patch: (r: WizardTokenRow) => void) => void;
@@ -831,39 +1293,26 @@ function TokenRowEditor({
           />
         </label>
       </div>
-      <details className="flow-envelope">
-        <summary>Oracle opt-out · unsafe</summary>
-        <div className="ff-advanced">
-          <label className="flow-check">
-            <input
-              type="checkbox"
-              checked={row.disableOracle}
-              onChange={(e) =>
-                onChange((r) => {
-                  r.disableOracle = e.target.checked;
-                  r.confirmDisable = false;
-                })
-              }
-            />
-            <span>Disable the oracle check for {row.symbol}. Unsafe.</span>
-          </label>
-          {row.disableOracle && (
-            <Notice kind="danger">
-              <p>
-                Swaps involving {row.symbol} will have no on-chain Chainlink price floor. Default Farmhands refuse grants that use this token.
-              </p>
-              <label className="flow-check">
-                <input
-                  type="checkbox"
-                  checked={row.confirmDisable}
-                  onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))}
-                />
-                <span>I understand swaps with {row.symbol} have no oracle price floor and default Farmhands refuse this token.</span>
-              </label>
-            </Notice>
-          )}
-        </div>
-      </details>
+      <div className="ff-advanced">
+        <label className="flow-check">
+          <input
+            type="checkbox"
+            checked={!row.disableOracle}
+            onChange={(e) =>
+              onChange((r) => {
+                r.disableOracle = !e.target.checked;
+                r.confirmDisable = !e.target.checked;
+              })
+            }
+          />
+          <span>Chainlink price check for {row.symbol}</span>
+        </label>
+        {row.disableOracle && (
+          <p className="small muted">
+            {chainlinkOffLine({ guardActive: hasGuardedAdapter, testnet: config.testnet })}
+          </p>
+        )}
+      </div>
     </fieldset>
   );
 }

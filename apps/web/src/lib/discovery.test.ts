@@ -1,7 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ContractFunctionZeroDataError, type Address, type PublicClient } from "viem";
 import { baseSepoliaConfig } from "@/config/chains";
 import { fetchOwnedVaults, scanLogRanges, verifyVaultOrigin } from "./chainReads";
+import { readIndexerVaultCreatedBlock } from "./hooks";
+
+afterEach(() => vi.unstubAllGlobals());
 
 /** A pre-hardening factory: isVault returns no data, so origin checks fall back to VaultCreated logs. */
 const legacyFactory = () => vi.fn().mockRejectedValue(new ContractFunctionZeroDataError({ functionName: "isVault" }));
@@ -93,4 +96,152 @@ it("fails closed when provider range splits use the configurable origin request 
     status: "unverified", partial: true, reason: expect.stringContaining("RPC request limit"),
   });
   expect(getLogs).toHaveBeenCalledTimes(2);
+});
+
+it("verifies in one getLogs call when given a valid hintBlock and falls back cleanly on a stale hint (L1)", async () => {
+  const getLogs = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+    if (fromBlock <= 142n && toBlock >= 142n) {
+      return [{ address: factory, args: { vault, owner }, blockNumber: 142n, transactionHash: "0xabc" }];
+    }
+    return [];
+  });
+  const getBlockNumber = vi.fn().mockResolvedValue(200n);
+  const client = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: legacyFactory(),
+    getBlockNumber,
+    getLogs,
+  } as unknown as PublicClient;
+  const multiConfig = {
+    ...baseSepoliaConfig,
+    factory,
+    factoryDeployBlock: 50n,
+    logChunkBlocks: 10n,
+    factoryScanLimits: { originChunks: 40, discoveryChunks: 40, rpcRequests: 40 },
+  };
+
+  // Exact hintBlock verifies directly on-chain in 1 getLogs call without scanning or fetching latest block.
+  await expect(verifyVaultOrigin(client, multiConfig, vault, { hintBlock: 142n })).resolves.toMatchObject({
+    status: "verified", factory, createdFor: owner, blockNumber: 142n,
+  });
+  expect(getLogs).toHaveBeenCalledTimes(1);
+  expect(getBlockNumber).not.toHaveBeenCalled();
+
+  // A stale/wrong hintBlock falls through to the bounded scan and still verifies.
+  getLogs.mockClear();
+  getBlockNumber.mockClear();
+  await expect(verifyVaultOrigin(client, multiConfig, vault, { hintBlock: 80n })).resolves.toMatchObject({
+    status: "verified", factory, createdFor: owner, blockNumber: 142n,
+  });
+  expect(getBlockNumber).toHaveBeenCalledTimes(1);
+});
+
+it("stops scanning early once VaultCreated is found across many chunks (L1)", async () => {
+  const getLogs = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+    if (fromBlock <= 298n && toBlock >= 298n) {
+      return [{ address: factory, args: { vault, owner }, blockNumber: 298n, transactionHash: "0xdef" }];
+    }
+    return [];
+  });
+  const client = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: legacyFactory(),
+    getBlockNumber: vi.fn().mockResolvedValue(300n),
+    getLogs,
+  } as unknown as PublicClient;
+  const largeConfig = {
+    ...baseSepoliaConfig,
+    factory,
+    factoryDeployBlock: 1n,
+    logChunkBlocks: 10n,
+    factoryScanLimits: { originChunks: 50, discoveryChunks: 50, rpcRequests: 50 },
+  };
+
+  // 30 chunks exist (1..300), but newest-first interleaved early-exit matches in the first concurrent wave (<= 6 calls).
+  await expect(verifyVaultOrigin(client, largeConfig, vault)).resolves.toMatchObject({
+    status: "verified", factory, createdFor: owner, blockNumber: 298n,
+  });
+  expect(getLogs.mock.calls.length).toBeLessThanOrEqual(6);
+});
+
+it("reads advisory createdBlock hints from GET /v1/vaults/{vault} and ignores malformed or mismatched responses (L1)", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        address: vault.toLowerCase(),
+        owner: owner.toLowerCase(),
+        creator: owner.toLowerCase(),
+        createdBlock: 43930021,
+        createdAt: 1796407600,
+        createdTx: "0xabc",
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ address: owner.toLowerCase(), createdBlock: 43930021 }))
+    .mockResolvedValueOnce(Response.json({ error: "unknown-vault" }, { status: 404 }))
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBe(43930021n);
+  expect(fetch.mock.calls[0][0].pathname).toBe(`/v1/vaults/${vault.toLowerCase()}`);
+
+  // Mismatched vault address, 404, and network errors all degrade safely to undefined (full RPC scan fallback).
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBeUndefined();
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBeUndefined();
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBeUndefined();
+  await expect(readIndexerVaultCreatedBlock({}, vault)).resolves.toBeUndefined();
+});
+
+it("skips the lazy hintBlock indexer lookup whenever factoryIsVault answers true or false", async () => {
+  const hintResolver = vi.fn(async () => 250n);
+
+  const yesClient = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: vi.fn().mockResolvedValue(true),
+    getBlockNumber: vi.fn(),
+    getLogs: vi.fn(),
+  } as unknown as PublicClient;
+  await expect(
+    verifyVaultOrigin(yesClient, { ...baseSepoliaConfig, factory, factoryDeployBlock: 100n }, vault, {
+      hintBlock: hintResolver,
+    }),
+  ).resolves.toMatchObject({ status: "verified", factory });
+  expect(hintResolver).not.toHaveBeenCalled();
+
+  const noClient = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: vi.fn().mockResolvedValue(false),
+    getBlockNumber: vi.fn(),
+    getLogs: vi.fn(),
+  } as unknown as PublicClient;
+  await expect(
+    verifyVaultOrigin(noClient, { ...baseSepoliaConfig, factory, factoryDeployBlock: 100n }, vault, {
+      hintBlock: hintResolver,
+    }),
+  ).resolves.toMatchObject({ status: "unverified" });
+  expect(hintResolver).not.toHaveBeenCalled();
+
+  // Only when isVault is unavailable (pre-hardening factory) does verifyVaultOrigin invoke the lazy hintBlock callback.
+  const fallbackClient = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: legacyFactory(),
+    getBlockNumber: vi.fn(),
+    getLogs: vi.fn().mockResolvedValue([
+      { address: factory, args: { vault, owner }, blockNumber: 250n, transactionHash: "0xabc" },
+    ]),
+  } as unknown as PublicClient;
+  await expect(
+    verifyVaultOrigin(fallbackClient, { ...baseSepoliaConfig, factory, factoryDeployBlock: 100n }, vault, {
+      hintBlock: hintResolver,
+    }),
+  ).resolves.toMatchObject({ status: "verified", factory, blockNumber: 250n });
+  expect(hintResolver).toHaveBeenCalledTimes(1);
 });

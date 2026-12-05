@@ -6,6 +6,7 @@ const variants = [
   { file: "balancer.v1", name: "Balancer" },
   { file: "weathervane.v1", name: "Weathervane" },
   { file: "weathervane.v2", name: "WeathervaneV2" },
+  { file: "weathervane.v3", name: "WeathervaneV3" },
 ];
 const metadata = new Set(["$schema", "$id", "title", "description", "$comment", "examples", "default"]);
 const children = new Set(["$defs", "properties"]);

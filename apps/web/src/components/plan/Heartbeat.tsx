@@ -1,14 +1,18 @@
 "use client";
 
 import "@/styles/plan.css";
+import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
+import type { DetailsAccess } from "@/lib/auth/gated";
+import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import { Icon } from "../icons";
 import { Kv, Status, type StatusKind } from "../ui";
+import { WithheldDetailsNotice } from "../WithheldDetailsNotice";
 import {
-  catalogDisplayName,
   formatCatalogField,
   formatUtcClock,
   isHostedSettingsUnverified,
+  proofSignerLabel,
   renderCatalogReason,
   renderHostedSettingsLine,
   renderLivenessLine,
@@ -61,6 +65,14 @@ export interface HeartbeatProps {
   omitLeadingReason?: boolean;
   /** Skips repeating plan-starting when an outer container such as PlanStory already renders it. */
   omitStartingSentence?: boolean;
+  /** Result of detailsAccess(withheld, session) when the latest check payload is withheld for the owner. */
+  detailsAccess?: DetailsAccess;
+  /** Opens the Wallet Sign-In prompt when detailsAccess is "sign-in" or "switch-account". */
+  onSignIn?: () => void;
+  /** Owner wallet address when this heartbeat payload came from an authenticated include-mode read. */
+  payloadSessionAddress?: Address | null;
+  /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
+  walletSession?: WalletSessionState;
   className?: string;
 }
 
@@ -114,24 +126,33 @@ export function Heartbeat({
   hideSprite = false,
   omitLeadingReason = false,
   omitStartingSentence = false,
+  detailsAccess: accessOverride,
+  onSignIn,
+  payloadSessionAddress = null,
+  walletSession,
   className = "",
 }: HeartbeatProps) {
+  const sessionAllowed = sessionMatchesPayload(payloadSessionAddress, walletSession);
+  const safeReport = sessionAllowed ? report : null;
+  const safeProof = sessionAllowed ? proof : null;
+  const isWithheld = !safeReport && safeProof?.status === "failed" && safeProof.failureCode === "withheld";
+  const resolvedAccess: DetailsAccess = isWithheld ? accessOverride ?? "sign-in" : "visible";
   const unverifiedHosted = isHostedSettingsUnverified(kind, settingsStatus);
   const effectiveFarmhand = unverifiedHosted
     ? null
-    : farmhand ?? (kind === "hosted" ? report?.strategy.name ?? null : null);
+    : farmhand ?? (kind === "hosted" ? safeReport?.strategy.name ?? null : null);
   const spriteState = deriveSpriteState({
     planState,
     activity,
     liveness: liveness.status,
-    reportState: report?.state,
+    reportState: safeReport?.state,
   });
   const isResting =
     unverifiedHosted ||
     planState === "parked" ||
     planState === "finished" ||
-    report?.state === "parked" ||
-    report?.state === "finished" ||
+    safeReport?.state === "parked" ||
+    safeReport?.state === "finished" ||
     liveness.status === "quiet";
 
   const badge = livenessBadge(liveness.status);
@@ -145,11 +166,11 @@ export function Heartbeat({
           ? "First check on the way"
           : undefined;
 
-  const strategy = unverifiedHosted ? "" : report?.strategy.name ?? effectiveFarmhand ?? "";
-  const visibleReasons = report
+  const strategy = unverifiedHosted ? "" : safeReport?.strategy.name ?? effectiveFarmhand ?? "";
+  const visibleReasons = safeReport
     ? omitLeadingReason
-      ? report.reasons.slice(1)
-      : report.reasons
+      ? safeReport.reasons.slice(1)
+      : safeReport.reasons
     : [];
   const primaryReason = visibleReasons[0] ?? null;
   const secondaryReasons = visibleReasons.slice(1);
@@ -157,7 +178,7 @@ export function Heartbeat({
     planState === "starting" ||
     (planState !== "finished" && planState !== "parked" && liveness.status === "first-check-pending");
   const fallbackSentence =
-    !report && !omitStartingSentence
+    !safeReport && !omitStartingSentence
       ? unverifiedHosted
         ? renderHostedSettingsLine(settingsStatus)
         : planState === "parked"
@@ -170,11 +191,10 @@ export function Heartbeat({
       : null;
   const showInvalidFinePrint =
     !omitStartingSentence && kind === "hosted" && settingsStatus === "invalid" && Boolean(settingsInvalidCode);
-  const coalesce = report && "coalesce" in report ? report.coalesce : null;
+  const coalesce = safeReport && "coalesce" in safeReport ? safeReport.coalesce : null;
   const showCoalesce = coalesce !== null && BigInt(coalesce.count) > 1n;
-  const passedChecks = report ? report.checks.filter((c) => c.ok).length : 0;
-  const signerLabel =
-    kind === "byo" ? "your agent" : catalogDisplayName(effectiveFarmhand, kind, settingsStatus);
+  const passedChecks = safeReport ? safeReport.checks.filter((c) => c.ok).length : 0;
+  const signerLabel = proofSignerLabel(effectiveFarmhand, kind, settingsStatus);
 
   return (
     <section
@@ -198,11 +218,13 @@ export function Heartbeat({
           <span className="plan-heartbeat-meta">{livenessLine}</span>
         </div>
 
-        {(primaryReason || fallbackSentence) && (
+        {isWithheld ? (
+          <WithheldDetailsNotice access={resolvedAccess} onSignIn={onSignIn} compact />
+        ) : (primaryReason || fallbackSentence) ? (
           <div className="plan-heartbeat-sentence">
             {primaryReason ? renderReasonBlock(primaryReason, strategy) : fallbackSentence}
           </div>
-        )}
+        ) : null}
 
         {showInvalidFinePrint && settingsInvalidCode && (
           <details className="plan-watch-details">
@@ -230,27 +252,29 @@ export function Heartbeat({
           </p>
         )}
 
-        {report?.dryRun && (
+        {safeReport?.dryRun && (
           <p className="plan-heartbeat-footnote">Practice check. No on-chain trade was sent.</p>
         )}
 
-        {report && (
+        {(safeReport || isWithheld) && (
           <ProofPill
-            proof={proof}
+            proof={safeProof}
             expectedSettingsHash={expectedSettingsHash}
-            reportSettingsHash={report.settingsHash ?? null}
+            reportSettingsHash={safeReport?.settingsHash ?? null}
             config={config}
             signerLabel={signerLabel}
+            payloadSessionAddress={payloadSessionAddress}
+            walletSession={walletSession}
           />
         )}
 
-        {report && report.checks.length > 0 && (
+        {safeReport && safeReport.checks.length > 0 && (
           <details className="plan-checks-disclosure">
             <summary>
-              Checks before every trade: {passedChecks} of {report.checks.length} passed
+              Checks before every trade: {passedChecks} of {safeReport.checks.length} passed
             </summary>
             <ul className="plan-checks-grid">
-              {report.checks.map((check, idx) => (
+              {safeReport.checks.map((check, idx) => (
                 <li key={`${check.name}-${idx}`} className={`plan-check-chip ${check.ok ? "is-ok" : "is-fail"}`}>
                   <Icon name={check.ok ? "check" : "alert"} />
                   <span>{check.name}</span>

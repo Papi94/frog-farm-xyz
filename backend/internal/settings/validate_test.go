@@ -134,7 +134,8 @@ func TestFixtures(t *testing.T) {
 			}
 			if (s.TrenchDigger != nil) != (fh == "trench-digger.v1") || (s.TrenchDiggerV2 != nil) != (fh == "trench-digger.v2") ||
 				(s.Balancer != nil) != (fh == "balancer.v1") ||
-				(s.Weathervane != nil) != (fh == "weathervane.v1") || (s.WeathervaneV2 != nil) != (fh == "weathervane.v2") {
+				(s.Weathervane != nil) != (fh == "weathervane.v1") || (s.WeathervaneV2 != nil) != (fh == "weathervane.v2") ||
+				(s.WeathervaneV3 != nil) != (fh == "weathervane.v3") {
 				t.Errorf("%s valid/%s: wrong typed member", fh, name)
 			}
 		}
@@ -240,8 +241,7 @@ func TestCheckHashesCanonicalForm(t *testing.T) {
 	}
 }
 
-// A document selects its schema by farmhand and schemaVersion: weathervane.v1 and weathervane.v2 both validate, each
-// against its own schema, and an unknown version is schema-invalid at /schemaVersion.
+// Each Weathervane version validates against its own schema. Unknown versions fail at /schemaVersion.
 func TestSchemaVersionSelectsTheSchema(t *testing.T) {
 	v2, err := os.ReadFile(filepath.Join(schemasDir, "examples/farmhands/weathervane.v2/valid/hedera-btc-defaults.json"))
 	if err != nil {
@@ -258,15 +258,20 @@ func TestSchemaVersionSelectsTheSchema(t *testing.T) {
 	if s, err := Valid(v1, nil); err != nil || s.Schema != "weathervane.v1" || s.Weathervane == nil || s.WeathervaneV2 != nil {
 		t.Fatalf("v1: %+v %v", s, err)
 	}
-	v3 := bytes.Replace(v2, []byte(`"schemaVersion": "2"`), []byte(`"schemaVersion": "3"`), 1)
-	if bytes.Equal(v3, v2) {
-		t.Fatal("fixture spelling changed")
+	v3 := readFixture(t, "weathervane.v3/valid/exit-before-expiry.json")
+	trend, err := Valid(v3, nil)
+	if err != nil || trend.Schema != "weathervane.v3" || trend.WeathervaneV3 == nil ||
+		!trend.WeathervaneV3.ExitBeforeExpiry || trend.WeathervaneV2 != nil {
+		t.Fatalf("v3: %+v %v", trend, err)
 	}
-	if _, issues, err := Check(v3, nil); err != nil || len(issues) != 1 || issues[0] != (Issue{CodeSchemaInvalid, "/schemaVersion"}) {
-		t.Fatalf("v3: %v %v", issues, err)
+	got := tokensOf(trend)
+	want := tokensOf(s)
+	if !reflect.DeepEqual(got, want) || len(got) != 2 || got[1] != common.HexToAddress(s.WeathervaneV2.Asset) {
+		t.Fatalf("v3 assets %v, v2 assets %v", got, want)
 	}
-	if got := tokensOf(s); len(got) != 2 || got[1] != common.HexToAddress(s.WeathervaneV2.Asset) {
-		t.Fatalf("tokens %v", got)
+	v4 := bytes.Replace(v3, []byte(`"schemaVersion": "3"`), []byte(`"schemaVersion": "4"`), 1)
+	if _, issues, err := Check(v4, nil); err != nil || len(issues) != 1 || issues[0] != (Issue{CodeSchemaInvalid, "/schemaVersion"}) {
+		t.Fatalf("v4: %v %v", issues, err)
 	}
 }
 

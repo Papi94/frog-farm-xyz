@@ -61,6 +61,10 @@ const (
 	windowTrades = 2
 	// A close not yet published this long after midnight is missing rather than pending.
 	closeGrace = 3 * time.Hour
+	// The final-day exit starts exactly 24 hours before the selected sell grant expires.
+	expiryWindow = 24 * time.Hour
+	// Close the sell window before the last three minutes so a tick does not start a swap at the expiry boundary.
+	expirySubmitMargin = 3 * time.Minute
 )
 
 // Signal roles. The long hourly window covers 124 days, enough to build 50 daily closes from 23:00 bars and replay the
@@ -87,18 +91,24 @@ func init() {
 // Reason codes.
 const (
 	// Trades.
-	CodeTrendOn   sdk.Code = "trend-on"
-	CodeTrendBuy  sdk.Code = "trend-buy"
-	CodeTrendOff  sdk.Code = "trend-off"
-	CodeTrendSell sdk.Code = "trend-sell"
-	CodeExitFinal sdk.Code = "exit-final"
-	CodeTrim      sdk.Code = "trim"
-	CodeParkExit  sdk.Code = "park-exit"
+	CodeTrendOn    sdk.Code = "trend-on"
+	CodeTrendBuy   sdk.Code = "trend-buy"
+	CodeTrendOff   sdk.Code = "trend-off"
+	CodeTrendSell  sdk.Code = "trend-sell"
+	CodeExitFinal  sdk.Code = "exit-final"
+	CodeExpiryExit sdk.Code = "expiry-exit"
+	CodeTrim       sdk.Code = "trim"
+	CodeParkExit   sdk.Code = "park-exit"
 	// Context.
 	CodeTrend sdk.Code = "trend"
 	// Holds: on target.
-	CodeOnTarget sdk.Code = "on-target"
-	CodeInCash   sdk.Code = "in-cash"
+	CodeOnTarget         sdk.Code = "on-target"
+	CodeInCash           sdk.Code = "in-cash"
+	CodeExpiryCash       sdk.Code = "expiry-cash"
+	CodeExpiryCashNoDate sdk.Code = "expiry-cash-no-date"
+	CodeExpiryCutoff     sdk.Code = "expiry-exit-cutoff"
+	CodeExpiryPending    sdk.Code = "expiry-exit-pending"
+	CodeExpiryNoSell     sdk.Code = "expiry-no-sell-permit"
 	// Holds: guide rules.
 	CodeStormy     sdk.Code = "stormy"
 	CodeSpike      sdk.Code = "spike"
@@ -141,17 +151,23 @@ const (
 // journal is the plain-language catalog: no parentheses and no em or en dashes. Placeholders name a reason's fields or
 // the engine's context fields asset, stable, and on a trade amount.
 var journal = map[sdk.Code]string{
-	CodeTrendOn:   "Bought {amount} of {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
-	CodeTrendBuy:  "Bought {amount} of {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
-	CodeTrendOff:  "Sold {value} of {asset}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
-	CodeTrendSell: "Sold {value} of {asset}. The {days}-day trend is off, so Weathervane is moving to cash.",
-	CodeExitFinal: "Sold the remaining {value} of {asset} to reach 100 percent {stable}. The {days}-day trend is off.",
-	CodeTrim:      "Trimmed {value} of {asset} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
-	CodeParkExit:  "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
-	CodeTrend:     "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
+	CodeTrendOn:    "Bought {amount} of {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
+	CodeTrendBuy:   "Bought {amount} of {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
+	CodeTrendOff:   "Sold {value} of {asset}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
+	CodeTrendSell:  "Sold {value} of {asset}. The {days}-day trend is off, so Weathervane is moving to cash.",
+	CodeExitFinal:  "Sold the remaining {value} of {asset} to reach 100 percent {stable}. The {days}-day trend is off.",
+	CodeTrim:       "Trimmed {value} of {asset} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
+	CodeParkExit:   "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
+	CodeExpiryExit: "Moving {asset} to {stable} before the sell permit expires at {at}.",
+	CodeTrend:      "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
 
-	CodeOnTarget: "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
-	CodeInCash:   "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
+	CodeOnTarget:         "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
+	CodeInCash:           "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
+	CodeExpiryCash:       "Holding {stable}. The sell permit expiry is {at}.",
+	CodeExpiryCashNoDate: "Holding {stable}. There is no {asset} left to sell.",
+	CodeExpiryCutoff:     "Held. The sell permit is too close to expiry at {at}.",
+	CodeExpiryPending:    "Waiting for an earlier {asset} trade to settle before selling again.",
+	CodeExpiryNoSell:     "Held. The final-day exit needs an active {asset} sell permit.",
 
 	CodeStormy:     "Held back a {asset} buy. Short-term volatility of {rv} is more than double its 30-day norm of {median}.",
 	CodeSpike:      "Held back a {asset} buy. The price jumped {jump} in the last 24 hours.",
@@ -224,7 +240,7 @@ func Spec() sdk.Spec {
 	}
 	spec := sdk.Spec{
 		Name: Name, Title: "Weathervane", Version: Version, Rulebook: Rulebook,
-		Settings: sdk.CodecFunc(SettingsSchema, DecodeSettings),
+		Settings: codec{},
 		Signals:  signals,
 		Sells:    true,
 		Roster:   true,
@@ -236,7 +252,7 @@ func Spec() sdk.Spec {
 		Build: func(v any) (sdk.Parts, error) {
 			s, ok := v.(Settings)
 			if !ok {
-				return sdk.Parts{}, errors.New("settings are not weathervane.v2")
+				return sdk.Parts{}, errors.New("settings are not Weathervane trend settings")
 			}
 			parts := sdk.Parts{Strategy: New(s)}
 			if s.NewsGate == GateOn {
@@ -250,7 +266,7 @@ func Spec() sdk.Spec {
 		Reviewer: func(v any, m sdk.DecisionModel) (sdk.Reviewer, error) {
 			s, ok := v.(Settings)
 			if !ok {
-				return nil, errors.New("settings are not weathervane.v2")
+				return nil, errors.New("settings are not Weathervane trend settings")
 			}
 			if s.DecisionModel == ModelOff {
 				return nil, nil
@@ -337,6 +353,10 @@ func (w *Strategy) decide(snap sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
 	safety := w.safety(st, dailyCloses)
 	if safety.Park != nil {
 		return w.parked(st, snap.Now, safety.Park)
+	}
+
+	if w.expiryExitActive(snap) {
+		return w.exitBeforeExpiry(st)
 	}
 
 	// The completed daily close, cross-checked, and the trend.
@@ -533,7 +553,7 @@ func (w *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
 		return nil
 	}
 	st, dailyCloses := w.measure(snap, orc)
-	if w.safety(st, dailyCloses).Park != nil {
+	if w.expiryExitActive(snap) || w.safety(st, dailyCloses).Park != nil {
 		return nil
 	}
 	var out []sdk.Reason
@@ -605,6 +625,92 @@ func (w *Strategy) sellSize(st state) (qty *big.Int, full, ok bool) {
 	return qty, full, true
 }
 
+// expiryExitActive reports when the exit takes over from trend trading. A missing or closed sell grant
+// also keeps a still-live buy from rebuilding the position.
+func (w *Strategy) expiryExitActive(snap sdk.Snapshot) bool {
+	if !w.s.ExitBeforeExpiry {
+		return false
+	}
+	g := snap.Asset.Sell
+	if g == nil {
+		return true
+	}
+	switch g.Problem(snap.Now) {
+	case sdk.CodeNoPermit, sdk.CodePermitExpired:
+		return true
+	default:
+		return !snap.Now.Before(g.Expiry.Add(-expiryWindow))
+	}
+}
+
+func (w *Strategy) exitBeforeExpiry(st state) (sdk.Intent, []sdk.Reason) {
+	snap, tok := st.snap, st.snap.Asset.Token
+	g := snap.Asset.Sell
+	flat := tok.Balance != nil && tok.Balance.Sign() == 0
+	if g == nil {
+		if flat {
+			return hold(sdk.R(CodeExpiryCashNoDate))
+		}
+		return hold(sdk.R(CodeExpiryNoSell))
+	}
+	if pendingTrade(snap) {
+		return hold(sdk.R(CodeExpiryPending))
+	}
+	if flat {
+		if g.Expiry.IsZero() {
+			return hold(sdk.R(CodeExpiryCashNoDate))
+		}
+		return hold(sdk.R(CodeExpiryCash, sdk.At("at", g.Expiry)))
+	}
+	switch problem := g.Problem(snap.Now); problem {
+	case sdk.CodeNoPermit, sdk.CodePermitExpired:
+		return hold(sdk.R(CodeExpiryNoSell))
+	case "":
+	default:
+		return hold(sdk.R(problem))
+	}
+	expiry := g.Expiry
+	if !snap.Now.Before(expiry.Add(-expirySubmitMargin)) {
+		return hold(sdk.R(CodeExpiryCutoff, sdk.At("at", expiry)))
+	}
+	if blocked, ok := exitGuard(st); ok {
+		return hold(blocked)
+	}
+	qty, _, ok := w.sellSize(st)
+	if !ok {
+		return hold(sdk.R(sdk.CodeTooSmall))
+	}
+	return sdk.Sell(tok.Symbol, qty), []sdk.Reason{sdk.R(CodeExpiryExit, sdk.At("at", expiry))}
+}
+
+func pendingTrade(snap sdk.Snapshot) bool {
+	for _, trade := range snap.Book.Trades {
+		if trade.Asset == snap.Asset.Token.Symbol && trade.Pending && !trade.Filled && !trade.DryRun {
+			return true
+		}
+	}
+	return false
+}
+
+// exitGuard is shared by the two owner-selected cash exits.
+func exitGuard(st state) (sdk.Reason, bool) {
+	snap, tok := st.snap, st.snap.Asset.Token
+	side := sdk.Name("side", string(sdk.ActionSell))
+	if t, ok := snap.Book.Last(tok.Symbol, sdk.ActionSell); ok && snap.Now.Sub(t.Time) < sameSpacing {
+		return sdk.R(CodeSpacing, side, sdk.At("next", t.Time.Add(sameSpacing))), true
+	}
+	if n := snap.Book.CountSince(tok.Symbol, sdk.ActionSell, snap.Now.Add(-windowLen)); n >= windowTrades {
+		return sdk.R(CodeWindowFull, side, sdk.Count("count", int64(n))), true
+	}
+	if tick, ok := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, snap.Asset.Market)); ok {
+		if gap := sdk.GapBps(st.orc, tick.Value.PriceE8); gap > oracleGapBps {
+			return sdk.R(CodeOracleGap, sdk.Bps("gap", gap), sdk.Bps("limit", oracleGapBps),
+				sdk.PriceE8("oracle", st.orc), sdk.PriceE8("spot", tick.Value.PriceE8)), true
+		}
+	}
+	return sdk.Reason{}, false
+}
+
 // parked handles a park: hold, or with exit-to-cash sell toward 0% within the permit until flat. The first reason
 // is always a park code, so the runner latches the park on the tick it starts.
 func (w *Strategy) parked(st state, since time.Time, cause *sdk.Reason) (sdk.Intent, []sdk.Reason) {
@@ -621,19 +727,17 @@ func (w *Strategy) parked(st state, since time.Time, cause *sdk.Reason) (sdk.Int
 	if w.s.OnPark != OnParkExitToCash || st.assetE8 < MinTradeE8 {
 		return hold(append([]sdk.Reason{park}, extra...)...)
 	}
-	// Exit to cash: keep the 1-hour spacing, the 6-hour window, and the oracle check; nothing else holds an exit.
-	side := sdk.Name("side", string(sdk.ActionSell))
-	if t, ok := snap.Book.Last(tok.Symbol, sdk.ActionSell); ok && snap.Now.Sub(t.Time) < sameSpacing {
-		return hold(append([]sdk.Reason{park, sdk.R(CodeSpacing, side, sdk.At("next", t.Time.Add(sameSpacing)))}, extra...)...)
-	}
-	if n := snap.Book.CountSince(tok.Symbol, sdk.ActionSell, snap.Now.Add(-windowLen)); n >= windowTrades {
-		return hold(append([]sdk.Reason{park, sdk.R(CodeWindowFull, side, sdk.Count("count", int64(n)))}, extra...)...)
-	}
-	if tick, ok := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, snap.Asset.Market)); ok {
-		if gap := sdk.GapBps(st.orc, tick.Value.PriceE8); gap > oracleGapBps {
-			return hold(append([]sdk.Reason{park, sdk.R(CodeOracleGap, sdk.Bps("gap", gap), sdk.Bps("limit", oracleGapBps),
-				sdk.PriceE8("oracle", st.orc), sdk.PriceE8("spot", tick.Value.PriceE8))}, extra...)...)
+	// Preserve the park while a v3 exit waits for its previous transaction to settle.
+	if w.s.ExitBeforeExpiry {
+		if pendingTrade(snap) {
+			return hold(append([]sdk.Reason{park, sdk.R(CodeExpiryPending)}, extra...)...)
 		}
+		if g := snap.Asset.Sell; g != nil && !snap.Now.Before(g.Expiry.Add(-expirySubmitMargin)) {
+			return hold(append([]sdk.Reason{park, sdk.R(CodeExpiryCutoff, sdk.At("at", g.Expiry))}, extra...)...)
+		}
+	}
+	if blocked, ok := exitGuard(st); ok {
+		return hold(append([]sdk.Reason{park, blocked}, extra...)...)
 	}
 	st.targetBps = 0
 	qty, _, ok := w.sellSize(st)

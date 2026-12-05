@@ -17,7 +17,12 @@ export const art = {
     alt: "Pepe farmer with folded arms standing behind a straight wooden fence, watching two Farmhands tending crops near a red barn.",
   },
   homePanorama: { src: "/art/home-panorama.webp", width: 1800, height: 667, alt: "" },
-  customAgentFarmhand: { src: "/art/custom-agent-farmhand.webp", width: 384, height: 370, alt: "" },
+  customAgentFarmhand: {
+    src: "/art/custom-agent-farmhand.webp",
+    width: 426,
+    height: 620,
+    alt: "Bring your own agent Pepe mechanic in a tan cap with brass goggles, red bandana, and denim overalls holding a wrench and a mint signal tablet.",
+  },
   farmMap: { src: "/art/farm-map.webp", width: 1200, height: 800, alt: "Top-down illustrated farm with four field plots and paths" },
   farmAtlas: { src: "/art/farm-atlas.webp", width: 1536, height: 1024, alt: "" },
   blueChip: { src: "/art/farmhand-bluechip.webp", width: 640, height: 640, alt: "Blue Chip, a Pepe Farmhand holding a crop ledger" },

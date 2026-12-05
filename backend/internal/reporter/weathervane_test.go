@@ -11,8 +11,10 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sdktest"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate/newsgatetest"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/weathervane"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/catalog"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
 // trendOff is a Weathervane market whose trend is off: 150 daily closes at 51,600, then two at 50,000, more than
@@ -135,4 +137,71 @@ func TestWeathervaneTrendOffHoldV2(t *testing.T) {
 		string(p["nextCheckAt"]) != `"`+strconv.FormatInt(at.Add(DefaultInterval).Unix(), 10)+`"` {
 		t.Fatalf("times %s %s", p["checkedAt"], p["nextCheckAt"])
 	}
+}
+
+func TestWeathervaneFinalDayDecisionV2(t *testing.T) {
+	set := `{"schemaVersion":"3","farmhand":"weathervane","rulebook":"regime-switch-2.0.0","chainId":8453,` +
+		`"stable":"0x00000000000000000000000000000000000000c1","asset":"0x00000000000000000000000000000000000000b7",` +
+		`"maDays":50,"hysteresisPct":3,"riskOnSharePct":60,"rebalanceBandPct":10,"lossParkPct":12,` +
+		`"onPark":"hold","resumeNonce":0,"decisionModel":"off","newsGate":"off","exitBeforeExpiry":true}`
+	snap := trendOff(t, now)
+	snap.ChainID = chainID
+	snap.Asset.Token.Balance = big.NewInt(100_000)
+	sell := sdktest.New(now, snap.Asset.Token.Oracle.PriceE8).SellGrant(big.NewInt(40_000), big.NewInt(80_000)).Build().Asset.Sell
+	sell.Expiry = now.Add(24 * time.Hour)
+	snap.Asset.Sell = sell
+	out := sdktest.Evaluate(t, weathervane.Spec(), set, snap)
+	if out.Order == nil || out.Action != sdk.ActionSell || out.Reasons[0].Code != weathervane.CodeExpiryExit {
+		t.Fatalf("expiry outcome %+v", out)
+	}
+
+	rec := swapRecord(t)
+	d, err := decision.Decode(rec.Decision, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Strategy = decision.Strategy{Name: weathervane.Name, Version: weathervane.Version}
+	d.GrantID, d.AmountIn = out.Order.GrantID, out.Order.AmountIn
+	d.Route = append(append(nvdac.Bytes(), buyPath[20:23]...), usdc.Bytes()...)
+	d.Provider.Name, d.Provider.Model, d.Provider.Answer.Choice = "rules", weathervane.Rulebook, decision.ChoiceSell
+	rec.Decision, err = decision.Encode(d, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Farmhand, rec.Strategy = d.Strategy.Name, audit.Strategy{Name: d.Strategy.Name, Version: d.Strategy.Version}
+	rec.Answer.Provider, rec.Answer.Model, rec.Answer.Choice = d.Provider.Name, d.Provider.Model, decision.ChoiceSell
+	rec.Policy.Route.Path = d.Route
+	rec.ParamsHash = out.SettingsHash
+	rec.SDK = &audit.SDKTick{Outcome: out}
+
+	idx := newFakeIndexer(t)
+	setup := newSetup(t)
+	reporter := setup.mustStart(t, idx.srv.URL)
+	reporter.Enqueue(rec)
+	closeReporter(t, reporter)
+	got, rejects, _ := idx.snapshot()
+	if len(rejects) != 0 {
+		t.Fatalf("reports rejected: %v", rejects)
+	}
+	for _, received := range got {
+		if received.Verified.Report.Kind != report.KindDecision {
+			continue
+		}
+		var signed decisionV2
+		if err := json.Unmarshal(received.Verified.Payload, &signed); err != nil {
+			t.Fatal(err)
+		}
+		if signed.SchemaVersion != "2" || signed.State != "selling" || signed.SettingsHash != out.SettingsHash ||
+			signed.Provider.Name != "rules" || len(signed.Reasons) != 1 ||
+			signed.Reasons[0].Code != string(weathervane.CodeExpiryExit) || received.Verified.Report.GrantID.Cmp(d.GrantID) != 0 {
+			t.Fatalf("signed expiry decision %+v", signed)
+		}
+		for _, field := range signed.Reasons[0].Fields {
+			if field.Key == "at" && field.Kind == "time" && field.Value == strconv.FormatInt(sell.Expiry.Unix(), 10) {
+				return
+			}
+		}
+		t.Fatalf("missing typed expiry: %+v", signed.Reasons[0])
+	}
+	t.Fatalf("no signed expiry decision: %+v", setup.audit.outcomes())
 }

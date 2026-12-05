@@ -1,7 +1,7 @@
 // Package catalog builds the one copy catalog, schemas/reports/catalog.json (PLAN 2.1 rule 3), from the Go journal
 // templates: the SDK's built-in engine and watch templates, the News Gate's, each roster Farmhand's own, the runner's
 // hold lines, and the bring-your-own and plan copy in copy.go. cmd/catalog writes the file and its embedded copy in
-// backend/internal/report, and its -check mode fails when either differs from what Build makes.
+// the reporter and agent, and its -check mode fails when any copy differs from what Build makes.
 //
 // Render turns a v2 report reason into its sentence with the catalog, the way the web app does, so
 // schemas/reports/render-vectors.json is filled from Go and the TypeScript renderer must match it byte for byte.
@@ -84,8 +84,9 @@ var (
 
 // runnerEntries are the shared lines of holds the runner decides on its own checks.
 var runnerEntries = map[string]Entry{
-	CodeRunnerCheck:    entry(GroupReason, "Held. A check before trading did not pass: {check}.", "check", "name"),
-	CodeOperatorGasLow: entry(GroupReason, "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue."),
+	"deadline-exceeds-permit": entry(GroupReason, "Held. The swap deadline is later than the permit expiry."),
+	CodeRunnerCheck:           entry(GroupReason, "Held. A check before trading did not pass: {check}.", "check", "name"),
+	CodeOperatorGasLow:        entry(GroupReason, "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue."),
 }
 
 // simulationEntries are the shared lines of the simulation error codes a decision may carry in simulation.errorCode

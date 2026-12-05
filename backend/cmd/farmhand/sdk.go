@@ -15,9 +15,11 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sources"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/weathervane"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 )
@@ -103,6 +105,14 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 		ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry}
 	fh.Policy = pol.ForStrategy(decision.Strategy{Name: spec.Name, Version: spec.Version}).WithSlippage(eng.MaxSlippageBps())
 	set := eng.Settings()
+	if w, ok := set.Value.(weathervane.Settings); ok && w.ExitBeforeExpiry {
+		receipts, _ := caller.(fills.Receipts)
+		nonces, _ := caller.(fills.Nonces)
+		fh.SDK.Basis = &fills.Reconciler{
+			Vault: cfg.Params.Vault, Asset: stock.Symbol, Operator: common.HexToAddress(fh.Operator),
+			BuyGrant: cfg.Params.GrantIDs.Buy, SellGrant: cfg.Params.GrantIDs.Sell, Receipts: receipts, Nonces: nonces,
+		}
+	}
 	logger.Info("sdk strategy", "strategy", spec.Name, "version", spec.Version, "rulebook", spec.Rulebook,
 		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book), "resetAt", hist.ResetAt,
 		"parked", hist.Parked != nil, "buyReview", eng.HasReviewer())

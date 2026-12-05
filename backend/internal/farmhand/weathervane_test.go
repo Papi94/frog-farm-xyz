@@ -92,6 +92,11 @@ type wxRig struct {
 // so with the trend off the target is 0% and Weathervane exits in steps of the sell grant's per-trade cap.
 func newWxRig(t *testing.T, simOut func(minOut *big.Int) *big.Int) *wxRig {
 	t.Helper()
+	return newWxRigWithExpiry(t, simOut, false)
+}
+
+func newWxRigWithExpiry(t *testing.T, simOut func(minOut *big.Int) *big.Int, expiryExit bool) *wxRig {
+	t.Helper()
 	rig := &wxRig{spent: new(big.Int)}
 	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceHold, 1), okSim)
 	rig.h = h
@@ -164,6 +169,9 @@ func newWxRig(t *testing.T, simOut func(minOut *big.Int) *big.Int) *wxRig {
 		`"stable":"` + strings.ToLower(usdc.Hex()) + `","asset":"` + strings.ToLower(nvdac.Hex()) + `","maDays":50,` +
 		`"hysteresisPct":3,"riskOnSharePct":60,"rebalanceBandPct":10,"lossParkPct":12,"onPark":"hold","resumeNonce":0,` +
 		`"decisionModel":"off","newsGate":"off"}`
+	if expiryExit {
+		settings = strings.Replace(settings, `"schemaVersion":"2"`, `"schemaVersion":"3","exitBeforeExpiry":true`, 1)
+	}
 	hourly, daily := wxCandles(now)
 	last, _ := hourly.Last()
 	withSDK(t, h, weathervane.Spec(), settings,
@@ -304,5 +312,47 @@ func TestWeathervaneSellBelowTheFloorIsNotSent(t *testing.T) {
 	if rec.SDK.Outcome.Action != sdk.ActionSell || rec.Execution == nil || rec.Execution.Status != exec.StatusSimulationFailed ||
 		len(h.chain.Sent) != 0 || len(h.fh.SDK.Book) != 0 {
 		t.Fatalf("execution %+v sent %d", rec.Execution, len(h.chain.Sent))
+	}
+}
+
+func TestWeathervaneExpiryExitUsesChainlinkFloor(t *testing.T) {
+	for _, delta := range []int64{1, -1} {
+		name := "above floor"
+		if delta < 0 {
+			name = "below floor"
+		}
+		t.Run(name, func(t *testing.T) {
+			rig := newWxRigWithExpiry(t, func(minOut *big.Int) *big.Int { return new(big.Int).Add(minOut, big.NewInt(delta)) }, true)
+			rig.spent.SetInt64(wxSellTotal - 3_000_000)
+			rig.snapshot()
+			rec, err := rig.h.fh.Tick(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := rec.SDK.Outcome
+			d, err := decision.Decode(rec.Decision, now)
+			if err != nil || out.Action != sdk.ActionSell || out.Reasons[0].Code != weathervane.CodeExpiryExit ||
+				d.GrantID.Int64() != wxSellGrant || d.AmountIn.Int64() != 3_000_000 || d.MinAmountOut.Int64() != wxFloor(3_000_000) {
+				t.Fatalf("expiry decision %+v, outcome %+v, error %v", d, out, err)
+			}
+			for _, call := range rig.calls {
+				if call[0].Int64() != wxSellGrant || call[1].Int64() != 3_000_000 || call[2].Int64() != wxFloor(3_000_000) {
+					t.Fatalf("execute call %v", call)
+				}
+			}
+			if delta < 0 {
+				if rec.Execution == nil || rec.Execution.Status != exec.StatusSimulationFailed || len(rig.h.chain.Sent) != 0 {
+					t.Fatalf("below-floor execution %+v, sends %d", rec.Execution, len(rig.h.chain.Sent))
+				}
+				return
+			}
+			if rec.Execution == nil || rec.Execution.Status != exec.StatusConfirmed || len(rig.h.chain.Sent) != 1 {
+				t.Fatalf("execution %+v, sends %d", rec.Execution, len(rig.h.chain.Sent))
+			}
+			rec, err = rig.h.fh.Tick(context.Background())
+			if err != nil || rec.Policy == nil || rec.Policy.Kind != decision.KindHold || rec.Execution != nil || len(rig.h.chain.Sent) != 1 {
+				t.Fatalf("repeat tick %+v, sends %d, error %v", rec.Policy, len(rig.h.chain.Sent), err)
+			}
+		})
 	}
 }

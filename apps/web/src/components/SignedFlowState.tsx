@@ -263,6 +263,14 @@ export interface HireWakeupStep {
   status: WakeupStepStatus;
 }
 
+export interface WakeupExecutionSummary {
+  side: "buy" | "sell" | "swap";
+  amountInLabel: string;
+  amountOutLabel: string;
+  txHash: Hex;
+  blockTime?: string | null;
+}
+
 export interface HireWakeupSceneProps {
   config: ChainConfig;
   /** Transaction hash of the confirmed hire or permit transaction. */
@@ -282,6 +290,8 @@ export interface HireWakeupSceneProps {
   latestReport?: ReportPayloadV2 | null;
   /** Typed browser EIP-712 verification result produced by C2's verifier. */
   proof?: ProofResult | null;
+  /** First on-chain swap observed for this newly hired plan (from /heartbeat or /activity). */
+  latestExecution?: WakeupExecutionSummary | null;
   /** Elapsed seconds since confirmation; triggers the calm 90-second fallback at >= 90. */
   elapsedSeconds?: number;
   /** Triggered by the "Check again" button during the 90-second fallback. */
@@ -394,6 +404,7 @@ export function HireWakeupScene({
   liveness = null,
   latestReport = null,
   proof = null,
+  latestExecution = null,
   elapsedSeconds = 0,
   onCheckAgain,
   checking = false,
@@ -410,6 +421,7 @@ export function HireWakeupScene({
   const firstCheckArrived = Boolean(
     onChainConfirmed && settingsBound && latestReport && isProofVerified && hashMatches,
   );
+  const hasOnChainTrade = Boolean(onChainConfirmed && settingsBound && latestExecution);
 
   const steps = deriveHireWakeupSteps({
     kind,
@@ -425,18 +437,21 @@ export function HireWakeupScene({
     onChainStep.status === "done" &&
     settingsStep.status === "done" &&
     firstCheckStep.status !== "done" &&
+    !hasOnChainTrade &&
     elapsedSeconds >= WAKEUP_FALLBACK_SECONDS;
 
   const wakeupState =
     firstCheckStep.status === "done"
       ? "live"
-      : onChainStep.status !== "done"
-        ? "confirming"
-        : settingsStep.status !== "done"
-          ? "binding"
-          : showFallback
-            ? "fallback"
-            : "starting";
+      : hasOnChainTrade
+        ? "traded"
+        : onChainStep.status !== "done"
+          ? "confirming"
+          : settingsStep.status !== "done"
+            ? "binding"
+            : showFallback
+              ? "fallback"
+              : "starting";
 
   const pillClass =
     onChainStep.status === "done" && settingsStep.status === "done"
@@ -446,38 +461,57 @@ export function HireWakeupScene({
   const pillLabel =
     firstCheckStep.status === "done"
       ? "First signed check live"
-      : onChainStep.status !== "done"
-        ? "Confirming on-chain"
-        : settingsStep.status !== "done"
-          ? "Checking signed settings"
-          : "Permissions sealed on-chain";
+      : hasOnChainTrade
+        ? "First trade on-chain"
+        : onChainStep.status !== "done"
+          ? "Confirming on-chain"
+          : settingsStep.status !== "done"
+            ? "Checking signed settings"
+            : "Permissions sealed on-chain";
 
   const heading =
     firstCheckStep.status === "done"
       ? `${displayName} is live`
-      : onChainStep.status !== "done"
-        ? `Hiring ${displayName}`
-        : settingsStep.status !== "done"
-          ? `Checking ${displayName} settings`
-          : `${displayName} is waking up`;
+      : hasOnChainTrade
+        ? `${displayName} made its first trade`
+        : onChainStep.status !== "done"
+          ? `Hiring ${displayName}`
+          : settingsStep.status !== "done"
+            ? `Checking ${displayName} settings`
+            : `${displayName} is waking up`;
 
   const subtitle =
     firstCheckStep.status === "done"
       ? "Your permissions are live on-chain and the first signed check is verified in your browser."
-      : onChainStep.status !== "done"
-        ? "Waiting for your transaction to be recorded on-chain."
-        : settingsStep.status !== "done"
-          ? "Your permissions are recorded on-chain. Checking that your signed settings match the transaction."
-          : "Your permissions are live on-chain. Watching for the first signed check on your plan.";
+      : hasOnChainTrade
+        ? `Your permissions are live on-chain and ${displayName} executed a trade. Still watching for a signed check.`
+        : onChainStep.status !== "done"
+          ? "Waiting for your transaction to be recorded on-chain."
+          : settingsStep.status !== "done"
+            ? "Your permissions are recorded on-chain. Checking that your signed settings match the transaction."
+            : "Your permissions are live on-chain. Watching for the first signed check on your plan.";
 
   const spriteCaption =
     firstCheckStep.status === "done"
       ? "First check verified"
-      : onChainStep.status !== "done"
-        ? "Waiting for confirmation"
-        : settingsStep.status !== "done"
-          ? "Checking signed settings"
-          : "Listening for first check";
+      : hasOnChainTrade
+        ? "First trade on-chain"
+        : onChainStep.status !== "done"
+          ? "Waiting for confirmation"
+          : settingsStep.status !== "done"
+            ? "Checking signed settings"
+            : "Listening for first check";
+
+  const executionHeadline =
+    hasOnChainTrade && latestExecution
+      ? latestExecution.side === "buy"
+        ? `Bought ${latestExecution.amountOutLabel} for ${latestExecution.amountInLabel}`
+        : latestExecution.side === "sell"
+          ? `Sold ${latestExecution.amountInLabel} for ${latestExecution.amountOutLabel}`
+          : `Swapped ${latestExecution.amountInLabel} for ${latestExecution.amountOutLabel}`
+      : null;
+  const executionUrl =
+    hasOnChainTrade && latestExecution ? explorerUrl(config, "tx", latestExecution.txHash) : undefined;
 
   const url = hash ? explorerUrl(config, "tx", hash) : undefined;
 
@@ -567,7 +601,7 @@ export function HireWakeupScene({
         <FarmhandSprite
           farmhand={farmhand}
           kind={kind}
-          state={firstCheckStep.status === "done" ? "waiting" : "checking"}
+          state={hasOnChainTrade && firstCheckStep.status !== "done" ? "acting" : firstCheckStep.status === "done" ? "waiting" : "checking"}
           caption={spriteCaption}
           size="sm"
         />
@@ -587,6 +621,24 @@ export function HireWakeupScene({
           ))}
         </ol>
       </div>
+
+      {executionHeadline && latestExecution && (
+        <Notice kind="success">
+          <div className="vault-dash-notice-row">
+            <p>
+              <strong>{executionHeadline}</strong>
+              {latestExecution.blockTime ? ` at ${formatUtcClock(latestExecution.blockTime)}` : ""}.{" "}
+              {executionUrl ? (
+                <a className="text-link mono" href={executionUrl} target="_blank" rel="noreferrer">
+                  {shortAddress(latestExecution.txHash)} ↗
+                </a>
+              ) : (
+                <span className="mono">{shortAddress(latestExecution.txHash)}</span>
+              )}
+            </p>
+          </div>
+        </Notice>
+      )}
 
       <details className="plan-checks-disclosure">
         <summary>Read the fine print</summary>

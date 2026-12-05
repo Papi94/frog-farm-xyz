@@ -29,13 +29,14 @@ const (
 
 // runnerCodes maps runner check names to the catalog code that says them; any other check is runner-check.
 var runnerCodes = map[string]string{
-	"rate-limit":        string(sdk.CodeWindow),
-	"grant-configured":  string(sdk.CodeNoPermit),
-	"grant-exists":      string(sdk.CodeNoPermit),
-	"grant-not-revoked": string(sdk.CodePermitExpired),
-	"grant-not-expired": string(sdk.CodePermitExpired),
-	"operator-gas-low":  CodeOperatorGasLow,
-	"basis-unverified":  string(sdk.CodeBasisUnverified),
+	"rate-limit":              string(sdk.CodeWindow),
+	"grant-configured":        string(sdk.CodeNoPermit),
+	"grant-exists":            string(sdk.CodeNoPermit),
+	"grant-not-revoked":       string(sdk.CodePermitExpired),
+	"grant-not-expired":       string(sdk.CodePermitExpired),
+	"deadline-exceeds-permit": "deadline-exceeds-permit",
+	"operator-gas-low":        CodeOperatorGasLow,
+	"basis-unverified":        string(sdk.CodeBasisUnverified),
 	// The runner holds a price-check-off swap through a guarded adapter in its production profile before simulating;
 	// the shared simulation line says it.
 	"oracle-check-required": minout.HoldOracleCheckRequired,

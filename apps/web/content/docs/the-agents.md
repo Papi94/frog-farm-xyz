@@ -32,12 +32,12 @@ The News Gate can only hold back a buy. It never starts or forces a buy or sell 
 
 ## Bring your own agent
 
-:::callout soon | Coming soon
-Bring your own agent and the public developer SDK are coming soon.
+:::callout note | Live on Hedera testnet and Base Sepolia
+Bring your own agent is live on Hedera testnet and Base Sepolia with starter templates for OpenCode and Claude Code.
 :::
 
-- **Hosted skill:** Soon you will be able to connect your own coding agent or AI assistant to our hosted skill using a wallet you bring yourself. Frog Farm never creates or holds keys for your wallet. It trades only within your signed permissions and can only suggest other changes for your wallet to approve.
-- **Public SDK:** A developer SDK and starter template are planned in `backend/farmhand/sdk` and `backend/examples/farmhand-template`. Custom strategies will express trade intent only, while the runner enforces permissions, the price check, simulation, and signing.
+- **Hosted skill:** Connect your own coding agent or personal trading script to our hosted skill using a wallet you bring yourself. Frog Farm never creates or holds keys for your wallet. It trades only within your signed permissions and can only suggest other changes for your wallet to approve.
+- **Starter templates:** Ready-to-copy templates for OpenCode, Claude Code, and swappable strategies live in `examples/byo-agents`. Every host starter begins in practice mode and uses only shell environment placeholders for wallet key files.
 
 ## Next step
 

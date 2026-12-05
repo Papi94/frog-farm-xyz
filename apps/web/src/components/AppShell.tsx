@@ -5,32 +5,202 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
-import { chainConfigs, getChainConfig } from "@/config/chains";
+import { chainConfigs, getChainConfig, type ChainConfig } from "@/config/chains";
 import { configWarnings } from "@/config/env";
 import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
+import { dripConfig } from "@/lib/drip";
+import { faucetAddress } from "@/lib/faucet";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
 import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
+import { usePendingRequests } from "./PendingRequestsContext";
 import { SpotArt } from "./SpotArt";
-import { AddressText, Kv, Modal, Notice } from "./ui";
+import { AddressText, Kv, Modal, Notice, Status } from "./ui";
+import { useWalletSessionContext } from "./WalletSessionContext";
+import { WalletSignInControl } from "./WalletSignInControl";
+import type { WalletSessionState } from "@/lib/auth/session";
+import type { RequestsBadgeSummary } from "@/lib/indexer/proposals";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
-const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands"]);
+const ALWAYS_OPEN_ROUTES = new Set([
+  "/",
+  "/farm",
+  "/agents",
+  "/agents/pair",
+  "/agents/templates",
+  "/inbox",
+  "/farmhands",
+  "/configure",
+  "/connect",
+  "/settings",
+  "/faucet",
+]);
+
+/** True when a route stays reachable before connecting a wallet or on undeployed chains. */
+export function isAlwaysOpenRoute(route: string): boolean {
+  return ALWAYS_OPEN_ROUTES.has(normalizeRoutePath(route));
+}
+
+/** Header shortcut to `/faucet`, rendered only on testnets with a configured drip API or faucet contract. */
+export function HeaderTestFundsLink({ config, active }: { config: ChainConfig; active: boolean }) {
+  if (!dripConfig(config) && !faucetAddress(config)) return null;
+  return (
+    <Link
+      href="/faucet"
+      className="game-btn game-btn-parchment game-btn-hud"
+      aria-current={active ? "page" : undefined}
+      title="Get testnet funds to try Frog Farm"
+    >
+      <Icon name="sprout" />
+      <span>Test funds</span>
+    </Link>
+  );
+}
+
+export interface PrimaryNavItem {
+  readonly href: string;
+  readonly label: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly active: boolean;
+  readonly always: boolean;
+}
+
+/** Builds the primary navigation bar items with Agents first across every network state. */
+export function buildPrimaryNavItems(
+  route: string,
+  hasFactory: boolean,
+  activeVault?: `0x${string}`,
+): PrimaryNavItem[] {
+  const isDocsRoute = route === "/docs" || route.startsWith("/docs/");
+  const isAgentsRoute =
+    route === "/agents" ||
+    route.startsWith("/agents/") ||
+    route === "/inbox" ||
+    route === "/farmhands" ||
+    route === "/configure";
+
+  const items: PrimaryNavItem[] = [
+    {
+      href: vaultHref("/agents", activeVault),
+      label: "Agents",
+      title: "Bring your own agent, starter templates, pairing, agent requests, and ready-made agents.",
+      icon: "farmer",
+      active: isAgentsRoute,
+      always: true,
+    },
+    {
+      href: "/",
+      label: "Home",
+      title: "Bring your own agent home, vaults, and balances. Each vault is your own smart contract.",
+      icon: "field",
+      active: route === "/" || route === "/farm",
+      always: true,
+    },
+    {
+      href: vaultHref("/vault", activeVault),
+      label: "Vault",
+      title: "Deposit tokens, check balances, protections, and permissions. Only you can withdraw.",
+      icon: "barn",
+      active: route === "/vault" || route === "/withdraw" || route === "/activity",
+      always: false,
+    },
+    {
+      href: vaultHref("/permissions", activeVault),
+      label: "Permissions",
+      title: "Set per-trade caps, budgets, rate limits, and expiry for your agent.",
+      icon: "permit",
+      active: route === "/permissions" || route === "/revoke",
+      always: false,
+    },
+    {
+      href: "/docs",
+      label: "Docs",
+      title: "Help and plain-English guides to vaults, agents, permissions, and the price check.",
+      icon: "book",
+      active: isDocsRoute,
+      always: true,
+    },
+  ];
+  return items.filter((item) => hasFactory || item.always);
+}
 
 /**
- * Shell clearance contract (P1): keeps the top bar in normal flow so pills never overlap scrolled text,
- * reserves bottom space inside main, and docks the navigation bar sticky below main so bottom cards,
- * warnings, and error messages stay reachable without being covered.
+ * Shell clearance contract (P1 + L3): keeps the top bar and primary navigation in normal flow
+ * directly above main so navigation never floats over tabs, cards, warnings, or error messages
+ * at any viewport height or scroll position.
  */
 export const SHELL_CLEARANCE = {
-  scrollPaddingBottom: "112px",
+  scrollPaddingBottom: "48px",
   hud: { position: "relative" as const },
-  main: { paddingBottom: "40px" },
-  dock: { position: "sticky" as const, bottom: 0, marginTop: "auto" },
+  dock: { position: "relative" as const },
+  main: { paddingBottom: "48px" },
 };
+
+/** Pure Requests badge rendered on the Agents primary navigation slot. */
+export function AgentsRequestsBadge({
+  summary,
+  inboxHref,
+  onNavigate,
+  onOpenSignIn,
+  canPromptSignIn = false,
+}: {
+  summary: RequestsBadgeSummary;
+  inboxHref: string;
+  onNavigate?: () => void;
+  onOpenSignIn?: () => void;
+  canPromptSignIn?: boolean;
+}) {
+  if (summary.kind === "none") return null;
+
+  if (summary.kind === "count") {
+    const noun = summary.count === 1 && !summary.truncated ? "request" : "requests";
+    return (
+      <Link
+        href={inboxHref}
+        onClick={onNavigate}
+        className="ff-nav-requests-badge ff-nav-requests-badge--count"
+        data-requests-badge="count"
+        aria-label={`Requests: ${summary.label} pending`}
+        title={`${summary.label} pending agent ${noun}`}
+      >
+        <span className="ff-nav-requests-word">Requests</span>
+        <span className="ff-nav-requests-num">{summary.label}</span>
+      </Link>
+    );
+  }
+
+  if (canPromptSignIn && onOpenSignIn) {
+    return (
+      <button
+        type="button"
+        onClick={onOpenSignIn}
+        className="ff-nav-requests-badge ff-nav-requests-badge--gated"
+        data-requests-badge="gated"
+        title="Sign in with your wallet to check pending agent requests"
+      >
+        <Icon name="lock" />
+        <span>Sign in to see requests</span>
+      </button>
+    );
+  }
+
+  return (
+    <Link
+      href={inboxHref}
+      onClick={onNavigate}
+      className="ff-nav-requests-badge ff-nav-requests-badge--gated"
+      data-requests-badge="gated"
+      title="Open Agent requests to check sign-in status"
+    >
+      <Icon name="lock" />
+      <span>Sign in to see requests</span>
+    </Link>
+  );
+}
 
 /** Strips trailing slashes (from static export `trailingSlash: true`) while preserving `"/"`. */
 export function normalizeRoutePath(pathname: string | null | undefined): string {
@@ -50,6 +220,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { config, walletChainId, account, pickChain, selectedVault } = useFarm();
   const { isConnected } = useConnection();
   const { list, owned, checkingRemembered } = useFarmVaults();
+  const { summary: requestsSummary } = usePendingRequests();
+  const walletSession = useWalletSessionContext();
   const { mutate: switchChain } = useSwitchChain();
   const shedRef = useRef<HTMLDivElement>(null);
 
@@ -112,48 +284,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
-  const dockItems = [
-    {
-      href: "/",
-      label: "Home",
-      title: "Your vaults and balances. Each vault is your own smart contract.",
-      icon: "field",
-      active: route === "/" || route === "/farm",
-      always: true,
-    },
-    {
-      href: vaultHref("/vault", activeVault),
-      label: "Vault",
-      title: "Deposit tokens, check balances, and manage permissions. Only you can withdraw.",
-      icon: "barn",
-      active: route === "/vault" || route === "/withdraw" || route === "/activity",
-      always: false,
-    },
-    {
-      href: vaultHref("/farmhands", activeVault),
-      label: "Farmhands",
-      title: "Automated trading Farmhands that trade inside your vault permissions.",
-      icon: "farmer",
-      active: route === "/farmhands" || route === "/configure",
-      always: true,
-    },
-    {
-      href: vaultHref("/permissions", activeVault),
-      label: "Permissions",
-      title: "Hire a Farmhand and set per-trade caps, budgets, rate limits, and expiry.",
-      icon: "permit",
-      active: route === "/permissions" || route === "/revoke",
-      always: false,
-    },
-    {
-      href: "/docs",
-      label: "Docs",
-      title: "Help and plain-English guides to vaults, Farmhands, permissions, and the price check.",
-      icon: "book",
-      active: isDocsRoute,
-      always: true,
-    },
-  ].filter((item) => Boolean(config.factory) || item.always);
+  const dockItems = buildPrimaryNavItems(route, Boolean(config.factory), activeVault);
+  const requestsInboxHref = vaultHref("/inbox", activeVault);
+  const canPromptSignInFromNav =
+    walletSession.state.status === "signed-out" ||
+    walletSession.state.status === "other-account" ||
+    walletSession.state.status === "error";
 
   const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
@@ -202,7 +338,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="game-hud-right">
+          <HeaderTestFundsLink config={config} active={route === "/faucet"} />
           <ChainSignpost />
+          <WalletSignInControl />
           <WalletKeyring onOpenConnect={() => setConnectOpen(true)} />
           <button
             type="button"
@@ -217,77 +355,51 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
-      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1} style={SHELL_CLEARANCE.main}>
-        {(configWarnings.length > 0 || (config.factory && account && walletChainId !== undefined && walletChainId !== config.id)) && (
-          <div className="game-alerts">
-            {configWarnings.length > 0 && (
-              <Notice kind="warning">
-                <strong>Configuration.</strong> {configWarnings.join(" ")}
-              </Notice>
-            )}
-            {config.factory && account && walletChainId !== undefined && walletChainId !== config.id && (
-              <Notice kind="info">
-                <div className="game-alert-row">
-                  <span>Your wallet is on another network. Switch it to {config.name} before signing.</span>
-                  <button
-                    type="button"
-                    className="game-btn game-btn-wood game-btn-sm"
-                    onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
-                  >
-                    Switch wallet to {config.name}
-                  </button>
-                </div>
-              </Notice>
-            )}
-          </div>
-        )}
-
-        <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
-          {showScreen ? (
-            <Suspense fallback={<p className="muted">Loading Frog Farm…</p>}>{children}</Suspense>
-          ) : (
-            <section className="game-undeployed-gate" aria-labelledby="undeployed-title">
-              <SpotArt asset={art.fieldRest} className="game-undeployed-art" />
-              <h1 id="undeployed-title">Not deployed on {config.name} yet</h1>
-              <p className="muted">
-                Frog Farm is not live on {config.name} yet. Switch to a live testnet to create a vault and try real on-chain permissions.
-              </p>
-              <div className="game-inline-switches">
-                {liveChains.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className="game-btn game-btn-gold"
-                    onClick={() => switchToChain(c.id)}
-                  >
-                    Use {c.name}
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      </main>
-
-      {/* Bottom carved-timber Farm Dock pinned sticky below main so it clears bottom content */}
+      {/* Primary carved-timber navigation in normal flow directly below the top HUD so it never overlaps page content */}
       <nav className="game-dock-wrap" aria-label="Primary navigation" style={SHELL_CLEARANCE.dock}>
-        <div className="game-dock">
-          {dockItems.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              onClick={closeShed}
-              title={item.title}
-              className={`game-dock-item ${item.active ? "is-active" : ""}`}
-              aria-current={item.active ? "page" : undefined}
-            >
-              <span className="game-dock-icon" aria-hidden="true">
-                <Icon name={item.icon} />
-              </span>
-              <span className="game-dock-label">{item.label}</span>
-            </Link>
-          ))}
+        <div className={`game-dock${requestsSummary.kind === "sign-in-required" ? " has-gated-requests" : ""}`}>
+          {dockItems.map((item) =>
+            item.label === "Agents" ? (
+              <div key={item.label} className="game-dock-agents-slot">
+                <Link
+                  href={item.href}
+                  onClick={closeShed}
+                  title={item.title}
+                  className={`game-dock-item ${item.active ? "is-active" : ""}`}
+                  aria-current={item.active ? "page" : undefined}
+                >
+                  <span className="game-dock-icon" aria-hidden="true">
+                    <Icon name={item.icon} />
+                  </span>
+                  <span className="game-dock-label">{item.label}</span>
+                </Link>
+                <AgentsRequestsBadge
+                  summary={requestsSummary}
+                  inboxHref={requestsInboxHref}
+                  onNavigate={closeShed}
+                  canPromptSignIn={canPromptSignInFromNav}
+                  onOpenSignIn={() => {
+                    closeShed();
+                    walletSession.openModal();
+                  }}
+                />
+              </div>
+            ) : (
+              <Link
+                key={item.label}
+                href={item.href}
+                onClick={closeShed}
+                title={item.title}
+                className={`game-dock-item ${item.active ? "is-active" : ""}`}
+                aria-current={item.active ? "page" : undefined}
+              >
+                <span className="game-dock-icon" aria-hidden="true">
+                  <Icon name={item.icon} />
+                </span>
+                <span className="game-dock-label">{item.label}</span>
+              </Link>
+            ),
+          )}
 
           <div className="game-shed-anchor" ref={shedRef}>
             <button
@@ -382,6 +494,59 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </nav>
 
+      {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
+      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1} style={SHELL_CLEARANCE.main}>
+        {(configWarnings.length > 0 || (config.factory && account && walletChainId !== undefined && walletChainId !== config.id)) && (
+          <div className="game-alerts">
+            {configWarnings.length > 0 && (
+              <Notice kind="warning">
+                <strong>Configuration.</strong> {configWarnings.join(" ")}
+              </Notice>
+            )}
+            {config.factory && account && walletChainId !== undefined && walletChainId !== config.id && (
+              <Notice kind="info">
+                <div className="game-alert-row">
+                  <span>Your wallet is on another network. Switch it to {config.name} before signing.</span>
+                  <button
+                    type="button"
+                    className="game-btn game-btn-wood game-btn-sm"
+                    onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
+                  >
+                    Switch wallet to {config.name}
+                  </button>
+                </div>
+              </Notice>
+            )}
+          </div>
+        )}
+
+        <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
+          {showScreen ? (
+            <Suspense fallback={<p className="muted">Loading Frog Farm…</p>}>{children}</Suspense>
+          ) : (
+            <section className="game-undeployed-gate" aria-labelledby="undeployed-title">
+              <SpotArt asset={art.fieldRest} className="game-undeployed-art" />
+              <h1 id="undeployed-title">Not deployed on {config.name} yet</h1>
+              <p className="muted">
+                Frog Farm is not live on {config.name} yet. Switch to a live testnet to create a vault and try real on-chain permissions.
+              </p>
+              <div className="game-inline-switches">
+                {liveChains.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="game-btn game-btn-gold"
+                    onClick={() => switchToChain(c.id)}
+                  >
+                    Use {c.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </main>
+
       {search && <ScreenSearch onClose={closeSearch} />}
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
       {boundary && <FenceRulesModal onClose={() => setBoundary(false)} />}
@@ -420,12 +585,107 @@ function ChainSignpost() {
   );
 }
 
+/** Session section inside the wallet modal, handling signed-in, other-account, signing-in, signed-out, and error states explicitly. */
+export function WalletDialogSessionSection({
+  state,
+  onOpenSignIn,
+  onSignOut,
+}: {
+  state: WalletSessionState;
+  onOpenSignIn: () => void;
+  onSignOut: (everywhere?: boolean) => void;
+}) {
+  if (
+    state.status === "unavailable" ||
+    state.status === "disconnected" ||
+    state.status === "checking"
+  ) {
+    return null;
+  }
+
+  const badge =
+    state.status === "signed-in"
+      ? ({ label: "Signed in", kind: "success" } as const)
+      : state.status === "other-account"
+        ? ({ label: "Different wallet", kind: "warning" } as const)
+        : state.status === "signing-in"
+          ? ({ label: "Signing in…", kind: "info" } as const)
+          : ({ label: "Signed out", kind: "neutral" } as const);
+
+  return (
+    <div className="ff-signin-wallet-section">
+      <div className="ff-signin-wallet-head">
+        <strong>Private agent details</strong>
+        <Status label={badge.label} kind={badge.kind} />
+      </div>
+
+      {state.status === "signed-in" ? (
+        <div className="actions">
+          <button
+            type="button"
+            className="game-btn game-btn-wood game-btn-sm"
+            onClick={() => onSignOut(false)}
+          >
+            Sign out
+          </button>
+          <button
+            type="button"
+            className="game-btn game-btn-parchment game-btn-sm"
+            onClick={() => onSignOut(true)}
+          >
+            Sign out everywhere
+          </button>
+        </div>
+      ) : state.status === "other-account" ? (
+        <>
+          <p className="small muted">
+            Currently signed in as <span className="mono">{shortAddress(state.address)}</span>. Sign in with the connected wallet to view its private details.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              onClick={onOpenSignIn}
+            >
+              <Icon name="lock" /> Switch sign-in
+            </button>
+          </div>
+        </>
+      ) : state.status === "signing-in" ? (
+        <div className="actions">
+          <button
+            type="button"
+            className="game-btn game-btn-gold game-btn-sm"
+            disabled
+          >
+            <Icon name="lock" /> Signing in…
+          </button>
+        </div>
+      ) : (
+        <>
+          {state.status === "error" && <p className="small muted">{state.message}</p>}
+          <div className="actions">
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              onClick={onOpenSignIn}
+            >
+              <Icon name="lock" /> Sign in
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
   const { account, config } = useFarm();
   const { chainId } = useConnection();
   const walletConfig = getChainConfig(chainId);
   const { mutate: disconnect } = useDisconnect();
   const { mutate: switchChain } = useSwitchChain();
+  const walletSession = useWalletSessionContext();
   const [open, setOpen] = useState(false);
 
   if (!account) {
@@ -474,6 +734,16 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
               ["Connection", "Browser wallet"],
             ]}
           />
+          <WalletDialogSessionSection
+            state={walletSession.state}
+            onOpenSignIn={() => {
+              setOpen(false);
+              walletSession.openModal();
+            }}
+            onSignOut={(everywhere = false) => {
+              void walletSession.signOut(everywhere).catch(() => {});
+            }}
+          />
           {config.factory && chainId !== config.id && (
             <button
               type="button"
@@ -513,7 +783,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
           ref={input}
           type="search"
           id="ff-command-input"
-          placeholder="Search vault, deposit, withdraw, Farmhands, permissions, activity…"
+          placeholder="Search agents, templates, pair, vault, permissions, protections, withdraw…"
           autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -526,7 +796,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
         />
       </div>
       <nav className="pf-command-results" aria-label="Matching screens">
-        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “vault”, “permissions”, “Farmhands”, or “withdraw”.</p>}
+        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “agents”, “templates”, “vault”, “permissions”, or “withdraw”.</p>}
         {results.map((s) => (
           <Link key={s.path} className="pf-command-result" href={s.path} onClick={onClose}>
             <Icon name={s.icon} />
