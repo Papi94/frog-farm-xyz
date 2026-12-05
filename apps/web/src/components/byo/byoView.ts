@@ -9,6 +9,7 @@ import {
 } from "@/components/plan";
 import { durationLabel, type StatusKind } from "@/components/ui";
 import { getChainConfig } from "@/config/chains";
+import { BYO_RELEASE_SIGNED, REPO_URL } from "@/config/repo";
 import {
   parseProposalPayload,
   type GrantFields,
@@ -42,6 +43,10 @@ export const BYO_NO_LIABILITY_PARTS = {
 } as const;
 
 export const BYO_NO_LIABILITY_NOTICE = `${BYO_NO_LIABILITY_PARTS.custody} ${BYO_NO_LIABILITY_PARTS.liability} ${BYO_NO_LIABILITY_PARTS.action}`;
+
+/** Concise two-line responsibility summary shown before signing at pairing, paired with an expandable full notice. */
+export const BYO_NO_LIABILITY_SUMMARY =
+  "Your agent wallet is yours to create and secure. Frog Farm accepts no liability for losses caused by a wallet, key, signer, or agent you bring.";
 
 export const BYO_WORST_CASE_LINE =
   "Worst case through these limits is your total budget times the combined spread, plus any drop in what it buys, plus gas you send to the agent.";
@@ -689,20 +694,28 @@ export interface ManifestChainStatus {
   note: string;
 }
 
-export function readManifestNetworks(): ManifestChainStatus[] {
+export function readManifestNetworks(signed: boolean = BYO_RELEASE_SIGNED): ManifestChainStatus[] {
   const chains = Object.values(manifest.chains);
   const order = [296, 84532, 8453, 295];
   const sorted = [...chains].sort((a, b) => order.indexOf(a.chainId) - order.indexOf(b.chainId));
   return sorted.map((entry) => {
     const displayName = getChainConfig(entry.chainId)?.name ?? entry.name;
     if (entry.status === "live") {
-      return {
-        chainId: entry.chainId,
-        name: displayName,
-        statusLabel: "Live now",
-        statusKind: "success",
-        note: "Pairing, trading, and signed check-ins active on testnet.",
-      };
+      return signed
+        ? {
+            chainId: entry.chainId,
+            name: displayName,
+            statusLabel: "Live now",
+            statusKind: "success",
+            note: "Pairing, trading, and signed check-ins active on testnet.",
+          }
+        : {
+            chainId: entry.chainId,
+            name: displayName,
+            statusLabel: "Practice live",
+            statusKind: "info",
+            note: "Pairing and practice live on testnet. Live trading opens with the signed release.",
+          };
     }
     if (entry.status === "live-limited") {
       return {
@@ -743,8 +756,17 @@ export function formatByoBuildCommand(
   return buildTemplate.replace(/\s*GOOS=<os>\s+GOARCH=<arch>\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 
+/** Release key fingerprint from the served manifest, or null unless the release is signed. */
+function readReleaseKeyFingerprint(): string | null {
+  if (!BYO_RELEASE_SIGNED) return null;
+  const releaseKey = (manifest as { releaseKey?: { fingerprint?: unknown } | null }).releaseKey;
+  const fingerprint = typeof releaseKey?.fingerprint === "string" ? releaseKey.fingerprint.trim() : "";
+  return fingerprint.length > 0 ? fingerprint : null;
+}
+
 export function readManifestMeta() {
   return {
+    releaseKeyFingerprint: readReleaseKeyFingerprint(),
     releaseVersion: manifest.releaseVersion,
     binaryName: manifest.binary.name,
     buildCommand: formatByoBuildCommand(manifest.binary.source.build),
@@ -753,6 +775,8 @@ export function readManifestMeta() {
     skillSha256: manifest.skill.files["SKILL.md"],
     agentsSha256: manifest.skill.files["AGENTS.md"],
     signatureStatus: manifest.signatureStatus,
+    isSignedRelease: BYO_RELEASE_SIGNED,
+    repositoryUrl: REPO_URL,
   };
 }
 

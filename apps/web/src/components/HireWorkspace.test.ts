@@ -594,7 +594,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const customHtml = renderToStaticMarkup(createElement(HireWorkspace, makeProps(customDraft)));
     const customText = stripTags(customHtml);
     expect(customText).toContain("Bring your own agent");
-    expect(customText).toContain("Pair your agent");
+    expect(customText).toContain("Paste one prompt");
     expect(customText).toContain("Your own agent · Not run by Frog Farm");
 
     const tdDraft = createInitialHireDraft({

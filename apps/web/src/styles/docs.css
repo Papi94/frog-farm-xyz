@@ -778,6 +778,7 @@ a.docs-map-row:hover {
 
 .docs-list li {
   margin: 0;
+  min-width: 0;
 }
 
 .docs-list li::marker {
@@ -792,6 +793,7 @@ a.docs-map-row:hover {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
   text-decoration-color: #7c9e5d;
+  overflow-wrap: anywhere;
 }
 
 .docs-link:hover {
