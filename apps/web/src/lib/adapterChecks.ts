@@ -1,4 +1,5 @@
 import {
+  getAddress,
   hexToBytes,
   isAddress,
   keccak256,
@@ -43,7 +44,13 @@ export interface AdapterCheckReport {
   liveCodehash?: Hex;
   checks: AdapterCheck[];
   tier: AdapterTier;
+  /** Listed as reviewed (tier 0) in the signed manifest for this chain. Listing alone never makes it Reviewed. */
   inManifest: boolean;
+  /**
+   * Where the reviewed codehash came from when the tier is reviewed: the manifest's pinned hash, else the codehash the
+   * indexer recorded when the owner enabled it. Undefined when no baseline exists, so the adapter is checked like any other.
+   */
+  reviewedBaseline?: "manifest" | "indexer";
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -112,35 +119,35 @@ function bytesOf(code: Hex | Uint8Array): Uint8Array {
   return typeof code === "string" ? hexToBytes(code) : code;
 }
 
-/**
- * Removes the trailing Solidity or Vyper CBOR metadata. Its hash bytes are data, not code, and could read as 0xff or
- * 0xf4. The last two bytes give the CBOR length; the section must start with a CBOR map header.
- */
-export function stripMetadata(code: Uint8Array): Uint8Array {
-  if (code.length < 2) return code;
-  const length = (code[code.length - 2]! << 8) | code[code.length - 1]!;
-  const start = code.length - 2 - length;
-  if (length === 0 || start < 0) return code;
-  const head = code[start]!;
-  // CBOR map with 1 to 7 entries (0xa1 to 0xa7), as solc and vyper emit.
-  if (head < 0xa1 || head > 0xa7) return code;
-  return code.subarray(0, start);
-}
-
 export interface OpcodeScan {
-  /** DELEGATECALL, CALLCODE and SELFDESTRUCT opcodes outside PUSH data, with their byte offsets. */
+  /** DELEGATECALL, CALLCODE and SELFDESTRUCT opcodes that execution could reach, with their byte offsets. */
   forbidden: { opcode: number; name: string; offset: number }[];
   /** 4-byte values pushed and then compared with EQ, which is how Solidity and Vyper dispatchers match selectors. */
   selectors: Set<Hex>;
 }
 
-/** Walks the runtime code opcode by opcode, skipping PUSH data so constants never count as opcodes. */
+const JUMPDEST = 0x5b;
+/** Opcodes after which execution never falls through to the next byte. */
+const TERMINATORS = new Set([0x00, 0x56, 0xf3, 0xfd, 0xfe, 0xff]);
+
+/**
+ * Walks the whole runtime code instruction by instruction, skipping PUSH data exactly as the EVM's JUMPDEST analysis
+ * does. Nothing is stripped on the code's own say-so, such as a trailing metadata length the author controls.
+ *
+ * A forbidden opcode counts when execution could reach it. That is a sound over-approximation: execution starts at
+ * byte 0, any valid JUMPDEST may be a jump target, and only STOP, JUMP, RETURN, REVERT, INVALID and SELFDESTRUCT end a
+ * straight run. Unknown opcodes never end a run. So bytes after a terminator with no JUMPDEST before them, such as
+ * solc's CBOR metadata after INVALID, cannot execute, while a fake metadata section that holds a JUMPDEST is scanned
+ * like any other code. A rare real hash that happens to hold a JUMPDEST reads as Blocked, never as a pass.
+ */
 export function scanOpcodes(code: Hex | Uint8Array): OpcodeScan {
-  const bytes = stripMetadata(bytesOf(code));
+  const bytes = bytesOf(code);
   const forbidden: OpcodeScan["forbidden"] = [];
   const selectors = new Set<Hex>();
+  let reachable = true;
   for (let i = 0; i < bytes.length; i++) {
     const op = bytes[i]!;
+    if (op === JUMPDEST) reachable = true;
     if (op >= PUSH1 && op <= PUSH32) {
       const size = op - PUSH1 + 1;
       // The optimizer pushes a selector with leading zero bytes in fewer bytes, so accept PUSH1 to PUSH4.
@@ -148,14 +155,15 @@ export function scanOpcodes(code: Hex | Uint8Array): OpcodeScan {
       const compared = next === EQ || (next !== undefined && next >= DUP1 && next <= DUP16 && bytes[i + size + 2] === EQ);
       if (size <= 4 && compared) {
         let value = 0;
-        for (let j = 1; j <= size; j++) value = value * 256 + bytes[i + j]!;
+        for (let j = 1; j <= size; j++) value = value * 256 + (bytes[i + j] ?? 0);
         selectors.add(`0x${value.toString(16).padStart(8, "0")}` as Hex);
       }
       i += size;
       continue;
     }
     const name = FORBIDDEN_OPCODES[op];
-    if (name) forbidden.push({ opcode: op, name, offset: i });
+    if (name && reachable) forbidden.push({ opcode: op, name, offset: i });
+    if (TERMINATORS.has(op)) reachable = false;
   }
   return { forbidden, selectors };
 }
@@ -188,22 +196,26 @@ export type SourcifyLookup =
   | { status: "none" }
   | { status: "unavailable" };
 
-export function sourcifyLink(chainId: number, adapter: Address): string {
-  return `${SOURCIFY_REPO}/${chainId}/${adapter}`;
+/** Sourcify's repository page for the match it reported: full_match or partial_match. */
+export function sourcifyLink(chainId: number, adapter: Address, match: "full" | "partial"): string {
+  return `${SOURCIFY_REPO}/contracts/${match}_match/${chainId}/${getAddress(adapter)}/`;
 }
 
 /** Check b: the source is verified on Sourcify, as a full or partial match. */
 export function checkSource(lookup: SourcifyLookup, chainId: number, adapter: Address): AdapterCheck {
-  const base = { id: "source", label: "Source is public", link: sourcifyLink(chainId, adapter) } as const;
+  const base = { id: "source", label: "Source is public" } as const;
   switch (lookup.status) {
     case "full":
-      return { ...base, status: "pass", reason: "Sourcify has the full source, matched to this code." };
+      return { ...base, status: "pass", link: sourcifyLink(chainId, adapter, "full"), reason: "Sourcify has the full source, matched to this code." };
     case "partial":
-      return { ...base, status: "pass", reason: "Sourcify has the source, matched to this code apart from its metadata." };
+      return {
+        ...base, status: "pass", link: sourcifyLink(chainId, adapter, "partial"),
+        reason: "Sourcify has the source, matched to this code apart from its metadata.",
+      };
     case "none":
-      return { id: "source", label: base.label, status: "fail", reason: "Sourcify has no verified source for this address." };
+      return { ...base, status: "fail", reason: "Sourcify has no verified source for this address." };
     case "unavailable":
-      return { id: "source", label: base.label, status: "not-run", reason: "Could not reach Sourcify. Try again in a moment." };
+      return { ...base, status: "not-run", reason: "Could not get a clear answer from Sourcify. Try again in a moment." };
   }
 }
 
@@ -285,21 +297,31 @@ export function checkTradeTest(chainId: number): AdapterCheck {
 }
 
 /** Whether the signed manifest lists this adapter as reviewed by Frog Farm on this chain. */
-export function inSignedManifest(chainId: number, adapter: Address): boolean {
+/** The signed manifest's reviewed (tier 0) entry for this adapter, with its pinned codehash when it records one. */
+export function manifestEntry(chainId: number, adapter: Address): { codehash?: Hex } | undefined {
   const chain = manifest.chains[String(chainId) as keyof typeof manifest.chains];
-  if (!chain || !("adapters" in chain)) return false;
-  return chain.adapters.some((item) => item.tier === 0 && same(item.address, adapter));
+  if (!chain || !("adapters" in chain)) return undefined;
+  const entry = chain.adapters.find((item) => item.tier === 0 && same(item.address, adapter));
+  if (!entry) return undefined;
+  const pinned = (entry as { codehash?: unknown }).codehash;
+  return { codehash: typeof pinned === "string" && /^0x[0-9a-f]{64}$/.test(pinned) ? (pinned as Hex) : undefined };
+}
+
+export function inSignedManifest(chainId: number, adapter: Address): boolean {
+  return manifestEntry(chainId, adapter) !== undefined;
 }
 
 const GATING: readonly AdapterCheckId[] = ["code", "source", "proxy", "owner-functions", "swap-selector"];
 
 /**
- * The tier follows from the checks. A manifest adapter still needs its code to match; the other checks are shown for
- * reference because Frog Farm reviewed it by hand. Check f never counts.
+ * The tier follows from the checks. Reviewed needs all three: a tier 0 manifest entry, live code equal to a trusted
+ * reviewed baseline (`reviewedCodeMatches`), and checks a and c passing, so a changed or proxied implementation at a
+ * manifest address is never shown as reviewed. Without that, the adapter is gated on checks a to e like any other.
+ * Check f never counts.
  */
-export function adapterTier(checks: readonly AdapterCheck[], inManifest: boolean): AdapterTier {
-  const code = checks.find((check) => check.id === "code");
-  if (inManifest) return code?.status === "pass" ? "reviewed" : code?.status === "fail" ? "blocked" : "incomplete";
+export function adapterTier(checks: readonly AdapterCheck[], reviewedCodeMatches: boolean): AdapterTier {
+  const status = (id: AdapterCheckId) => checks.find((check) => check.id === id)?.status;
+  if (reviewedCodeMatches && status("code") === "pass" && status("proxy") === "pass") return "reviewed";
   const gating = GATING.map((id) => checks.find((check) => check.id === id));
   if (gating.some((check) => check?.status === "fail")) return "blocked";
   if (gating.every((check) => check?.status === "pass")) return "checks-passed";
@@ -335,14 +357,21 @@ export async function lookupSourcify(
     if (!response.ok) return { status: "unavailable" };
     const text = await response.text();
     if (text.length > SOURCIFY_MAX_BYTES) return { status: "unavailable" };
-    const body = JSON.parse(text) as { match?: unknown; runtimeMatch?: unknown; address?: unknown; chainId?: unknown; abi?: unknown };
-    if (typeof body.address === "string" && !same(body.address, adapter)) return { status: "unavailable" };
-    if (body.chainId !== undefined && String(body.chainId) !== String(chainId)) return { status: "unavailable" };
-    const abi = Array.isArray(body.abi) ? (body.abi as unknown[]) : undefined;
-    const match = body.runtimeMatch ?? body.match;
-    if (match === "exact_match" || match === "perfect") return { status: "full", abi };
-    if (match === "match" || match === "partial") return { status: "partial", abi };
-    return { status: "none" };
+    const body: unknown = JSON.parse(text);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { status: "unavailable" };
+    const { match, runtimeMatch, address, chainId: bodyChain, abi: rawAbi } = body as Record<string, unknown>;
+    // The reply must name exactly the contract asked about; anything else is no answer at all.
+    if (typeof address !== "string" || !isAddress(address, { strict: false }) || !same(address, adapter)) return { status: "unavailable" };
+    if ((typeof bodyChain !== "string" && typeof bodyChain !== "number") || String(bodyChain) !== String(chainId)) {
+      return { status: "unavailable" };
+    }
+    const abi = Array.isArray(rawAbi) ? (rawAbi as unknown[]) : undefined;
+    const known = (value: unknown) => value === null || value === "exact_match" || value === "match";
+    if (!known(match) || (runtimeMatch !== undefined && !known(runtimeMatch))) return { status: "unavailable" };
+    const result = runtimeMatch === undefined ? match : runtimeMatch;
+    if (result === "exact_match") return { status: "full", abi };
+    if (result === "match") return { status: "partial", abi };
+    return match === null ? { status: "none" } : { status: "unavailable" };
   } catch {
     if (options.signal?.aborted) throw options.signal.reason;
     return { status: "unavailable" };
@@ -354,6 +383,11 @@ export interface RunAdapterChecksInput {
   chainId: number;
   adapter: Address;
   codehash: Hex;
+  /**
+   * The codehash the indexer recorded when the owner enabled this adapter, if any. A manifest adapter with no pinned
+   * codehash is Reviewed only when its live code equals this baseline.
+   */
+  baselineCodehash?: Hex;
   blockNumber?: bigint;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
@@ -382,14 +416,21 @@ export async function runAdapterChecks(input: RunAdapterChecksInput): Promise<Ad
     checkSwapSelector(code),
     checkTradeTest(chainId),
   ];
-  const inManifest = inSignedManifest(chainId, adapter);
+  const entry = manifestEntry(chainId, adapter);
+  const liveCodehash = code && code !== "0x" ? keccak256(code) : undefined;
+  const reviewedBaseline = !entry ? undefined : entry.codehash ? "manifest" as const
+    : input.baselineCodehash ? "indexer" as const : undefined;
+  const baseline = entry?.codehash ?? input.baselineCodehash;
+  const reviewedCodeMatches = Boolean(entry && baseline && liveCodehash && baseline === liveCodehash);
+  const tier = adapterTier(checks, reviewedCodeMatches);
   return {
     adapter,
     chainId,
-    liveCodehash: code && code !== "0x" ? keccak256(code) : undefined,
+    liveCodehash,
     checks,
-    tier: adapterTier(checks, inManifest),
-    inManifest,
+    tier,
+    inManifest: entry !== undefined,
+    reviewedBaseline: tier === "reviewed" ? reviewedBaseline : undefined,
   };
 }
 

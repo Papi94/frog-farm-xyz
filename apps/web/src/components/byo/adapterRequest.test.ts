@@ -1,4 +1,5 @@
 import { createElement } from "react";
+import { getAddress } from "viem";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import adapterProposals from "../../../../../schemas/examples/indexer/proposals.v1/valid/adapter-enable.json";
@@ -44,7 +45,7 @@ describe("adapter request card", () => {
     expect(html).toContain("USDC");
     expect(html).toContain("WETH");
     expect(html).toContain(`https://sepolia.basescan.org/address/${FIXTURE_ADAPTER}`);
-    expect(html).toContain(`https://repo.sourcify.dev/84532/${FIXTURE_ADAPTER}`);
+    expect(html).toContain(`https://repo.sourcify.dev/contracts/full_match/84532/${getAddress(FIXTURE_ADAPTER)}/`);
     for (const label of ["Code matches", "Source is public", "Not a proxy", "No owner controls", "Has the swap function", "Trade test"]) {
       expect(html).toContain(label);
     }
@@ -195,6 +196,28 @@ describe("enabled adapters section", () => {
     expect(html).toContain(`0x${"cd".repeat(32)}`);
     expect(html.match(/Disable adapter/g)).toHaveLength(2);
     expect(button(html, "Disable adapter")).not.toContain("disabled");
+  });
+
+  it("never says no adapters are on when the scan is partial", () => {
+    const partial = renderToStaticMarkup(
+      createElement(EnabledAdaptersSection, { config: sepolia, rows: [], partial: true, canDisable: true, onDisable: noop }),
+    );
+    expect(partial).not.toContain("No adapters are on for this vault.");
+    expect(partial).toContain("No adapters found in recent blocks. The scan is partial, so check again later.");
+    const complete = renderToStaticMarkup(
+      createElement(EnabledAdaptersSection, { config: sepolia, rows: [], partial: false, canDisable: true, onDisable: noop }),
+    );
+    expect(complete).toContain("No adapters are on for this vault.");
+  });
+
+  it("shows a failed row check with a retry, never a permanent Checking", () => {
+    const failed: EnabledAdapterRow = { adapter: { ...changed.adapter, watch: "ok", recordedCodehash: undefined }, tier: undefined, checkFailed: true };
+    const html = renderToStaticMarkup(
+      createElement(EnabledAdaptersSection, { config: sepolia, rows: [failed], canDisable: true, onDisable: noop, onRetryChecks: noop }),
+    );
+    expect(html).toContain("Checks failed to load");
+    expect(html).not.toContain(">Checking<");
+    expect(button(html, "Retry checks")).toBeDefined();
   });
 
   it("omits the changed flag when the indexer does not report it, and disables the button for non-owners", () => {

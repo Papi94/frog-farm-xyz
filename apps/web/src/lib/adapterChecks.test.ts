@@ -1,4 +1,4 @@
-import { concatHex, keccak256, toFunctionSelector, type Address, type Hex } from "viem";
+import { concatHex, getAddress, keccak256, toFunctionSelector, type Address, type Hex } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import {
   adapterTier,
@@ -14,7 +14,6 @@ import {
   PROXY_SLOTS,
   runAdapterChecks,
   scanOpcodes,
-  stripMetadata,
   SWAP_SELECTOR,
   unreviewedAllowed,
   type AdapterCheck,
@@ -61,11 +60,24 @@ describe("bytecode scan", () => {
     expect(checkProxy(CLEAN, NO_SLOTS).status).toBe("pass");
   });
 
-  it("strips CBOR metadata, whose hash bytes would otherwise read as SELFDESTRUCT", () => {
-    const bytes = Uint8Array.from(Buffer.from(CLEAN.slice(2), "hex"));
-    expect(stripMetadata(bytes).length).toBe(bytes.length - (METADATA.length - 2) / 2);
-    const withoutStripping = concatHex([dispatcher(SWAP_SELECTOR), METADATA_BODY]);
-    expect(scanOpcodes(withoutStripping).forbidden.length).toBeGreaterThan(0);
+  it("scans the whole code, but metadata after INVALID with no JUMPDEST cannot execute", () => {
+    // CLEAN ends 00 fe <solc-style CBOR with 0xff, 0xf4 and 0xf2 in its hash>.
+    expect(scanOpcodes(CLEAN).forbidden).toEqual([]);
+    // The same bytes reached by falling through, with no terminator before them, are flagged.
+    const fallthrough = concatHex(["0x600035", METADATA_BODY]);
+    expect(scanOpcodes(fallthrough).forbidden.length).toBeGreaterThan(0);
+  });
+
+  it("is not fooled by a fake metadata suffix that hides a reachable DELEGATECALL", () => {
+    // A well-formed-looking CBOR map whose byte string holds JUMPDEST then DELEGATECALL. The trailing length points at
+    // the 0xa2 map header, which a strip-by-length scanner would have trusted.
+    const body = concatHex(["0xa2", "0x6469706673", "0x5822", "0x1220", "0x5bf4", `0x${"00".repeat(30)}` as Hex, "0x64736f6c6343", "0x00081c"]);
+    const fake = concatHex([dispatcher(SWAP_SELECTOR), "0x00fe", body, `0x${((body.length - 2) / 2).toString(16).padStart(4, "0")}` as Hex]);
+    const scan = scanOpcodes(fake);
+    expect(scan.forbidden.map((f) => f.name)).toContain("DELEGATECALL");
+    const check = checkProxy(fake, NO_SLOTS);
+    expect(check.status).toBe("fail");
+    expect(check.reason).toContain("DELEGATECALL");
   });
 
   it("finds DELEGATECALL, CALLCODE and SELFDESTRUCT outside PUSH data", () => {
@@ -125,19 +137,34 @@ describe("check b: Sourcify", () => {
     const partial = async () => json(200, { match: "match", chainId: "84532", address: ADAPTER });
     expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: partial })).status).toBe("partial");
     expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: async () => json(404, {}) })).status).toBe("none");
+    const unmatched = async () => json(200, { match: null, runtimeMatch: null, chainId: "84532", address: ADAPTER });
+    expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: unmatched })).status).toBe("none");
   });
 
   it("never passes on an outage or a reply for another address", async () => {
     expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: async () => json(500, {}) })).status).toBe("unavailable");
     expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: async () => { throw new TypeError("offline"); } })).status).toBe("unavailable");
-    const other = async () => json(200, { match: "exact_match", address: "0x0000000000000000000000000000000000000001" });
+    const other = async () => json(200, { match: "exact_match", chainId: "84532", address: "0x0000000000000000000000000000000000000001" });
     expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: other })).status).toBe("unavailable");
+  });
+
+  it.each([
+    ["no address", { match: "exact_match", chainId: "84532" }],
+    ["no chainId", { match: "exact_match", address: ADAPTER }],
+    ["another chain", { match: "exact_match", chainId: "1", address: ADAPTER }],
+    ["an unknown match value", { match: "perfect", chainId: "84532", address: ADAPTER }],
+    ["an unknown runtime match", { match: "exact_match", runtimeMatch: "maybe", chainId: "84532", address: ADAPTER }],
+    ["a non-object body", ["exact_match"]],
+    ["a null body", null],
+  ])("treats a 200 with %s as not run, never a pass or a fail", async (_, body) => {
+    expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: async () => json(200, body) })).status).toBe("unavailable");
   });
 
   it("links to the Sourcify repository on a pass and reports not-run when unreachable", () => {
     const pass = checkSource({ status: "full" }, 84532, ADAPTER);
     expect(pass.status).toBe("pass");
-    expect(pass.link).toBe(`https://repo.sourcify.dev/84532/${ADAPTER}`);
+    expect(pass.link).toBe(`https://repo.sourcify.dev/contracts/full_match/84532/${getAddress(ADAPTER)}/`);
+    expect(checkSource({ status: "partial" }, 84532, ADAPTER).link).toBe(`https://repo.sourcify.dev/contracts/partial_match/84532/${getAddress(ADAPTER)}/`);
     expect(checkSource({ status: "none" }, 84532, ADAPTER).status).toBe("fail");
     expect(checkSource({ status: "unavailable" }, 84532, ADAPTER).status).toBe("not-run");
   });
@@ -209,9 +236,12 @@ describe("check f and tiers", () => {
     expect(adapterTier([...all, checkTradeTest(84532)], false)).toBe("checks-passed");
     expect(adapterTier([...all.slice(0, 4), { ...pass("swap-selector"), status: "fail" }], false)).toBe("blocked");
     expect(adapterTier([...all.slice(0, 1), { ...pass("source"), status: "not-run" }, ...all.slice(2)], false)).toBe("incomplete");
-    // A reviewed adapter only needs its code to match; Frog Farm reviewed the rest by hand.
-    expect(adapterTier([pass("code"), { ...pass("owner-functions"), status: "fail" }], true)).toBe("reviewed");
-    expect(adapterTier([{ ...pass("code"), status: "fail" }], true)).toBe("blocked");
+    // Reviewed needs a reviewed-code match plus checks a and c; Frog Farm reviewed the rest by hand.
+    expect(adapterTier([pass("code"), pass("proxy"), { ...pass("owner-functions"), status: "fail" }], true)).toBe("reviewed");
+    expect(adapterTier([pass("code"), { ...pass("proxy"), status: "fail" }, pass("owner-functions")], true)).toBe("blocked");
+    expect(adapterTier([{ ...pass("code"), status: "fail" }, pass("proxy")], true)).toBe("blocked");
+    // Listing alone, without a reviewed codehash to match, is checked like any other adapter.
+    expect(adapterTier([pass("code"), pass("proxy"), { ...pass("owner-functions"), status: "fail" }], false)).toBe("blocked");
   });
 
   it("reads the signed manifest and keeps unreviewed adapters off mainnets", () => {
@@ -256,6 +286,26 @@ describe("runAdapterChecks", () => {
     const missing = await runAdapterChecks({ client: client(noSwap), chainId: 84532, adapter: ADAPTER, codehash: keccak256(noSwap), fetchImpl: sourcifyFull });
     expect(statuses(missing.checks)["swap-selector"]).toBe("fail");
     expect(missing.tier).toBe("blocked");
+  });
+
+  it("awards Reviewed to a manifest adapter only when its live code matches the indexer baseline", async () => {
+    const reviewed = "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1" as Address;
+    const sourcify = async () => new Response(JSON.stringify({ match: null, chainId: "84532", address: reviewed }), { status: 200 });
+    const base = { client: client(CLEAN), chainId: 84532, adapter: reviewed, codehash: keccak256(CLEAN), fetchImpl: sourcify };
+    const noBaseline = await runAdapterChecks(base);
+    expect(noBaseline.inManifest).toBe(true);
+    // No pinned or recorded codehash: checked like any other adapter, and here the source is not verified.
+    expect(noBaseline.tier).toBe("blocked");
+    const matched = await runAdapterChecks({ ...base, baselineCodehash: keccak256(CLEAN) });
+    expect(matched.tier).toBe("reviewed");
+    expect(matched.reviewedBaseline).toBe("indexer");
+    const changed = await runAdapterChecks({ ...base, baselineCodehash: keccak256("0x01") });
+    expect(changed.tier).not.toBe("reviewed");
+    const proxied = await runAdapterChecks({
+      ...base, baselineCodehash: keccak256(CLEAN),
+      client: client(CLEAN, { [PROXY_SLOTS.implementation]: `0x${"00".repeat(12)}${"22".repeat(20)}` }),
+    });
+    expect(proxied.tier).toBe("blocked");
   });
 
   it("is incomplete, not passed, when Sourcify cannot be reached", async () => {

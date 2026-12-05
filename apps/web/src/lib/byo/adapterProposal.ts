@@ -106,7 +106,9 @@ export function parseAdapterEnablePayload(bytes: Uint8Array, chainId: number): A
     seen.add(key);
     return { tokenIn, tokenOut };
   });
-  if (adapter === zeroAddress || adapter === vault || pairs.some((p) => p.tokenIn === adapter || p.tokenOut === adapter)) {
+  // Matches the backend: the adapter is not the vault or a pair token, and no pair trades the vault itself.
+  if (adapter === zeroAddress || adapter === vault || pairs.some((p) => p.tokenIn === adapter || p.tokenOut === adapter ||
+      p.tokenIn === vault || p.tokenOut === vault)) {
     throw new ByoError("payload-invalid");
   }
   return {
@@ -317,7 +319,7 @@ export async function reviewAdapterProposal(bytes: Uint8Array, context: AdapterR
     ]);
     context.signal?.throwIfAborted();
 
-    const mainnetSuppressed = !report.inManifest && !unreviewedAllowed(context.chainId, config.testnet);
+    const mainnetSuppressed = report.tier !== "reviewed" && !unreviewedAllowed(context.chainId, config.testnet);
     const signable = report.tier === "reviewed" || (report.tier === "checks-passed" && !mainnetSuppressed);
     let transaction: Transaction | undefined;
     if (account && signable && !enabled) {

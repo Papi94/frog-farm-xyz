@@ -101,6 +101,8 @@ describe("adapter.enable payload", () => {
     ["custom without vectors", { routeEncoding: "custom" }],
     ["too many pairs", { pairs: Array.from({ length: 5 }, (_, i) => ({ tokenIn: tokenA!.address, tokenOut: `0x${String(i + 1).padStart(40, "0")}` })) }],
     ["same token in and out", { pairs: [{ tokenIn: tokenA!.address, tokenOut: tokenA!.address }] }],
+    ["a pair that trades the vault itself", { pairs: [{ tokenIn: VAULT, tokenOut: tokenB!.address }] }],
+    ["a pair that buys the vault itself", { pairs: [{ tokenIn: tokenA!.address, tokenOut: VAULT }] }],
     ["purpose with markup", { purpose: "<b>trade</b>" }],
     ["purpose too long", { purpose: "a".repeat(141) }],
     ["extra field", { extra: 1 }],

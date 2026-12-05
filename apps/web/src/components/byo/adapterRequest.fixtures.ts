@@ -18,7 +18,7 @@ export function fixtureChecks(tier: AdapterTier, chainId = 84532): AdapterCheck[
     ({ id, label, status: "pass", reason, ...extra });
   const checks: AdapterCheck[] = [
     pass("code", "Code matches", "The code at this address matches the codehash your agent sent."),
-    pass("source", "Source is public", "Sourcify has the full source, matched to this code.", { link: sourcifyLink(chainId, FIXTURE_ADAPTER) }),
+    pass("source", "Source is public", "Sourcify has the full source, matched to this code.", { link: sourcifyLink(chainId, FIXTURE_ADAPTER, "full") }),
     pass("proxy", "Not a proxy", "No proxy slots, no forwarding code, and no DELEGATECALL, CALLCODE or SELFDESTRUCT."),
     pass("owner-functions", "No owner controls", "No owner, upgrade, setter or pause functions in its function list or verified source.", { heuristic: true }),
     pass("swap-selector", "Has the swap function", "It has the exact ISwapAdapter swap function."),
