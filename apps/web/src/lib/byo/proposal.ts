@@ -7,6 +7,7 @@ import { same } from "../reports/envelopes";
 import { reportClient } from "../reports/indexer";
 import { verifyAuthorization } from "../reports/verify";
 import { encodeGrant, encodeMulticall, encodeRevoke, encodeSetAdapter, encodeSetTokens } from "../vaultCalls";
+import { agentAdapterGrantSetup, type AgentAdapterContext, type AgentAdapterGrantReview } from "./agentAdapterGrant";
 import { ByoError, decodeFragment, type GrantFields, type ProposalPayload } from "./bundle";
 import { blocked, classifyGrant, grantSetup, pinnedDeployment, type Blocked, type Risk } from "./risk";
 import { readGrantState, readProposalState, stateHash, type ProposalState } from "./stateHash";
@@ -21,6 +22,11 @@ export type ReviewContext = {
   now?: bigint;
   signal?: AbortSignal;
   protectionAcknowledgment?: string;
+  /**
+   * Signed adapter.enable requests and the indexer's codehash watch. Without it, a grant naming an adapter outside the
+   * manifest is refused as adapter-not-reviewed, as before.
+   */
+  agentAdapters?: AgentAdapterContext;
 };
 
 export type GrantTightening = Partial<Pick<GrantFields,
@@ -43,6 +49,8 @@ type Ready = {
     output: { symbol: string; decimals: number };
     adapter: { name: string; address: string };
   };
+  /** Set for a grant naming an agent-built adapter: its live checks, risk inputs, exact routes and default limits. */
+  agentAdapter?: AgentAdapterGrantReview;
 };
 
 type Review = Blocked | Ready;
@@ -118,6 +126,10 @@ async function grantReview(
   context: ReviewContext, live: LiveContext, state: ProposalState, operator: Address,
   replaceGrantIds: readonly bigint[], limits?: GrantTightening,
 ): Promise<Review> {
+  const pinned = live.deployment.adapters.some((item) => item.tier === 0 && same(item.address, payload.grant.adapter));
+  if (!pinned && context.agentAdapters) {
+    return agentGrantReview(payload, context, context.agentAdapters, live, state, operator, replaceGrantIds, limits);
+  }
   const grant = tighten(payload.grant, limits);
   if (!grant) return blocked("invalid-tightening");
   if (grant.expiry <= live.timestamp) return blocked("grant-expired");
@@ -142,6 +154,35 @@ async function grantReview(
     return { ...blocked(protectionReview.code), protectionReview };
   }
   return simulated(context, { risk, priceBound: setup.priceBound, grant, protectionReview, assets: { input, output, adapter } }, data);
+}
+
+/**
+ * A grant naming an agent-built adapter. Every gate is in agentAdapterGrantSetup. Careful caps and the 7 day end apply
+ * unless the owner tightens; the end is always clamped to 7 days. No token or adapter setup is ever added.
+ */
+async function agentGrantReview(
+  payload: Exclude<ProposalPayload, { kind: "permit.revoke" }>,
+  context: ReviewContext, agent: AgentAdapterContext, live: LiveContext, state: ProposalState, operator: Address,
+  replaceGrantIds: readonly bigint[], limits?: GrantTightening,
+): Promise<Review> {
+  const setup = await agentAdapterGrantSetup(payload.grant, {
+    client: context.client, chainId: context.chainId, vault: context.vault, operator, config: live.config, agent,
+    adapterEnabled: state.adapters[0]?.enabled ?? false, signal: context.signal,
+  }, live);
+  if ("risk" in setup) return setup;
+  const { defaults, expiryCap } = setup.agentAdapter;
+  const requestedEnd = limits?.expiry ?? payload.grant.expiry;
+  const applied: GrantTightening = limits ? { ...limits, expiry: requestedEnd < expiryCap ? requestedEnd : expiryCap } : defaults;
+  const grant = tighten(payload.grant, applied);
+  if (!grant) return blocked("invalid-tightening");
+  if (grant.expiry <= live.timestamp) return blocked("grant-expired");
+  const calls: Hex[] = [];
+  if (replaceGrantIds.length) calls.push(encodeRevoke(replaceGrantIds));
+  calls.push(encodeGrant([{ ...grant, operator }]));
+  return simulated(context, {
+    risk: "Dangerous", priceBound: "vault-floor", grant,
+    assets: { input: setup.input, output: setup.output, adapter: setup.adapter }, agentAdapter: setup.agentAdapter,
+  }, encodeMulticall(calls));
 }
 
 // getGrant is the source of the active IDs. Recent activity or a paged UI list can miss an older grant.
