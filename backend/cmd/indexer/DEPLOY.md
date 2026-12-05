@@ -226,6 +226,29 @@ The hostname goes live only in the deployment step (OPS1), after the owner's app
 
 To take it offline, remove the ingress rule and restart `cloudflared` (delete the DNS record too), or remove `byoIngest` and restart the indexer.
 
+### Base Sepolia (84532)
+
+The same listener runs for Base Sepolia, on its own port and hostname, `ingest-base.<domain>`. `frogfarm-agent` posts there once its pinned manifest names it as chain 84532's `byoIngestUrl` (`internal/agent/manifest.go` and the published agent manifest, a release change). Until then, or while the hostname does not answer, the agent's deep link still delivers the request. The Base Sepolia owner inbox and the agent-built adapter review read `adapter.enable` requests from this indexer's proposals feed, so the review has no evidence on Base Sepolia until this listener is published.
+
+1. Deploy an indexer binary that has the agent-built adapter backend (#107: `adapter.enable` ingest, `/v1/vaults/{v}/adapters`, the codehash watch). An older binary refuses `adapter.enable` with `unknown-kind`.
+2. Add this section to `/etc/frogfarm/indexer-84532.json`, then run `systemctl restart frogfarm-indexer@84532`. The log shows `BYO ingest started`. Use the same house operator list as the config's `houseOperators`:
+
+   ```json
+   "byoIngest": {
+     "listen": "127.0.0.1:8786",
+     "houseOperators": ["0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"],
+     "clientIpHeader": "CF-Connecting-IP"
+   }
+   ```
+
+   Port 8786 is free on the VPS plan: 8781 and 8782 are the house ingests, 8785 is Hedera's BYO ingest, 8787 and 8788 are the read APIs, and 8790 is the drip. `internal/indexer/config` `TestBYOIngestPerChain` loads both chains' sections on top of the committed configs and checks that no two listeners share a port. Every other field takes its default, as on Hedera.
+3. Check on the VPS. `curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8786/v1/byo/proposals` answers 400 `malformed`.
+4. Before the hostname resolves, add the WAF rules for `ingest-base.<domain>`, the same as for Hedera (rate-limit `POST /v1/byo/*`, block every other method and path).
+5. Add the ingress rule `ingest-base.<domain>` → `http://127.0.0.1:8786` to the `cloudflared` config (below), restart `cloudflared`, then run `cloudflared tunnel route dns <tunnel-name> ingest-base.<domain>`.
+6. Repeat the check in step 3 against `https://ingest-base.<domain>`.
+
+**Standing rule.** As on Hedera, an operator reaches a vault's inbox only while it holds an indexed grant on that vault that is unrevoked and unexpired, or whose newest grant expired at most `proposalGrantGraceDays` ago (403 `operator-mismatch` otherwise). This holds for `adapter.enable` too. An agent with no grant on a fresh vault therefore cannot post its adapter request. It needs a grant on the vault first, for example a Careful `pair_and_grant` on the pinned tokens, before `propose adapter --live` posts.
+
 ## Cloudflare Tunnel
 
 Route each read API hostname to its loopback port, and the BYO ingest hostname to the `byoIngest` port once it is published. Never add an ingress rule for a house ingest port (8781, 8782). A locally managed `cloudflared` config looks like this:
@@ -241,6 +264,8 @@ ingress:
   # BYO ingest (byoIngest.listen), only after the owner approves publishing it.
   - hostname: ingest-hedera.<domain>
     service: http://127.0.0.1:8785
+  - hostname: ingest-base.<domain>
+    service: http://127.0.0.1:8786
   - service: http_status:404
 ```
 

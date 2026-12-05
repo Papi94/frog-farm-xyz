@@ -129,15 +129,16 @@ var toolDefs = []toolDef{
 	{
 		name:        ToolProposePermission,
 		title:       "Propose permission",
-		description: "Build an owner-reviewed permission request as a Frog Farm link: pair_and_grant (an /agents/pair/ link signed by the agent's operator and reporter keys, with the 4-word fingerprint the owner matches), permit.change, or permit.revoke (an /inbox/ link). Grants use pinned tokens, adapter, and route only. Sends nothing to any server. The owner reviews and signs in the Frog Farm app; this tool never holds or uses an owner key." + dataNote,
+		description: "Build an owner-reviewed permission request as a Frog Farm link: pair_and_grant (an /agents/pair/ link signed by the agent's operator and reporter keys, with the 4-word fingerprint the owner matches), permit.change, or permit.revoke (an /inbox/ link). permit.grant asks for one more grant for the agent's own operator (an /inbox/ link). Grants use pinned tokens, adapter, and route only, except on a testnet for an agent-built adapter: when this agent's own propose_adapter request for the vault and adapter is saved (same state directory), the pair is one of its pairs, the route is one of its routeVectors, the vault has the adapter enabled with unchanged code, and both tokens are allowed with the price check on. Sends nothing to any server. The owner reviews and signs in the Frog Farm app; this tool never holds or uses an owner key." + dataNote,
 		schema: `{"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {` + vaultProp +
-			`, "kind": {"type": "string", "enum": ["pair_and_grant", "permit.change", "permit.revoke"]}` +
+			`, "kind": {"type": "string", "enum": ["pair_and_grant", "permit.grant", "permit.change", "permit.revoke"]}` +
 			`, "replaceGrantIds": ` + grantList + `, "grantIds": ` + grantList +
 			`, "tokenIn": ` + addressProp + `, "tokenOut": ` + addressProp + `, "adapter": ` + addressProp +
 			`, "maxAmountPerTrade": ` + uintProp + `, "totalBudget": ` + uintProp +
 			`, "expiryDays": {"type": "integer", "minimum": 1, "maximum": 30}` +
 			`, "maxExecutionsPerWindow": {"type": "integer", "minimum": 1, "maximum": 12}` +
-			`, "windowSeconds": {"type": "integer", "minimum": 3600, "maximum": 86400}, ` + reasonProp + `}}`,
+			`, "windowSeconds": {"type": "integer", "minimum": 3600, "maximum": 86400}, ` + reasonProp +
+			`, "route": {"type": "string", "maxLength": 1026, "pattern": "^0x([0-9a-fA-F]{2})+$", "description": "Testnet only, for an agent-built adapter: one of the routeVectors of this agent's own propose_adapter request. Default: the only vector that fits the pair."}}}`,
 		run: (*Agent).proposePermission,
 	},
 	{
