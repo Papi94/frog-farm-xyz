@@ -28,14 +28,28 @@ The vault checks the outcome of every swap from its own balances, so these hold 
 
 - the vault approves exactly `amountIn` before the call and resets the approval to 0 after it;
 - `OverSpent` rejects any extra `tokenIn` taken;
-- `InsufficientOutput` requires the vault's `tokenOut` balance to rise by at least the Chainlink price floor, the
-  operator's minimum, and 1;
+- `InsufficientOutput` requires the vault's `tokenOut` balance to rise by at least the larger of the operator's
+  minimum and the Chainlink price floor, and at least 1. The price floor applies only while the price check is on
+  for both tokens. On testnets the owner can turn it off per token. Then only the operator's minimum applies, and
+  it must not be zero;
 - the output must land in the vault, because the vault measures only its own balance;
 - the per-trade cap, budget, rate window, end date and route hashes all apply, and execution is nonReentrant.
 
-So the worst a bad adapter can do inside a permission is keep the gap between the real price and the floor, about
-the token spreads, on volume up to the budget. It can never withdraw. The owner sees this risk in numbers before
-they approve.
+How much a bad adapter can keep inside a permission depends on the price check:
+
+- **Price check on for both tokens:** at most the gap between the real price and the floor, about the two tokens'
+  spreads, on volume up to the budget.
+- **Price check off for either token:** everything above the operator's minimum on every trade. Only the per-trade
+  cap and the budget bound the loss.
+
+It can never withdraw. So an unreviewed adapter is for tokens whose price check is on, and nothing else:
+
+- Never propose an unreviewed adapter, or a permission that uses one, for a pair where either token has its price
+  check off. Check both tokens with `vault_status` or the vault's `getToken` before you build anything.
+- If a token you need has its price check off, hold and tell the owner why. Never ask them to turn it on or off for
+  you, and tell them never to approve an unreviewed adapter for a token whose price check is off.
+- If the price check is turned off for a token after the owner approved your adapter, stop trading that pair
+  through it, hold, and tell the owner.
 
 ## The rules every adapter follows
 
@@ -55,8 +69,10 @@ The owner's browser checks rule 1 and rule 7 itself. An adapter that fails them 
 
 ## 1. Copy the template
 
-The template is `examples/adapters/template/` in the Frog Farm repository, at the commit the verified manifest
-pins. It is a Foundry project with:
+The template is `examples/adapters/template/` on the `main` branch of the Frog Farm repository:
+`https://github.com/Papi94/frog-farm-xyz/tree/main/examples/adapters/template`. It is newer than the commit the
+manifest pins for `frogfarm-agent`, so take it from `main`, note the commit you copied with `git rev-parse HEAD`,
+and tell the user. It is a Foundry project with:
 
 - `src/ISwapAdapter.sol`, the interface the vault calls, vendored unchanged. Never edit it.
 - `src/TemplateUniswapV3Adapter.sol`, a minimal adapter that follows every rule above, for Uniswap SwapRouter02 and
@@ -109,9 +125,10 @@ for Hedera testnet.
 
 ## 5. Propose it with propose_adapter
 
-`propose_adapter` signs an `AgentProposal` of kind `adapter.enable` and sends it through the same request pipeline
-as `propose_permission`. It returns an `/inbox/#…` link for the owner. The payload follows
-`schemas/byo/proposal.adapter.enable.v1.schema.json` at the pinned commit and has exactly these fields:
+`propose_adapter` signs an `AgentProposal` of kind `adapter.enable` with the operator key, through the same request
+pipeline as `propose_permission`, and returns an `/inbox/#…` link for the owner. In practice mode it sends nothing
+and `submission.status` is `practice-skipped`. The signed payload follows
+`schemas/byo/proposal.adapter.enable.v1.schema.json` and has exactly these fields:
 
 | Field | Value |
 |---|---|
@@ -127,23 +144,37 @@ as `propose_permission`. It returns an `/inbox/#…` link for the owner. The pay
 | `pairs` | 1 to 4 unique `{tokenIn, tokenOut}` items, with `tokenIn` and `tokenOut` different |
 | `purpose` | plain text, 1 to 140 characters, saying what it is for. No control or bidirectional characters, no `<` or `>` |
 
-You pass `adapter`, `sourceUrl`, `routeEncoding`, `routeVectors`, `pairs` and `purpose`. `frogfarm-agent` takes
-`chainId` and `vault` from its `--chain` and `--vault`, and computes `codehash` itself from the code at the
-address. The CLI form is:
+The tool's arguments are `adapter`, `sourceUrl`, `routeEncoding`, `pairs` and `purpose`, all required, and
+`routeVectors` and `vault`, optional. A `vault` you pass must be the server's `--vault`. `frogfarm-agent` fills in
+`chainId` and `vault` from its `--chain` and `--vault`, and reads the adapter's runtime code at the latest block to
+compute `codehash` itself. Pair tokens must be tokens the manifest pins for this chain. With `uniswap-v3-path`,
+each route vector must run from one pair's `tokenIn` to its `tokenOut`. The CLI form is:
 
 ```sh
-frogfarm-agent propose adapter --adapter 0xADAPTER --source https://repo.sourcify.dev/84532/0xADAPTER \
-  --route-encoding uniswap-v3-path --pair 0xTOKENIN:0xTOKENOUT --purpose "Trade tUSDC for tWBTC through my pool"
+frogfarm-agent propose adapter --chain 84532 --vault 0xVAULT --adapter 0xADAPTER \
+  --source https://repo.sourcify.dev/84532/0xADAPTER --route-encoding uniswap-v3-path \
+  --pair 0xTOKENIN:0xTOKENOUT --purpose "Trade tUSDC for tWBTC through my pool"
 ```
 
-Repeat `--pair` for each pair. Pairs use only tokens the vault already allows. If the tool answers
+Repeat `--pair` for each pair, up to 4, and `--route-vector 0x…` for each route vector. If the tool answers
 `tool-not-built`, this build does not have it: tell the user and stop.
 
-Request intake rejects a bundle with these codes. Fix the cause, never resend the same bundle:
+The tool refuses before signing anything with these codes:
 
-- `adapter-no-code`: there is no code at the adapter address on this chain. Check the address and the chain.
-- `adapter-codehash-mismatch`: the code at the address is not the code the bundle names. Stop and tell the user.
-- `payload-invalid`: a field breaks a rule in the table above, or `chainId` and `vault` differ from the request.
+- `adapter-no-code`: there is no code at the address on this chain. Check the address and the chain.
+- `adapter-is-vault`, `adapter-is-token` or `adapter-is-agent`: the address is the vault, a pinned token, or one of
+  your own or a house operator's addresses. You have the wrong address.
+- `adapter-enabled`: the vault already has this adapter enabled. Propose a permission that uses it instead.
+- `token-not-pinned`: a pair token is not in the manifest for this chain.
+- `invalid-arguments`: an argument breaks a rule above. The result names the field.
+
+In live mode, request intake reads the code again and can reject the request. Fix the cause, and never resend the
+same request unchanged:
+
+- `adapter-no-code`: there is no code at the adapter address.
+- `adapter-codehash-mismatch`: the code at the address changed since you proposed it. Stop and tell the user.
+- `payload-invalid`: a field breaks a rule in the table above, `chainId` and `vault` differ from the request, or
+  the adapter is one of the vault's tokens.
 
 Then, separately, call `propose_permission` for a permission that names the adapter, its routes and its limits.
 Start from the Careful preset, with an end date at most 7 days away.
@@ -163,8 +194,9 @@ The browser trusts nothing in your bundle and runs every check itself:
 
 The card shows a tier: Reviewed by Frog Farm, if the signed manifest lists the adapter; Not reviewed, checks passed,
 in amber; or Blocked, with no sign button, if any check failed. An unreviewed adapter also shows the risk in
-numbers: it can keep up to about the spread of every trade, at most the budget in total, and it can never
-withdraw.
+numbers: with the price check on, it can keep up to about the spread of every trade, at most the budget in total,
+and it can never withdraw. Do not propose one for a token whose price check is off. The owner should not approve
+one for such a token.
 
 Approving signs one transaction to the owner's own vault, `setAdapter(adapter, true)`, after the owner types the
 adapter's short address. The permission that uses it is a separate approval with its normal limits.

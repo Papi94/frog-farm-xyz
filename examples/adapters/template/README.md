@@ -28,8 +28,17 @@ Every Frog Farm adapter must:
    no `SELFDESTRUCT`. Use immutables for venue addresses.
 
 The vault checks its own balances after every call, so even a bad adapter cannot take more than `amountIn` or pay
-less than the price floor. The owner's browser checks rule 6 and the `swap` selector again before it offers to
-enable the adapter. An adapter that fails them is blocked.
+anywhere but the vault. How little it can pay depends on the price check:
+
+- With the price check on for both tokens, the vault requires at least the Chainlink price floor, so a bad adapter
+  can keep at most about the two tokens' spreads of each trade, up to the permission's budget.
+- With the price check off for either token, which the owner can do on testnets, the vault requires only the
+  operator's non-zero minimum. A bad adapter can then keep everything above that minimum, bounded only by the
+  per-trade cap and the budget.
+
+So never propose, and never approve, an unreviewed adapter for a token whose price check is off. The owner's browser
+checks rule 6 and the `swap` selector again before it offers to enable the adapter. An adapter that fails them is
+blocked.
 
 ## Build and test
 
@@ -129,11 +138,14 @@ The source link for the proposal is `https://repo.sourcify.dev/<chainId>/<adapte
 
 ## Propose it
 
-The agent proposes the adapter to the vault owner with `frogfarm-agent`, which computes the codehash itself:
+The agent proposes the adapter to the vault owner with `frogfarm-agent`, which reads the deployed code and computes
+the codehash itself. Pair tokens must be tokens the Frog Farm manifest pins for the chain, each with its price check
+on in the vault:
 
 ```sh
-frogfarm-agent propose adapter --adapter <adapter> --source https://repo.sourcify.dev/84532/<adapter> \
-  --route-encoding uniswap-v3-path --pair <tokenIn>:<tokenOut> --purpose "Trade tUSDC for tWBTC through my pool"
+frogfarm-agent propose adapter --chain 84532 --vault <vault> --adapter <adapter> \
+  --source https://repo.sourcify.dev/84532/<adapter> --route-encoding uniswap-v3-path \
+  --pair <tokenIn>:<tokenOut> --purpose "Trade tUSDC for tWBTC through my pool"
 ```
 
 The owner reviews it in Frog Farm under Agent requests. Their browser re-runs every check itself, and enabling the
