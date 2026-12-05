@@ -31,7 +31,7 @@ const (
 // Transfer (leg) statuses.
 const (
 	LegPlanned   = "planned"   // not signed yet
-	LegSent      = "sent"      // signed and recorded; broadcast attempted; awaiting a receipt
+	LegSent      = "sent"      // signed and recorded; broadcast once BroadcastAt is set (parked until then); awaiting a receipt
 	LegConfirmed = "confirmed" // receipt status 1
 	LegReverted  = "reverted"  // receipt status 0
 	LegFailed    = "failed"    // never broadcast: every attempt failed before signing or recording
@@ -67,9 +67,12 @@ type Leg struct {
 	Attempts int     `json:"attempts"`
 	Nonce    *uint64 `json:"nonce,omitempty"`
 	// PinnedNonce is the nonce of the first signature. Every later signature of this transfer reuses it.
-	PinnedNonce *uint64   `json:"pinnedNonce,omitempty"`
-	TxHash      string    `json:"txHash,omitempty"`
-	RawTx       string    `json:"rawTx,omitempty"`
+	PinnedNonce *uint64 `json:"pinnedNonce,omitempty"`
+	TxHash      string  `json:"txHash,omitempty"`
+	RawTx       string  `json:"rawTx,omitempty"`
+	// BroadcastAt is when the recorded signature was handed to the node. Zero on a sent transfer means parked: recorded
+	// but not yet broadcast (the kill switch went on just before, or the process stopped there); the worker sends the
+	// same bytes once switched back on.
 	BroadcastAt time.Time `json:"broadcastAt,omitzero"`
 	GasUsed     uint64    `json:"gasUsed,omitempty"`
 	Block       uint64    `json:"block,omitempty"`

@@ -317,6 +317,8 @@ type harness struct {
 	tune func(*Settings)
 	// signer, when set, wraps the hot wallet signer.
 	wrapSigner func(exec.Signer) exec.Signer
+	// prepare, when set, adjusts the service (such as its test hooks) before Run starts.
+	prepare func(*Service)
 }
 
 type syncBuffer struct {
@@ -395,6 +397,9 @@ func (h *harness) start() {
 		h.t.Fatal(err)
 	}
 	h.svc = svc
+	if h.prepare != nil {
+		h.prepare(svc)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel, h.done = cancel, make(chan struct{})
 	go func() { defer close(h.done); svc.Run(ctx) }()

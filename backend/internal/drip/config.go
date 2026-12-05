@@ -68,8 +68,8 @@ type Config struct {
 	Refuse []string `json:"refuse,omitempty"`
 
 	CORSOrigins []string `json:"corsOrigins"`
-	// TrustCloudflareIP takes the client IP from CF-Connecting-IP. Set it only when the listener is reachable solely
-	// through Cloudflare (a loopback listener behind a Cloudflare Tunnel).
+	// TrustCloudflareIP takes the client IP from CF-Connecting-IP. It requires a loopback listen address (127.0.0.0/8,
+	// ::1 or localhost) behind a Cloudflare Tunnel on the same host; config refuses it on any other listener.
 	TrustCloudflareIP bool            `json:"trustCloudflareIP,omitempty"`
 	Turnstile         TurnstileConfig `json:"turnstile"`
 
@@ -195,8 +195,8 @@ func (c Config) Settings() (Settings, error) {
 	if c.RPCURL == "" || c.Listen == "" || c.StateDir == "" {
 		return s, errors.New("rpcUrl, listen and stateDir are required")
 	}
-	if c.TrustCloudflareIP && !proxyOnlyListen(c.Listen) {
-		return s, errors.New("trustCloudflareIP needs listen on a loopback, private or tailnet address reachable only through the tunnel; anyone who reaches a public listener can forge CF-Connecting-IP")
+	if c.TrustCloudflareIP && !loopbackListen(c.Listen) {
+		return s, errors.New("trustCloudflareIP needs listen on a loopback address (127.0.0.0/8, ::1 or localhost) behind the Cloudflare Tunnel; anyone else who can reach the listener, on a public, private or tailnet address, can forge CF-Connecting-IP")
 	}
 	var err error
 	if s.NativeAmount, err = units.Parse(or(c.NativeAmount, "20"), nativeDecimals); err != nil {
@@ -295,12 +295,12 @@ func (c Config) Settings() (Settings, error) {
 	return s, nil
 }
 
-// tailnetV4 is Tailscale's IPv4 range (RFC 6598 shared address space).
-var tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
-
-// proxyOnlyListen reports whether a listen address can only be reached from the host or a private network: a loopback,
-// private or tailnet IP, or "localhost". A wildcard, a public IP, or another hostname is not.
-func proxyOnlyListen(listen string) bool {
+// loopbackListen reports whether a listen address is reachable only from this host: a loopback IP (127.0.0.0/8 or ::1)
+// or "localhost". Only such a listener can trust CF-Connecting-IP, because the only client that can reach it is the
+// local Cloudflare Tunnel connector. A private (10/8, 172.16/12, 192.168/16) or tailnet (100.64/10) address is not
+// enough: any other host on that LAN or tailnet could connect directly and forge the header. A wildcard, a public IP,
+// or another hostname is refused too.
+func loopbackListen(listen string) bool {
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {
 		return false
@@ -312,8 +312,7 @@ func proxyOnlyListen(listen string) bool {
 	if err != nil {
 		return false
 	}
-	ip = ip.Unmap()
-	return ip.IsLoopback() || ip.IsPrivate() || tailnetV4.Contains(ip)
+	return ip.Unmap().IsLoopback()
 }
 
 func or(v, d string) string {

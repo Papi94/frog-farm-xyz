@@ -27,8 +27,10 @@ pass a Cloudflare Turnstile check, and the service sends three transfers from it
 
 Cheap checks (address, kill switch, refusal list, cooldowns, caps) run before Turnstile, so a refused request does not
 spend the tester's Turnstile token. The client IP comes from `CF-Connecting-IP` only when `trustCloudflareIP` is set,
-which is right only for a loopback listener behind a Cloudflare Tunnel; config refuses `trustCloudflareIP` unless
-`listen` is a loopback, private or tailnet address (never `0.0.0.0` or a public IP).
+which is right only for a loopback listener behind a Cloudflare Tunnel on the same host; config refuses
+`trustCloudflareIP` unless `listen` is a loopback address (`127.0.0.0/8`, `[::1]` or `localhost`). A private LAN
+(`10.x`, `172.16.x`, `192.168.x`), tailnet (`100.64.0.0/10`), wildcard (`0.0.0.0`) or public address is refused: any
+other host that can reach such a listener could forge `CF-Connecting-IP` and bypass the per-IP limits.
 
 Before any chain read or Turnstile call, each route is rate limited per client IP and in total (429 `rate-limited`
 with `Retry-After`): `POST /v1/drip` 6/min per IP (burst 20) and 120/min overall (burst 60); `GET /v1/drip/status`
