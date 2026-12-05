@@ -4,6 +4,19 @@ import { renderCatalogReason } from "./catalog";
 import type { DecisionPayloadV2, HoldPayloadV2, Payload } from "./payload";
 import { failedProof, verifyReport, type Failure, type GrantEvidence, type ResolveReportSettings, type Verified } from "./verify";
 
+/**
+ * The two signed requests inside a stored report record, exactly as the verifier checks them: the report, and the
+ * reporter authorization on the report's chain. The proof dialog shows these same objects, so what it displays is
+ * what was verified.
+ */
+export function recordRequests(record: ReportRecord) {
+  const { authorization, schemaVersion, chainId, report, signature, payloadBase64 } = record;
+  return {
+    request: { schemaVersion, chainId, report, signature, payloadBase64 },
+    coveredBy: { schemaVersion: "1" as const, chainId, ...authorization },
+  };
+}
+
 export const DEFAULT_STALE_SECONDS = 15n * 60n;
 // Report history still uses a v1-shaped view model. Keep signed payloads untouched in verifyReport.
 type DisplayPayload =
@@ -52,9 +65,8 @@ export async function verifyStream(
       continue;
     }
 
-    const { authorization, schemaVersion, chainId, report, signature, payloadBase64 } = entry;
-    const request = { schemaVersion, chainId, report, signature, payloadBase64 };
-    const coveredBy = { schemaVersion: "1", chainId: entry.chainId, ...authorization };
+    const { authorization, report } = entry;
+    const { request, coveredBy } = recordRequests(entry);
     const result = await verifyReport(request, coveredBy, grant, now, current ?? null, async (payload) => {
       // Execution context carries the decision's settings and has no check timestamp of its own.
       if ("decisionSequence" in payload) {

@@ -20,6 +20,7 @@ import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit"
 import { GrantReplacement } from "@/components/GrantReplacement";
 import { Icon } from "@/components/icons";
 import { formatFarmhandName } from "@/components/money/format";
+import { resolvePermissionOwner } from "@/components/money/planLimits";
 import type { HistoryRange, MoneyActionKind } from "@/components/money/types";
 import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
 import { proofSignerLabel } from "@/components/plan/catalogAdapter";
@@ -72,6 +73,7 @@ import { findFeed, findToken, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
+import { demoVenueNote, useDemoVenueSpreads } from "@/lib/demoVenue";
 import type { TokenPricing, VaultState } from "@/lib/chainReads";
 import { classifyEndedGrants, formatPlanEnded } from "@/lib/currentSettingsState";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
@@ -336,19 +338,19 @@ function VaultDiscoveryEmpty({ scope }: { scope: VaultScope }) {
         partial
           ? "No vaults found in the scanned blocks"
           : scope.account
-            ? "Create your first vault"
-            : "Connect to see your vaults"
+            ? "Create your vault"
+            : "Connect your wallet"
       }
       description={
         partial
           ? "Vault discovery covered recent blocks. Older vaults may be missing."
           : scope.account
-            ? "Create a vault through the factory, or add a vault the factory created for you."
-            : "Connect the owner wallet. Your vaults come from the factory's VaultCreated events."
+            ? "Your vault holds the money. Only you can withdraw. Create it first, then add an agent."
+            : "Your vaults belong to your wallet. Connect it to see them."
       }
       actions={
         <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
-          {partial ? "Create a vault" : scope.account ? "Create your first vault" : "Connect wallet"}
+          {partial ? "Create your vault" : scope.account ? "Create your vault" : "Connect wallet"}
         </Link>
       }
     />
@@ -1199,7 +1201,13 @@ function VaultBody({
           ))}
         {tab === "permissions" &&
           (state ? (
-            <Permissions scope={scope} state={state} permit={permit} action={directLink ? action : undefined} />
+            <Permissions
+              scope={scope}
+              state={state}
+              permit={permit}
+              action={directLink ? action : undefined}
+              summary={summaryData}
+            />
           ) : scope.state.error ? (
             <ReadError
               title="Could not read the vault"
@@ -1209,7 +1217,7 @@ function VaultBody({
               {errorMessage(scope.state.error)}
             </ReadError>
           ) : (
-            <Skeleton label="Loading on-chain permissions" />
+            <Skeleton label="Loading signed limits" />
           ))}
         {tab === "activity" && (
           <VaultActivityFeed
@@ -1283,7 +1291,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
               <strong className="barn-hero-value">{usd.value !== undefined ? formatUsd(usd.value) : "-"}</strong>
               <small className="muted">
                 {usd.empty
-                  ? "Empty vault · Chainlink USD estimate"
+                  ? "Empty vault. Deposit to get started."
                   : usd.value !== undefined
                     ? usd.partial
                       ? "Partial Chainlink USD estimate"
@@ -1298,7 +1306,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
 
           <div className="barn-owner-actions" aria-label="Owner-only actions">
             <span className="vault-owner-label">
-              <Icon name="lock" /> Owner keys only
+              <Icon name="lock" /> Only you can withdraw
             </span>
             <div className="actions">
               <button
@@ -1318,10 +1326,10 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
               </Link>
               <Link
                 className="game-btn game-btn-wood game-btn-sm"
-                title="Hire a Farmhand or set new trading permissions"
+                title="Add an agent and sign its limits"
                 href={vaultHref("/permissions", state.address)}
               >
-                <Icon name="permit" /> Set permissions
+                <Icon name="permit" /> Add an agent
               </Link>
               <Link
                 className="btn btn-danger btn-small"
@@ -1340,15 +1348,15 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
 
       {unavailableNotice && <Notice kind="warning">{unavailableNotice}</Notice>}
       {status === "paused" && (
-        <Notice kind="warning">The swap adapter for these active permissions is switched off. Enable it under Swap adapters before trades can run.</Notice>
+        <Notice kind="warning">The swap adapter for these active limits is switched off. Enable it under Swap adapters before trades can run.</Notice>
       )}
       {status === "revoked" && (
         <Notice kind="danger">
-          Farmhand permissions are revoked. Every later trade under them is blocked on-chain. Your tokens are in your vault. Only your wallet can withdraw.
+          The Farmhand&apos;s limits are revoked. Every later trade under them is blocked on-chain. Your tokens are in your vault. Only you can withdraw.
         </Notice>
       )}
       {status === "expired" && (
-        <Notice kind="warning">These permissions have expired. Sign new permissions if you want a Farmhand to trade again.</Notice>
+        <Notice kind="warning">These limits have ended. Sign new limits if you want a Farmhand to trade again.</Notice>
       )}
     </>
   );
@@ -1560,7 +1568,7 @@ function Balances({
           <p className="vault-ledger-note">No token balances available on this network yet.</p>
         )}
         <p className="vault-ledger-note">
-          USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain price check.
+          USD figures come from each token&apos;s Chainlink feed when it is fresh. Trades are bounded by your limits, with the price check on top.
         </p>
       </section>
 
@@ -1624,7 +1632,7 @@ function Balances({
       <section className="card ws-vault-details">
         <div className="card-head">
           <div>
-            <span className="eyebrow">VAULT RECORD · LAND DEED</span>
+            <span className="eyebrow">CONTRACT DETAILS</span>
             <h2>Vault details &amp; swap adapters</h2>
           </div>
           <span className="ws-record-seal">
@@ -1643,7 +1651,7 @@ function Balances({
                 : "Not verified",
             ],
             ["Native fee token", scope.config.nativeSymbol],
-            ["Permissions issued", state.nextGrantId <= 1n ? "No permits yet" : formatIssuedGrants(state.nextGrantId)],
+            ["Grants issued", state.nextGrantId <= 1n ? "No grants yet" : formatIssuedGrants(state.nextGrantId)],
           ]}
         />
         <h3>Swap adapters</h3>
@@ -1657,7 +1665,7 @@ function Balances({
             <Status label={a.enabled ? "Enabled" : "Disabled"} kind={a.enabled ? "success" : "neutral"} />
             {a.enabled && (
               <button type="button" className="btn btn-danger btn-small" onClick={() => tx.open(a.address, false)}>
-                Disable tool
+                Disable adapter
               </button>
             )}
           </div>
@@ -1673,14 +1681,27 @@ function Permissions({
   state,
   permit,
   action,
+  summary,
 }: {
   scope: VaultScope;
   state: VaultState;
   permit?: bigint;
   action?: PermitAction;
+  summary?: Parameters<typeof resolvePermissionOwner>[2];
 }) {
   const target = state.grants.find((grant) => grant.id === permit);
   const activeTarget = target && grantStatus(target, state.nowSeconds) === "active" ? target : undefined;
+  const venueSpread = useDemoVenueSpreads(scope.config);
+  const venueNoteFor = (adapter: Address): string | undefined => {
+    const info = scope.config.adapters.find((entry) => entry.address.toLowerCase() === adapter.toLowerCase());
+    if (!info) return undefined;
+    if (info.kind === "oracle-swap") {
+      return demoVenueNote(venueSpread(adapter));
+    }
+    return scope.config.testnet && info.kind === "uniswap-v3"
+      ? "Venue: our own Uniswap v3 test pool, kept near Chainlink by a keeper on testnet."
+      : undefined;
+  };
   const pauseTrigger = useRef<HTMLButtonElement | null>(null);
   const restorePauseFocus = useCallback(() => {
     if (pauseTrigger.current?.isConnected) pauseTrigger.current.focus();
@@ -1707,9 +1728,9 @@ function Permissions({
   if (state.grants.length === 0) {
     return (
       <EmptyState
-        eyebrow="No signed contracts yet"
+        eyebrow="No limits signed yet"
         title="Hire your first Farmhand"
-        description="Start with Careful, Standard, or Busy limits and read the exact on-chain fine print before you seal the permit."
+        description="Start with Careful, Standard, or Busy limits and read the exact limits before you sign."
         art="permission-gate"
         actions={
           <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", scope.vault)}>
@@ -1731,6 +1752,8 @@ function Permissions({
       state={state}
       config={scope.config}
       selected={g.id === permit}
+      owner={resolvePermissionOwner(g.id, g.operator, summary, formatFarmhandName, scope.config.farmhandOperator)}
+      venueNote={venueNoteFor(g.adapter)}
       footer={
         <div className="read-permit-actions">
           {grantStatus(g, state.nowSeconds) === "active" && (
@@ -1748,7 +1771,7 @@ function Permissions({
               <button
                 type="button"
                 className="btn btn-danger btn-small"
-                title="Permanently revoke this permission on-chain"
+                title="Revoke these limits on-chain for good"
                 onClick={(event) => {
                   pauseTrigger.current = event.currentTarget;
                   revoke.open([g]);
@@ -1770,14 +1793,14 @@ function Permissions({
     <>
       <div className="ws-grants-intro">
         <div>
-          <h2>Trading permissions</h2>
+          <h2>Signed limits</h2>
           <p className="muted">
-            Active permissions show exact on-chain spend and trade limits remaining. Change limits or revoke a Farmhand permanently anytime.
+            Each agent&apos;s signed limits, with exact on-chain spend and trades left. Change limits or stop any agent anytime.
           </p>
         </div>
         <div className="actions">
           <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
-            <Icon name="permit" /> New permission
+            <Icon name="permit" /> Add an agent
           </Link>
           <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", scope.vault)}>
             <Icon name="gate" /> Revoke access
@@ -1787,19 +1810,19 @@ function Permissions({
 
       {state.omittedGrants > 0n && (
         <Notice kind="warning">
-          Showing the newest permits. {state.omittedGrants.toString()} older{" "}
-          {state.omittedGrants === 1n ? "permit is" : "permits are"} not listed here.{" "}
+          Showing the newest grants. {state.omittedGrants.toString()} older{" "}
+          {state.omittedGrants === 1n ? "grant is" : "grants are"} not listed here.{" "}
           <Link className="text-link" href={vaultHref("/revoke", scope.vault)}>
-            Look up and revoke an older permit by ID
+            Look up and revoke an older grant by number
           </Link>
           .
         </Notice>
       )}
       {action && !activeTarget && (
-        <Notice kind="warning">That permit isn&apos;t active or is outside the newest permits loaded here.</Notice>
+        <Notice kind="warning">Those limits aren&apos;t active, or are older than the newest grants loaded here.</Notice>
       )}
       {changeGrant && (
-        <div ref={replacement} className="permit-replacement-focus" tabIndex={-1} role="region" aria-label="Change permit limits">
+        <div ref={replacement} className="permit-replacement-focus" tabIndex={-1} role="region" aria-label="Change limits">
           <GrantReplacement
             key={changeGrant.id.toString()}
             scope={scope}
@@ -1811,9 +1834,9 @@ function Permissions({
       )}
       {activeList.length > 0 && <div className="ws-grant-cards">{activeList.map(renderCard)}</div>}
       {retiredList.length > 0 && (
-        <section className="barn-retired-section" aria-label="Retired permits">
+        <section className="barn-retired-section" aria-label="Ended limits">
           <div className="barn-retired-head">
-            <h3>{activeList.length > 0 ? `Retired permits · ${retiredList.length}` : "Retired permits · archived"}</h3>
+            <h3>{activeList.length > 0 ? `Ended limits · ${retiredList.length}` : "Ended limits · archived"}</h3>
             <span className="small muted">No remaining budget or trading authority</span>
           </div>
           <div className="ws-grant-cards">{retiredList.map(renderCard)}</div>

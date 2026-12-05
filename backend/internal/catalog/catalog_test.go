@@ -137,3 +137,30 @@ func TestSimulationCodesHaveLines(t *testing.T) {
 		t.Errorf("simulationEntries has %d lines for %d codes", len(simulationEntries), len(vault.SimulationCodes()))
 	}
 }
+
+// The vault page summarizes a report's checks from these plan lines, so a hold never reads as a failed check
+// and a runner check never shows its raw name.
+func TestCheckSummaryLines(t *testing.T) {
+	d, err := Build(Roster()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[string]string{
+		"plan-checks-holding":         "Holding · no trade needed",
+		"plan-check-snapshot-binding": "Vault data matches the chain",
+		"plan-activity-reports-note":  "What the agent says it did. The chain is the final record.",
+	} {
+		if got := d.Plan[code].Template; got != want {
+			t.Errorf("%s = %q, want %q", code, got, want)
+		}
+	}
+	cooldown := d.Render("", V2Reason{Code: "plan-checks-waiting-cooldown", Fields: []V2Field{{Key: "every", Kind: "seconds", Value: "21600"}}}, true)
+	if cooldown != "Waiting · last buy was under 6 hours ago" {
+		t.Errorf("cooldown summary = %q", cooldown)
+	}
+	// The trend line states both prices and no signed percentage.
+	trend := d.Strategies["weathervane"]["trend"].Template
+	if strings.Contains(trend, "{dist}") || strings.Contains(trend, "against") {
+		t.Errorf("weathervane trend line still carries a signed distance: %q", trend)
+	}
+}

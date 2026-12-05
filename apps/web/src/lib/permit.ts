@@ -84,6 +84,33 @@ export function protectionText(protection: PermitProtection): string {
   }
 }
 
+/**
+ * The price check for one grant in the Protections tab's terms: the pair figure first, then each token's own
+ * spread, from the same on-chain token settings the vault enforces. With a token's check off it names that token
+ * and the same bound the Protections tab states. Unknown settings fall back to protectionText.
+ */
+export function grantPriceCheckText(grant: GrantView, state: VaultState, config: ChainConfig): string {
+  const protection = grantPermitProtection(grant, state);
+  const setting = (address: string) => state.tokens.find((token) => token.address.toLowerCase() === address.toLowerCase())?.config;
+  const input = tokenMeta(state, grant.tokenIn, config);
+  const output = tokenMeta(state, grant.tokenOut, config);
+  if (protection.kind === "protected") {
+    const inBps = setting(grant.tokenIn)!.maxSpreadBps;
+    const outBps = setting(grant.tokenOut)!.maxSpreadBps;
+    const perToken = inBps === outBps
+      ? `${formatBpsPercent(inBps)} per token`
+      : `${formatBpsPercent(inBps)} for ${input.symbol} · ${formatBpsPercent(outBps)} for ${output.symbol}`;
+    return `Price check: up to ${formatBpsPercent(protection.spreadBps)} below Chainlink · ${perToken}`;
+  }
+  if (protection.kind === "unprotected") {
+    const off = [grant.tokenIn, grant.tokenOut]
+      .filter((address) => setting(address)?.oracleCheckDisabled)
+      .map((address) => tokenMeta(state, address, config).symbol);
+    return `Price check off for ${off.join(" and ")}. The vault does not compare these trades with Chainlink, so Farmhands bound each trade by a fresh venue quote less your slippage limit.`;
+  }
+  return protectionText(protection);
+}
+
 type PermitToken = { symbol: string; decimals?: number };
 
 /** The same formatter reads both an exact transaction grant and a grant recorded on-chain. */

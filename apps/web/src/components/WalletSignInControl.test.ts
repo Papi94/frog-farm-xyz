@@ -406,7 +406,7 @@ describe("WalletSignInControlView and WithheldDetailsNotice (PR #78 UI)", () => 
     expect(failedFeedText).not.toContain("Sign in to see details");
     expect(failedFeedText).not.toContain("Signed · details private");
     expect(failedFeedText).toContain("Details unavailable: report signature could not be verified.");
-    expect(failedFeedText).toContain("Not verified yet");
+    expect(failedFeedText).toMatch(/Checking signature…|Signature did not verify/);
 
     // 2. No proof yet on empty payload: neutral checking/unavailable state, NEVER "signed and recorded".
     const pendingFeedHtml = renderToStaticMarkup(
@@ -424,7 +424,7 @@ describe("WalletSignInControlView and WithheldDetailsNotice (PR #78 UI)", () => 
     expect(pendingFeedText).not.toContain("Sign in to see details");
     expect(pendingFeedText).not.toContain("Signed · details private");
     expect(pendingFeedText).toContain("Details unavailable while signature check runs.");
-    expect(pendingFeedText).toContain("Not verified yet");
+    expect(pendingFeedText).toContain("Checking signature…");
 
     // 3. Verifier-confirmed "withheld" proof: shows signed withheld notice on both checks and trade rows.
     const verifiedWithheldMap = new Map<string, HeartbeatReport>([
@@ -558,7 +558,7 @@ describe("WalletSignInControlView and WithheldDetailsNotice (PR #78 UI)", () => 
           }),
         ),
       );
-      expect(pillHidden).toContain("Not verified yet");
+      expect(pillHidden).toContain("Checking signature…");
       expect(pillHidden).not.toContain("Verified in your browser");
       expect(pillHidden).not.toContain("Matches your signed settings");
 

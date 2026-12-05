@@ -8,7 +8,7 @@ import { formatDuration, formatRelative, formatUtc } from "@/lib/format";
 import { grantPermitProtection } from "@/lib/permit";
 import { defaultFarmhandEligibility, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
-import { GrantPermit } from "./GrantPermit";
+import { GrantPermit, rateWindowNote } from "./GrantPermit";
 import { PermitStamp } from "./PermitStamp";
 import { AddressText, Kv, Status, TokenPair, type StatusKind } from "./ui";
 
@@ -31,6 +31,8 @@ export function GrantCard({
   footer,
   adapterName,
   selected,
+  owner,
+  venueNote,
 }: {
   grant: GrantView;
   state: VaultState;
@@ -38,6 +40,10 @@ export function GrantCard({
   footer?: ReactNode;
   adapterName?: string;
   selected?: boolean;
+  /** The agent this permission belongs to. With it, the card leads with the agent's name, not the grant number. */
+  owner?: { name: string; role?: "buy" | "sell" };
+  /** What the trading venue behind this permission's adapter is, in one line, such as the Hedera demo swap. */
+  venueNote?: string;
 }) {
   const tIn = tokenMeta(state, g.tokenIn, config);
   const tOut = tokenMeta(state, g.tokenOut, config);
@@ -78,11 +84,13 @@ export function GrantCard({
       data-selected={selected || undefined}
       data-retired={retired || undefined}
       data-check-off={eligibility.checkOff}
-      aria-label={`Grant #${g.id}`}
+      aria-label={owner ? `${owner.name} ${owner.role ? `${owner.role} ` : ""}limits` : `Grant #${g.id}`}
     >
       <div className="ws-grant-heading">
         <div>
-          <PermitStamp>Grant #{g.id.toString()}</PermitStamp>
+          <PermitStamp>
+            {owner ? `${owner.name} · ${owner.role ? `${owner.role} ` : ""}limits` : `Grant #${g.id.toString()}`}
+          </PermitStamp>
           <TokenPair from={tIn.symbol} to={tOut.symbol} />
         </div>
         <div className="read-permit-badges">
@@ -90,17 +98,19 @@ export function GrantCard({
           {checkOffBadge && <Status {...checkOffBadge} />}
         </div>
       </div>
-      <GrantPermit grant={g} state={state} config={config} />
-      <details className="read-permit-details">
+      <GrantPermit grant={g} state={state} config={config} plainLimits={Boolean(owner)} />
+      {venueNote && <p className="small muted">{venueNote}</p>}
+      <details className="read-permit-details" open={Boolean(owner)}>
         <summary>Grant details</summary>
         <Kv
           rows={[
+            ...(owner ? [["Grant", `#${g.id.toString()}`] as [string, ReactNode]] : []),
             ["Operator", <AddressText key="o" config={config} address={g.operator} />],
             ["Adapter", <span key="a">{adapterName ?? adapterLabel(config, g.adapter)} <AddressText config={config} address={g.adapter} /></span>],
             ["Per-trade cap", amountText(g.maxAmountPerTrade, tIn)],
             ["Total budget", amountText(g.totalBudget, tIn)],
             ["Spent", amountText(g.spent, tIn)],
-            ["Rate limit", `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
+            ["Rate limit", owner ? rateWindowNote(g) : `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
             ["Expiry UTC", `${formatUtc(g.expiry)} · ${formatRelative(g.expiry, state.nowSeconds)}`],
             ["Output recipient", "This vault, enforced by both the adapter and the vault"],
             ["Default Farmhand", defaultFarmhandSummary],

@@ -22,7 +22,6 @@ import {
   computeEffectivePriceE8,
   describeSummaryStatus,
   formatAgeRelative,
-  formatAheadTrailingUsdE6,
   formatBpsPct,
   formatDirectionUsdE6,
   formatEndReasonLabel,
@@ -30,8 +29,6 @@ import {
   formatFarmhandName,
   formatPartialPricingReason,
   formatPriceE8,
-  formatSignedTokenRaw,
-  formatSignedUsdE6,
   formatTokenRaw,
   formatUsdE6,
   formatUsdE8,
@@ -41,6 +38,8 @@ import {
   formatUtcShortDate,
   formatUtcTime,
 } from "./format";
+import { describeTradesSoFar } from "@/components/plan/PlanStory";
+import { describeOverlap, formatVsHoldingUsdE6 } from "./planLimits";
 import type {
   PlanAsset,
   PlanFill,
@@ -338,7 +337,7 @@ function GrantBudgetBlock({
           ? "Over the configured cap"
           : `${remainingStr} ${symbol} remaining · ${
               grant.revoked
-                ? "Permission stopped on-chain"
+                ? "Limits stopped on-chain"
                 : `${remainingExecs} of ${grant.window.max} trades left per ${durationLabel(grant.window.seconds)}`
             }`
       }
@@ -366,7 +365,7 @@ function FillsSection({
   return (
     <section className="money-fills-section" aria-label="Trades behind the cost basis">
       <div className="money-tile-head">
-        <span className="fh-qa-kicker">TRADES BEHIND THE NUMBER</span>
+        <span className="fh-qa-kicker">TRADES</span>
         <span className="badge">
           On-chain · {bookFillCount} {bookFillCount === 1 ? "fill" : "fills"}
         </span>
@@ -518,6 +517,7 @@ export function PlanResults({
   const isTrenchDigger = !hostedUnverified && plan.farmhand === "trench-digger";
   const isWeathervane = !hostedUnverified && plan.farmhand === "weathervane";
   const isByo = plan.kind === "byo";
+  const overlap = describeOverlap(summary, formatFarmhandName);
   const howItEndsLine = renderPlanHowItEndsLine(plan);
 
   const { buyGrant, sellGrant } = grantsForPlanAsset(plan, planAsset);
@@ -665,6 +665,38 @@ export function PlanResults({
             ? "No remaining position"
             : `Target +${planAsset.takeProfit.upPct}% above cost`;
 
+  // The holding comparison is the whole vault's: worth today minus what the deposits would be worth if held
+  // (indexer money.planTradesEffectUsdE6). It is labelled as the vault's, and the agent's own trade count is a
+  // separate, plan-scoped line, so the two scopes never share one figure.
+  const tradesSoFar = book ? describeTradesSoFar(book) : undefined;
+  const comparisonBox = (isWeathervane || isTrenchDigger) && planAsset ? (
+    <div className="hire-contract-box">
+      <div className="money-tile-head">
+        <span className="fh-qa-kicker">YOUR VAULT VS JUST HOLDING</span>
+        <span className="badge">On-chain · Chainlink</span>
+      </div>
+      <p className="hire-contract-sentence">
+        {hasHoldingComparison
+          ? summary.money.planTradesEffectUsdE6 === "0"
+            ? "Your vault is worth the same as just holding your deposits."
+            : `Your vault is ${formatVsHoldingUsdE6(summary.money.planTradesEffectUsdE6!, formatUsdE6)} than just holding your deposits.`
+          : "The comparison with holding needs fresh prices for every token."}
+      </p>
+      {hasHoldingComparison && (
+        <p className="small muted">
+          If you had just held: {formatUsdE6(summary.money.holdDepositsNowUsdE6!)} · Worth today:{" "}
+          {formatUsdE6(summary.money.worthTodayUsdE6)}
+          {summary.overlap || summary.previousPlans.length > 0 ? " · Includes every plan on this vault" : ""}
+        </p>
+      )}
+      <p className="small muted">
+        {tradesSoFar
+          ? `${farmhandName} on this plan: ${tradesSoFar}${book && book.fills < 5 ? ". Too few trades to judge yet." : "."}`
+          : `Waiting for ${farmhandName}'s first trade on this plan.`}
+      </p>
+    </div>
+  ) : null;
+
   // Build visible non-N/A secondary tiles so tiles that would say "Not applicable" or "Unavailable" never render.
   const tdPrimaryTiles: ReactNode[] = [];
   const tdSecondaryTiles: ReactNode[] = [];
@@ -685,20 +717,6 @@ export function PlanResults({
         </MetricTile>,
       );
     }
-    tdPrimaryTiles.push(
-      <MetricTile
-        key="td-result"
-        label="RESULT SINCE HIRE"
-        badge={<span className="badge badge-info">Chainlink estimate</span>}
-        value={formatDirectionUsdE6(book.resultSinceHireUsdE6)}
-      >
-        <p className="small muted">
-          {book.upBps !== null ? `${formatBpsPct(book.upBps)} · ` : ""}
-          {book.fills} on-chain {book.fills === 1 ? "fill" : "fills"}
-        </p>
-      </MetricTile>,
-    );
-
     if (book.avgCostE8 !== null) {
       tdSecondaryTiles.push(
         <MetricTile
@@ -728,37 +746,8 @@ export function PlanResults({
     );
   }
 
-  const wvPrimaryTiles: ReactNode[] = [];
   const wvSecondaryTiles: ReactNode[] = [];
   if (isWeathervane && planAsset && book) {
-    wvPrimaryTiles.push(
-      <MetricTile
-        key="wv-result"
-        label="RESULT SINCE HIRE"
-        badge={<span className="badge badge-info">{vaultPriceBadgeText}</span>}
-        value={formatDirectionUsdE6(book.resultSinceHireUsdE6)}
-      >
-        <p className="small muted">
-          Realized {formatSignedTokenRaw(book.realized, planAsset.stable.decimals, stableSymbol)}
-        </p>
-      </MetricTile>,
-    );
-    if (hasHoldingComparison) {
-      wvPrimaryTiles.push(
-        <MetricTile
-          key="wv-holding"
-          label="COMPARED WITH HOLDING"
-          badge={<span className="badge">On-chain · Chainlink</span>}
-          value={formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6!)}
-        >
-          <p className="small muted">
-            Market move {formatSignedUsdE6(summary.money.marketMoveUsdE6!)} · If held{" "}
-            {formatUsdE6(summary.money.holdDepositsNowUsdE6!)}
-          </p>
-        </MetricTile>,
-      );
-    }
-
     // Hide the average-cost tile entirely when oversell is true (never show a "Not applicable" tile).
     if (!book.oversell && book.avgCostE8 !== null) {
       wvSecondaryTiles.push(
@@ -799,19 +788,13 @@ export function PlanResults({
     <div className="stack">
       {partialPricingNotice}
 
-      {summary.overlap && (
+      {overlap && (
         <Notice kind="warning">
           <div className="money-overlap-row">
-            <span>
-              <strong>More than one plan has live permissions on this vault.</strong>{" "}
-              Active plans:{" "}
-              {summary.overlap.plans
-                .map((entry) => formatFarmhandName(entry.farmhand, entry.kind, entry.settingsStatus))
-                .join(" and ")}.
-            </span>
+            <span>{overlap.text}</span>
             {onStopOverlap && (
               <button type="button" className="btn btn-danger btn-small" onClick={onStopOverlap}>
-                Stop the older plan
+                {overlap.button}
               </button>
             )}
           </div>
@@ -828,7 +811,7 @@ export function PlanResults({
               <h2>{farmhandName}</h2>
               <p className="small muted">
                 {hostedUnverified
-                  ? "Hosted plan · Scoped on-chain limits"
+                  ? "Farmhand · Limits set on-chain"
                   : isTrenchDigger
                     ? "Dip-buying plan · Rules only"
                     : isWeathervane
@@ -923,6 +906,8 @@ export function PlanResults({
           {/* TRENCH DIGGER VIEW */}
           {isTrenchDigger && planAsset && (
             <>
+              {comparisonBox}
+
               <div className="hire-contract-box">
                 <div className="money-tile-head">
                   <span className="fh-qa-kicker">YOUR COST BASIS · OWN BUYS ONLY</span>
@@ -1061,33 +1046,7 @@ export function PlanResults({
                 </div>
               )}
 
-              <div className="hire-contract-box">
-                <div className="money-tile-head">
-                  <span className="fh-qa-kicker">
-                    RESULT SINCE HIRE · {book ? `${book.fills} ${book.fills === 1 ? "TRADE" : "TRADES"}` : "NO TRADES YET"}
-                  </span>
-                  {book && book.fills < 5 && (
-                    <span className="badge">Too few trades to judge yet</span>
-                  )}
-                </div>
-                <p className="hire-contract-sentence">
-                  {book
-                    ? `${formatDirectionUsdE6(book.resultSinceHireUsdE6)} since hire`
-                    : "Waiting for Weathervane's first trade on this plan"}
-                  {hasHoldingComparison
-                    ? ` · ${formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6!)} compared with holding deposits`
-                    : ""}
-                </p>
-              </div>
-
-              {wvPrimaryTiles.length > 0 && (
-                <MetricTileGrid
-                  columns={wvPrimaryTiles.length === 1 ? 1 : 2}
-                  ariaLabel="Weathervane primary metrics"
-                >
-                  {wvPrimaryTiles}
-                </MetricTileGrid>
-              )}
+              {comparisonBox}
 
               <ResponsiveMoreDetails summaryLabel="More details">
                 {wvSecondaryTiles.length > 0 && (
@@ -1161,8 +1120,8 @@ export function PlanResults({
                   <span className="fh-qa-kicker">
                     {hostedUnverified
                       ? plan.settingsStatus === "invalid"
-                        ? "HOSTED PLAN · SETTINGS CHECK"
-                        : "HOSTED PLAN · SETTINGS PENDING"
+                        ? "FARMHAND · SETTINGS CHECK"
+                        : "FARMHAND · SETTINGS PENDING"
                       : isByo
                         ? "YOUR OWN AGENT · SCOPED ON-CHAIN LIMITS"
                         : "PLAN STATUS"}
@@ -1177,7 +1136,7 @@ export function PlanResults({
                       : plan.state === "parked"
                         ? renderPlanParkedLine(plan.farmhand, plan.kind, plan.settingsStatus)
                         : book
-                          ? `${formatDirectionUsdE6(book.resultSinceHireUsdE6)} across ${book.fills} on-chain ${book.fills === 1 ? "fill" : "fills"}`
+                          ? `${book.fills} on-chain ${book.fills === 1 ? "trade" : "trades"} so far`
                           : statusBadge.label}
                 </p>
                 {plan.kind === "hosted" && plan.settingsStatus === "invalid" && plan.settingsInvalidCode && (
@@ -1243,10 +1202,7 @@ export function PlanResults({
             </details>
           )}
 
-          <p className="small muted">
-            On-chain amounts at block {summary.asOf.block}.
-            {summary.testnet ? " Testnet values use Chainlink test feeds and have no real dollar value." : ""}
-          </p>
+          <p className="small muted">On-chain amounts at block {summary.asOf.block}.</p>
         </div>
       </section>
     </div>

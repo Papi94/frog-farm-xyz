@@ -310,6 +310,18 @@ export function VaultMoneyHeader({
           depositHref={actionsDisabledByOrigin ? undefined : depositHref}
           withdrawHref={actionsDisabledByOrigin ? undefined : withdrawHref}
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
+          feeds={config.tokens.flatMap((token) =>
+            token.feed
+              ? [
+                  {
+                    token: token.address,
+                    address: token.feed.address,
+                    description: token.feed.description,
+                    heartbeatSeconds: token.feed.heartbeatSeconds,
+                  },
+                ]
+              : [],
+          )}
           originBadge={originBadge}
           latestReport={latestReport}
           latestReportGrantId={latestReportGrantId}
@@ -671,9 +683,9 @@ export function VaultOverviewContent({
       <div className="stack vault-dash-overview" data-overview-mode="fallback">
         <section className="card" aria-label="Vault overview actions">
           <span className="eyebrow">VAULT OVERVIEW</span>
-          <h2>Manage your vault directly on-chain</h2>
+          <h2>Your vault is ready. Add an agent.</h2>
           <p className="muted">
-            Deposit funds, inspect active trading permissions, or set up a Farmhand plan using direct on-chain reads.
+            Deposit, check the signed limits, or hire a Farmhand. Everything here is read from the chain.
           </p>
           <div className="actions">
             {onOpenBalances && (
@@ -749,7 +761,7 @@ export function VaultOverviewContent({
 
       {holdingNote && (
         <Notice kind="info">
-          <p>Keeping your tokens in your vault. Only your wallet can withdraw.</p>
+          <p>Keeping your tokens in your vault. Only you can withdraw.</p>
         </Notice>
       )}
 
@@ -807,9 +819,9 @@ export function VaultOverviewContent({
             <Notice kind="info">
               <div className="vault-dash-notice-row">
                 <p>
-                  <strong>Live signed checks are not available yet.</strong>{" "}
+                  <strong>Signed reports are not available yet.</strong>{" "}
                   {heartbeat.unavailableMessage ??
-                    "Signed check proofs will appear here once the heartbeat endpoint is live."}
+                    "Signed reports will appear here once the agent sends its first one."}
                 </p>
                 {heartbeat.status !== "not-configured" && heartbeat.onRetry && (
                   <button
