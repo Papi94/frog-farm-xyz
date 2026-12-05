@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Address } from "viem";
 import { Icon } from "@/components/icons";
 import { AddressText, explorerUrl, Notice, Status } from "@/components/ui";
+import { vaultHref } from "@/components/FarmContext";
 import { FieldLoading } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
 import type { WalletSessionState } from "@/lib/auth/session";
@@ -332,11 +333,29 @@ export function IndexedProposalsList({
                       <Status label={statusInfo.label} kind={statusInfo.badgeKind} />
                       <span className="badge">{preview.kindLabel}</span>
                       {isDismissed && <Status label="Dismissed locally" kind="neutral" />}
+                      {item.adapterWatch?.status === "adapter-changed" && <Status label="Code changed" kind="danger" />}
                     </div>
 
                     <h3 className="ff-inbox-row-headline">{preview.headline}</h3>
 
                     <p className="small ff-inbox-row-meaning">{statusInfo.meaning}</p>
+
+                    {item.adapterWatch?.status === "adapter-changed" && (
+                      <Notice kind="danger">
+                        {item.status === "executed" ? (
+                          <>
+                            <strong>This adapter&apos;s code changed after you added it.</strong> Your agent holds.{" "}
+                            <Link className="text-link" href={vaultHref("/adapters", item.request.proposal.vault)}>
+                              Disable adapter
+                            </Link>
+                          </>
+                        ) : (
+                          <>
+                            <strong>This adapter&apos;s code changed after your agent asked.</strong> Its checks will block it.
+                          </>
+                        )}
+                      </Notice>
+                    )}
 
                     {!preview.payloadValid && (
                       <p className="small muted">

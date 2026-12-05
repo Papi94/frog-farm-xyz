@@ -423,6 +423,9 @@ func (v *VerifiedProposal) CheckPayload() error {
 	if err != nil {
 		return err
 	}
+	if err := checkAdapterEnvelope(parsed.Adapter, v.ChainID, v.Proposal.Vault); err != nil {
+		return err
+	}
 	if v.Authorization != nil {
 		for _, id := range append(append([]*big.Int{}, parsed.ReplaceGrantIDs...), parsed.GrantIDs...) {
 			if id.Cmp(v.Authorization.Authorization.GrantID) != 0 {
@@ -449,6 +452,9 @@ func (req ProposalRequest) Verify(chainID uint64) (VerifiedProposal, error) {
 	}
 	parsed, err := ValidatePayload(p.Kind, payload)
 	if err != nil {
+		return VerifiedProposal{}, err
+	}
+	if err := checkAdapterEnvelope(parsed.Adapter, chainID, p.Vault); err != nil {
 		return VerifiedProposal{}, err
 	}
 	if err := recoverAs(p.Digest(chainID), sig, p.Proposer, "proposer"); err != nil {

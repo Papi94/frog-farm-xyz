@@ -10,7 +10,7 @@ import (
 // TestPayloadFixtures runs every schemas/examples/byo fixture through ValidatePayload: valid ones pass, invalid ones
 // fail. It keeps the Go checker in agreement with the JSON Schemas.
 func TestPayloadFixtures(t *testing.T) {
-	for _, kind := range []string{KindPermitGrant, KindPermitChange, KindPermitRevoke} {
+	for _, kind := range []string{KindPermitGrant, KindPermitChange, KindPermitRevoke, KindAdapterEnable} {
 		for _, verdict := range []string{"valid", "invalid"} {
 			dir := filepath.Join(schemasDir, "examples", "byo", "proposal."+kind+".v1", verdict)
 			entries, err := os.ReadDir(dir)

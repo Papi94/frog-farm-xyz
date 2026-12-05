@@ -35,6 +35,8 @@ export function isAdapterEnableKind(kind: string): kind is AdapterEnableKind {
 
 const addressPattern = /^0x[0-9a-fA-F]{40}$/;
 const codehashPattern = /^0x[0-9a-f]{64}$/;
+/** Zero, and keccak256 of empty code: neither can be a deployed adapter. */
+const impossibleCodehashes = new Set(["0x" + "0".repeat(64), "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"]);
 const vectorPattern = /^0x(?:[0-9a-f]{2}){1,512}$/;
 const required = ["schemaVersion", "kind", "chainId", "vault", "adapter", "codehash", "sourceUrl", "routeEncoding", "pairs", "purpose"];
 
@@ -45,22 +47,18 @@ function address(value: unknown): Address {
   return value.toLowerCase() as Address;
 }
 
+/** The schema's https pattern. No user info, so the link cannot hide its real host. */
+const sourceUrlPattern = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*)?$/;
+
 function httpsUrl(value: unknown): string {
-  if (typeof value !== "string" || value.length < 1 || value.length > 512) throw new ByoError("payload-invalid");
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new ByoError("payload-invalid");
-  }
-  if (url.protocol !== "https:" || url.username || url.password) throw new ByoError("payload-invalid");
+  if (typeof value !== "string" || value.length > 512 || !sourceUrlPattern.test(value)) throw new ByoError("payload-invalid");
   return value;
 }
 
 function purposeText(value: unknown): string {
   if (typeof value !== "string") throw new ByoError("payload-invalid");
   const length = [...value].length;
-  if (length < 1 || length > 140 || /[\u0000-\u001f\u007f-\u009f<>]/.test(value) || value.trim() !== value) {
+  if (length < 1 || length > 140 || /[\u0000-\u001f\u007f-\u009f<>\u202a-\u202e\u2066-\u2069]/.test(value)) {
     throw new ByoError("payload-invalid");
   }
   return value;
@@ -79,7 +77,9 @@ export function parseAdapterEnablePayload(bytes: Uint8Array, chainId: number): A
   }
   const vault = address(value.vault);
   const adapter = address(value.adapter);
-  if (typeof value.codehash !== "string" || !codehashPattern.test(value.codehash)) throw new ByoError("payload-invalid");
+  if (typeof value.codehash !== "string" || !codehashPattern.test(value.codehash) || impossibleCodehashes.has(value.codehash)) {
+    throw new ByoError("payload-invalid");
+  }
   const sourceUrl = httpsUrl(value.sourceUrl);
   const routeEncoding = value.routeEncoding;
   if (routeEncoding !== "uniswap-v3-path" && routeEncoding !== "custom") throw new ByoError("payload-invalid");

@@ -1,6 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import adapterProposals from "../../../../../schemas/examples/indexer/proposals.v1/valid/adapter-enable.json";
+import type { ProposalsPageProposal } from "@/lib/indexer/proposals";
+import { IndexedProposalsList } from "./IndexedProposalsList";
 import { EnabledAdaptersSection, type EnabledAdapterRow } from "@/components/EnabledAdapters";
 import { baseConfig, getChainConfig } from "@/config/chains";
 import { encodeSetAdapter } from "@/lib/vaultCalls";
@@ -201,5 +204,28 @@ describe("enabled adapters section", () => {
     expect(html).not.toContain("Code changed");
     expect(html).toContain("1 adapter on");
     expect(button(html, "Disable adapter")).toContain("disabled");
+  });
+});
+
+describe("requests list", () => {
+  it("previews adapter proposals with the agent's purpose and the adapter-changed flag", () => {
+    const hedera = getChainConfig(adapterProposals.chainId)!;
+    const html = renderToStaticMarkup(
+      createElement(IndexedProposalsList, {
+        config: hedera,
+        feed: {
+          kind: "ready",
+          vault: adapterProposals.vault as `0x${string}`,
+          items: adapterProposals.items as unknown as ProposalsPageProposal[],
+          stale: false,
+          hasMore: false,
+        },
+        onOpenProposal: noop,
+      }),
+    );
+    expect(html).toContain("New way to trade");
+    expect(html).toContain("Your agent wants to add a new way to trade:");
+    expect(html).toContain("Code changed");
+    expect(html).toContain("Its checks will block it.");
   });
 });

@@ -39,7 +39,7 @@ function rowTier(adapter: EnabledAdapter, checked?: AdapterTier): EnabledAdapter
 export function useEnabledAdapters(scope: VaultScope) {
   const { config, vault } = scope;
   const client = usePublicClient({ chainId: config.id });
-  const indexed = useIndexerView(config, vault, "adapters", new URLSearchParams(), (value) => parseIndexedAdapters(value), () => 30_000);
+  const indexed = useIndexerView(config, vault, "adapters", new URLSearchParams(), parseIndexedAdapters, () => 30_000);
   const indexedItems: IndexedAdapter[] | undefined = indexed.data;
   const grantAdapters = scope.state.data?.grants.map((g) => g.adapter) ?? [];
   const originBlock = scope.origin.data?.status === "verified" ? scope.origin.data.blockNumber : undefined;

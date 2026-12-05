@@ -71,7 +71,7 @@ function CheckRow({ check }: { check: AdapterCheck }) {
   const display = checkStatusDisplay(check.status);
   const symbolClass = display.symbol === "ok" ? "" : display.symbol === "danger" ? " ws-check-danger" : " ws-check-neutral";
   return (
-    <li className="ws-decision-check" data-check-id={check.id} data-check-status={check.status}>
+    <div role="listitem" className="ws-decision-check" data-check-id={check.id} data-check-status={check.status}>
       <span className={`ws-check-symbol${symbolClass}`} aria-hidden="true">
         <Icon name={check.status === "pass" ? "check" : check.status === "fail" ? "close" : "clock"} />
       </span>
@@ -95,7 +95,7 @@ function CheckRow({ check }: { check: AdapterCheck }) {
           )}
         </p>
       </div>
-    </li>
+    </div>
   );
 }
 
@@ -324,11 +324,11 @@ export function AdapterRequestCard({
 
         <div>
           <span className="fh-qa-kicker">CHECKS YOUR BROWSER RAN</span>
-          <ol className="ws-decision-checks" aria-label="Adapter checks">
+          <div role="list" className="ws-decision-checks" aria-label="Adapter checks">
             {report.checks.map((check) => (
               <CheckRow key={check.id} check={check} />
             ))}
-          </ol>
+          </div>
         </div>
 
         {needsTypedConfirm && (

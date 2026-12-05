@@ -50,7 +50,7 @@ var compiledSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, err
 		ids[e.Name()] = id
 	}
 	out := map[string]*jsonschema.Schema{}
-	for _, kind := range []string{KindPermitGrant, KindPermitChange, KindPermitRevoke} {
+	for _, kind := range []string{KindPermitGrant, KindPermitChange, KindPermitRevoke, KindAdapterEnable} {
 		id, ok := ids["proposal."+kind+".v1.schema.json"]
 		if !ok {
 			return nil, fmt.Errorf("byo schema for %s is not embedded", kind)
@@ -78,12 +78,14 @@ type GrantParams struct {
 }
 
 // Payload is a checked proposal payload. Grant is set for permit.grant and permit.change, ReplaceGrantIDs for
-// permit.change, and GrantIDs for permit.revoke. Reason is the optional typed reason, verbatim.
+// permit.change, GrantIDs for permit.revoke, and Adapter for adapter.enable. Reason is the optional typed reason,
+// verbatim.
 type Payload struct {
 	Kind            string
 	Grant           *GrantParams
 	ReplaceGrantIDs []*big.Int
 	GrantIDs        []*big.Int
+	Adapter         *AdapterEnable
 	Reason          json.RawMessage
 }
 
@@ -111,7 +113,10 @@ type payloadJSON struct {
 // ValidatePayload checks payload bytes for kind: the byte rules shared with report payloads (UTF-8 JSON object, at
 // most MaxPayloadBytes, no repeated member names), the kind's JSON Schema, and the rules a schema cannot state, which
 // FrogVault would otherwise reject at grant time: non-zero adapter and tokens, tokenIn != tokenOut,
-// maxAmountPerTrade <= totalBudget, and unique field keys within the reason.
+// maxAmountPerTrade <= totalBudget, and unique field keys within the reason. For adapter.enable: non-zero vault and
+// adapter, adapter != vault and not a pair token, a codehash of real code, an https source URL, plain-text purpose,
+// unique route vectors and pairs, and route vectors for a custom encoding. Binding the payload's chainId and vault to
+// the signed request is the verifier's step (Verify, CheckPayload).
 func ValidatePayload(kind string, b []byte) (Payload, error) {
 	if !ValidKind(kind) {
 		return Payload{}, reject(CodeUnknownKind, "kind is not a proposal kind")
@@ -132,6 +137,13 @@ func ValidatePayload(kind string, b []byte) (Payload, error) {
 	}
 	if err := schemas[kind].Validate(inst); err != nil {
 		return Payload{}, reject(CodePayloadInvalid, "payload does not match the %s schema", kind)
+	}
+	if kind == KindAdapterEnable {
+		a, err := parseAdapterEnable(b)
+		if err != nil {
+			return Payload{}, err
+		}
+		return Payload{Kind: kind, Adapter: a}, nil
 	}
 	var p payloadJSON
 	if err := json.Unmarshal(b, &p); err != nil {

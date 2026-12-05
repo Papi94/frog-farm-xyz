@@ -1,14 +1,17 @@
-import { getAbiItem, isAddress, keccak256, type Address, type Hex, type PublicClient } from "viem";
+import { getAbiItem, keccak256, type Address, type Hex, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
+import adaptersSchema from "../../../../schemas/indexer/adapters.v1.schema.json";
 import { inSignedManifest } from "./adapterChecks";
+import { assertVaultScope, checkedResponse } from "./indexer/client";
+import type { AdaptersPage } from "./indexer/generated";
 import { scanLogRanges, scanRanges } from "./chainReads";
 import { same } from "./reports/envelopes";
 
 const adapterSetEvent = getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" });
 
 /** Advisory codehash watch from the indexer's adapters view. The browser re-reads enabled state and code itself. */
-export type AdapterWatchStatus = "unchecked" | "ok" | "adapter-changed";
+export type AdapterWatchStatus = AdaptersPage["items"][number]["status"];
 export interface IndexedAdapter {
   adapter: Address;
   enabled: boolean;
@@ -99,24 +102,15 @@ export async function readEnabledAdapters(
   return { adapters: items.filter((item): item is EnabledAdapter => item !== undefined), partial };
 }
 
-const codehashPattern = /^0x[0-9a-f]{64}$/;
-
-/** Parses the indexer's adapters view leniently: unknown fields are ignored and bad entries are dropped. */
-export function parseIndexedAdapters(value: unknown): IndexedAdapter[] {
-  const items = value && typeof value === "object" ? (value as { items?: unknown }).items : undefined;
-  if (!Array.isArray(items)) throw new Error("The indexer returned an invalid adapters list.");
-  return items.flatMap((item): IndexedAdapter[] => {
-    if (!item || typeof item !== "object") return [];
-    const raw = item as Record<string, unknown>;
-    if (typeof raw.adapter !== "string" || !isAddress(raw.adapter, { strict: false }) || typeof raw.enabled !== "boolean") return [];
-    const hash = (v: unknown) => (typeof v === "string" && codehashPattern.test(v) ? (v as Hex) : undefined);
-    const status = raw.status === "unchecked" || raw.status === "ok" || raw.status === "adapter-changed" ? raw.status : undefined;
-    return [{
-      adapter: raw.adapter.toLowerCase() as Address,
-      enabled: raw.enabled,
-      codehash: hash(raw.codehash),
-      observedCodehash: raw.observedCodehash === null ? null : hash(raw.observedCodehash),
-      status,
-    }];
-  });
+/** Validates the indexer's adapters view (schemas/indexer/adapters.v1) for this chain and vault. */
+export function parseIndexedAdapters(value: unknown, scope: { chainId: number; vault: Address }): IndexedAdapter[] {
+  const page = checkedResponse<AdaptersPage>(adaptersSchema, value);
+  assertVaultScope(page, scope);
+  return page.items.map((item) => ({
+    adapter: item.adapter.toLowerCase() as Address,
+    enabled: true,
+    codehash: item.codehash ?? undefined,
+    observedCodehash: item.observedCodehash,
+    status: item.status,
+  }));
 }

@@ -492,7 +492,7 @@ export function summarizeIndexedProposal(
   item: ProposalsPageProposal,
   chainId: number,
 ): IndexedProposalPreview {
-  if ((item.kind as string) === ADAPTER_ENABLE_KIND) {
+  if (item.kind === ADAPTER_ENABLE_KIND) {
     try {
       const decoded = decodePayloadBytes(item.request.payloadBase64);
       if (typeof decoded === "string") throw new Error(decoded);

@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:adapters:v1",
+  "title": "Indexer read API: GET /v1/vaults/{vault}/adapters, version 1",
+  "description": "The adapters the vault has enabled (the latest AdapterSet for each is enabled = true), in the order they were enabled, with the indexer's codehash watch (BYO scope 7). When an adapter is enabled, the indexer records keccak256 of its runtime code at the enabling block (or, when the node has no state for that block, at the first block it could read, codehashBlock); afterwards it re-reads the code every few minutes. status adapter-changed means the code differs from the recorded codehash, including when it is gone: the agent holds and the inbox offers setAdapter(adapter, false). The watch is advisory: the browser re-reads the code itself before it shows any adapter as safe. Codes and numbers only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "chainId",
+    "vault",
+    "items"
+  ],
+  "properties": {
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/adapter"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Lowercase hex address. The indexer always serves lowercase.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "block": {
+      "description": "Block number as a JSON integer.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "unixTime": {
+      "description": "Unix seconds as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$"
+    },
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "enabledBlock",
+        "enabledTx",
+        "enabledAt",
+        "codehash",
+        "codehashBlock",
+        "observedCodehash",
+        "checkedAt",
+        "status"
+      ],
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/address"
+        },
+        "enabledBlock": {
+          "description": "The block of the AdapterSet that enabled it most recently after it was disabled or never enabled. A repeated enable while enabled keeps the first.",
+          "$ref": "#/$defs/block"
+        },
+        "enabledTx": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "enabledAt": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "codehash": {
+          "description": "keccak256 of the runtime code recorded for this enable, or null until recorded.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "codehashBlock": {
+          "description": "The block codehash was read at: enabledBlock, or a later block when the node could not serve enabledBlock. null until recorded.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/block"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedCodehash": {
+          "description": "keccak256 of the runtime code at the indexer's latest read, or null before it.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkedAt": {
+          "description": "The indexer clock at the latest read, or null before it.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "description": "unchecked until both codehash and observedCodehash are known; then ok when they are equal and adapter-changed when they differ.",
+          "enum": [
+            "unchecked",
+            "ok",
+            "adapter-changed"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "ok",
+                  "adapter-changed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "codehash": {
+                "$ref": "#/$defs/bytes32"
+              },
+              "codehashBlock": {
+                "$ref": "#/$defs/block"
+              },
+              "observedCodehash": {
+                "$ref": "#/$defs/bytes32"
+              },
+              "checkedAt": {
+                "$ref": "#/$defs/unixTime"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

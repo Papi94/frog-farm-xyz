@@ -8,12 +8,14 @@ These files cover pairing an outside agent with a vault and the agent's permissi
 | [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, proposed by the agent and checked against the manifest (below). Also the pairing's embedded initial proposal. | Frozen in S0. D3 added `minItems: 1` to `routeHashes`. |
 | [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Frozen in S0. D3 added `minItems: 1` to `routeHashes`. |
 | [proposal.permit.revoke.v1.schema.json](proposal.permit.revoke.v1.schema.json) | `grantIds` to revoke. | Frozen in S0 |
+| [proposal.adapter.enable.v1.schema.json](proposal.adapter.enable.v1.schema.json) | An adapter the agent built: `chainId`, `vault`, `adapter`, `codehash`, `sourceUrl`, `routeEncoding`, optional `routeVectors`, 1 to 4 `pairs`, and a plain-text `purpose` of at most 140 characters. The browser builds `setAdapter(adapter, true)` only after its own checks ([Agent-built adapters](#agent-built-adapters-adapterenable)). | Agent-built adapters |
 | [pairing-bundle.v1.schema.json](pairing-bundle.v1.schema.json) | The JSON a pairing link carries. | D3 |
 | [proposal-request.v1.schema.json](proposal-request.v1.schema.json) | The JSON an inbox link carries, and the wave 3 ingest body. | D3 |
 | [tighten-vectors.json](tighten-vectors.json) | The "Tighten and sign" rule as vectors: which built grants match a proposed one. `byo.Tightens` (the indexer's executed matching) and the browser's `tighten` both run them. | D4 |
 | [proposal-response.v1.schema.json](proposal-response.v1.schema.json) | The answer of `POST /v1/byo/proposals`: a status and a code, never an echo of the request. | D4 |
 | [wordlist.json](wordlist.json) | The 256 fingerprint words. Never reorder or edit them. | D3 |
 | [vectors.json](vectors.json) | Shared vectors: EIP-712 hashes and signatures, bundles, links, rejection codes, fingerprints, `stateHash`. | D3 |
+| [adapter-vectors.json](adapter-vectors.json) | The same for `adapter.enable` requests, in the same format: two signed requests (operator and reporter), the payload rules a schema cannot state, and the `stateHash`. | Agent-built adapters |
 | [gen/main.go](gen/main.go) | Writes `vectors.json` with go-ethereum's `apitypes` and ABI packer, independently of `backend/internal/byo`. | D3 |
 | [cast-check.sh](cast-check.sh) | Cross-checks `vectors.json` with Foundry's `cast`. | D3 |
 
@@ -76,11 +78,11 @@ Verifiers return the first failing check's code. The vectors pin these codes.
 1. Strict JSON → `malformed`.
 2. `schemaVersion` (`malformed`); `chainId` → `chain-mismatch`.
 3. Field formats and signature format → `malformed`; non-zero addresses → `malformed`.
-4. `kind` is `permit.grant`, `permit.change`, or `permit.revoke` → `unknown-kind`.
+4. `kind` is `permit.grant`, `permit.change`, `permit.revoke`, or `adapter.enable` → `unknown-kind`.
 5. `playbookHash` is zero → `nonzero-playbook`.
 6. `nonce >= 1` → `malformed`.
 7. `issuedAt < expiresAt <= issuedAt + 72 h` → `bad-expiry`.
-8. Payload size (`payload-too-large`), hash (`payload-hash-mismatch`), then the kind's rules (`payload-invalid`).
+8. Payload size (`payload-too-large`), hash (`payload-hash-mismatch`), then the kind's rules (`payload-invalid`). For `adapter.enable` these include the payload's `chainId` and `vault` equal to the request's.
 9. The signature recovers to `proposer` → `bad-signature`, `signer-mismatch`.
 10. If `proposer == operator`, `authorization` must be absent (`malformed`). Otherwise it must be present and verify, for the same chain, vault, and operator, naming `proposer` as reporter, with the proposal's `issuedAt` not after its `expiresAt`; and every grant the payload names, `replaceGrantIds` or `grantIds`, must be the authorization's `grantId`. A reporter speaks only for its own grant. It may propose a `permit.grant`, which names no existing grant → `reporter-not-authorized`.
 
@@ -108,5 +110,15 @@ All reads are at `basedOnBlock`. Which items, in order:
 | `permit.grant` | none | the new grant's `tokenIn`, `tokenOut` | the new grant's `adapter` |
 | `permit.change` | `replaceGrantIds` | the new grant's `tokenIn`, `tokenOut` | the new grant's `adapter` |
 | `permit.revoke` | `grantIds` | none | none |
+| `adapter.enable` | none | none | the proposed `adapter` |
 
 The browser rebuilds the preimage by prepending each id or address to the raw `eth_call` return data at the latest block. A different hash means "The vault changed since your agent asked." It is a warning, because any trade on a replaced grant changes `spent` and the window counters.
+
+## Agent-built adapters (`adapter.enable`)
+
+An agent that built its own `ISwapAdapter` asks the owner to enable it with an `adapter.enable` proposal (BYO scope 7). The envelope, signer rules, nonces, quotas, and expiry are those of every proposal. The payload is evidence, never trust:
+
+- `codehash` is keccak256 of the adapter's runtime code, which `frogfarm-agent propose adapter` reads from the chain itself. The indexer reads the code again at ingest and refuses `adapter-no-code` or `adapter-codehash-mismatch`. Afterwards it re-reads the code every few minutes: a difference shows as `adapterWatch.status` `adapter-changed` on the proposal, and on `GET /v1/vaults/{v}/adapters` for adapters the vault has enabled.
+- Payload rules beyond the schema (`payload-invalid`): `chainId` and `vault` equal the request's; `adapter` is not the vault and not a pair token; pair tokens are not the vault; addresses are lowercase or EIP-55; `sourceUrl` is an https URL with a host and no credentials; `purpose` has no control, bidirectional-override, or angle-bracket characters.
+- The browser re-runs every check itself (code and codehash, verified source, no proxy, no DELEGATECALL, CALLCODE, or SELFDESTRUCT, no owner or upgrade functions, the exact `swap` selector, and a simulated swap where the chain allows it) and builds `setAdapter(adapter, true)` only when they pass. A grant that uses the adapter is a separate `permit.grant` proposal.
+- Executed: the first indexed `AdapterSet(adapter, true)` on the vault after `basedOnBlock` and no later than `expiresAt`.

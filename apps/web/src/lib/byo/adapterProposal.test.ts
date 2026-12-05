@@ -1,6 +1,8 @@
 import { concatHex, keccak256, stringToBytes, toFunctionSelector, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import adapterVectors from "../../../../../schemas/byo/adapter-vectors.json";
 import { getChainConfig } from "@/config/chains";
 import { SWAP_SELECTOR } from "../adapterChecks";
 import { encodeSetAdapter } from "../vaultCalls";
@@ -14,6 +16,15 @@ import {
 import { ByoError, encodeFragmentBytes, decodeFragment } from "./bundle";
 import { stateHash } from "./stateHash";
 import { byoTypedData } from "./verify";
+
+type AdapterVectorCase = {
+  name: string;
+  vector: {
+    bundleJSON?: string; bundle?: { chainId: number }; link?: string; expectedError?: string; digest?: string;
+    payload?: string; authorizationDigest?: string;
+    state?: { adapters: { adapter: string; enabled: boolean }[]; stateHash: string };
+  };
+};
 
 const CHAIN = 84532;
 const config = getChainConfig(CHAIN)!;
@@ -192,4 +203,53 @@ describe("reviewAdapterProposal", () => {
     // The proposal promised CODE's hash, so check a fails too; either way the tier is blocked.
     expect(result.status === "review" && result.report.tier).toBe("blocked");
   });
+});
+
+describe("shared adapter.enable vectors from the Go generator", () => {
+  for (const { name, vector } of adapterVectors.cases as AdapterVectorCase[]) {
+    it(name, async () => {
+      if (!vector.bundleJSON) {
+        const raw = vector.state!;
+        const state = {
+          grants: [], tokens: [],
+          adapters: raw.adapters.map((a) => ({ adapter: a.adapter as Address, enabled: a.enabled })),
+        };
+        expect(stateHash(state)).toBe(raw.stateHash);
+        return;
+      }
+      const bytes = new TextEncoder().encode(vector.bundleJSON);
+      if (vector.link) expect(decodeFragment(new URL(vector.link).hash)).toEqual(bytes);
+      expect(isAdapterProposalBytes(bytes)).toBe(true);
+      if (vector.expectedError) {
+        await expect(verifyAdapterProposalRequest(bytes, vector.bundle!.chainId)).rejects.toMatchObject({ code: vector.expectedError });
+        return;
+      }
+      const verified = await verifyAdapterProposalRequest(bytes, adapterVectors.chainId);
+      expect(verified.digest).toBe(vector.digest);
+      expect(new TextDecoder().decode(verified.payloadBytes)).toBe(vector.payload);
+      if (vector.authorizationDigest) expect(verified.authorizationDigest).toBe(vector.authorizationDigest);
+      if (vector.state) {
+        const adapters = vector.state.adapters.map((a) => ({ adapter: a.adapter as Address, enabled: a.enabled }));
+        expect(stateHash({ grants: [], tokens: [], adapters })).toBe(vector.state.stateHash);
+        expect(verified.proposal.stateHash).toBe(vector.state.stateHash);
+      }
+    });
+  }
+});
+
+describe("shared adapter.enable payload schema fixtures", () => {
+  const dirs = new URL("../../../../../schemas/examples/byo/proposal.adapter.enable.v1/", import.meta.url);
+  for (const status of ["valid", "invalid"] as const) {
+    const dir = new URL(status + "/", dirs);
+    for (const file of readdirSync(dir)) {
+      it(status + " " + file, () => {
+        const bytes = readFileSync(new URL(file, dir));
+        const raw = JSON.parse(bytes.toString("utf8")) as { chainId?: unknown };
+        const chainId = typeof raw.chainId === "number" ? raw.chainId : CHAIN;
+        const parse = () => parseAdapterEnablePayload(bytes, chainId);
+        if (status === "valid") expect(parse().kind).toBe(ADAPTER_ENABLE_KIND);
+        else expect(parse).toThrow("payload-invalid");
+      });
+    }
+  }
 });
