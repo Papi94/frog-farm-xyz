@@ -49,9 +49,10 @@ type Settings struct {
 	DecisionModel     string `json:"decisionModel"`
 	ModelThresholdBps int64  `json:"modelThresholdBps"`
 	NewsGate          string `json:"newsGate"`
-	ExitBeforeExpiry  bool   `json:"exitBeforeExpiry,omitempty"`
-	// MaxSlippageBps preserves an explicit signed quote slippage limit. A nil field stays out of the document.
-	MaxSlippageBps *int64 `json:"maxSlippageBps,omitempty"`
+	// MaxSlippageBps is the owner's slippage limit below a fresh venue quote: maxSlippageBps, or
+	// sdk.DefaultMaxSlippageBps when the document omits it.
+	MaxSlippageBps   int64 `json:"maxSlippageBps"`
+	ExitBeforeExpiry bool  `json:"exitBeforeExpiry,omitempty"`
 }
 
 // Defaults returns the default settings for a chain, stable, and asset: MA 50, 3% buffer, 60% share, 10 point band,
@@ -60,7 +61,7 @@ func Defaults(chainID uint64, stable, asset string) Settings {
 	return Settings{
 		schema: SettingsSchemaV2, ChainID: chainID, Stable: stable, Asset: asset, MADays: 50, HysteresisBps: 300, RiskOnShareBps: 6000,
 		RebalanceBandBps: 1000, LossParkBps: 1200, OnPark: OnParkHold, DecisionModel: ModelOff,
-		ModelThresholdBps: DefaultModelThresholdPct * 100, NewsGate: GateOn,
+		ModelThresholdBps: DefaultModelThresholdPct * 100, NewsGate: GateOn, MaxSlippageBps: sdk.DefaultMaxSlippageBps,
 	}
 }
 
@@ -70,6 +71,7 @@ type wire struct {
 	Rulebook         *string         `json:"rulebook"`
 	ChainID          json.RawMessage `json:"chainId"`
 	Stable           *string         `json:"stable"`
+	MaxSlippageBps   json.RawMessage `json:"maxSlippageBps"`
 	Asset            *string         `json:"asset"`
 	MADays           json.RawMessage `json:"maDays"`
 	HysteresisPct    json.RawMessage `json:"hysteresisPct"`
@@ -83,7 +85,6 @@ type wire struct {
 	ModelThreshold   json.RawMessage `json:"modelThresholdPct"`
 	NewsGate         *string         `json:"newsGate"`
 	ExitBeforeExpiry json.RawMessage `json:"exitBeforeExpiry"`
-	MaxSlippageBps   json.RawMessage `json:"maxSlippageBps"`
 }
 
 var addressPattern = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
@@ -99,8 +100,6 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		return Settings{}, errors.New(`schemaVersion must be "2" or "3"`)
 	case *w.SchemaVersion == "2" && w.ExitBeforeExpiry != nil:
 		return Settings{}, errors.New("exitBeforeExpiry requires weathervane.v3")
-	case *w.SchemaVersion == "2" && w.MaxSlippageBps != nil:
-		return Settings{}, errors.New("maxSlippageBps requires weathervane.v3")
 	case w.Farmhand == nil || *w.Farmhand != Name:
 		return Settings{}, errors.New(`farmhand must be "weathervane"`)
 	case w.Rulebook == nil || *w.Rulebook != Rulebook:
@@ -110,7 +109,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		w.ResumeNonce == nil || w.DecisionModel == nil || w.NewsGate == nil:
 		return Settings{}, errors.New("missing required setting")
 	}
-	s := Settings{schema: SettingsSchemaV2, ModelThresholdBps: DefaultModelThresholdPct * 100}
+	s := Settings{schema: SettingsSchemaV2, ModelThresholdBps: DefaultModelThresholdPct * 100, MaxSlippageBps: sdk.DefaultMaxSlippageBps}
 	if *w.SchemaVersion == "3" {
 		s.schema = SettingsSchema
 		switch string(w.ExitBeforeExpiry) {
@@ -134,10 +133,8 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		{"lossParkPct", w.LossParkPct, 8, 20, func(v int64) { s.LossParkBps = v * 100 }},
 		{"resumeNonce", w.ResumeNonce, 0, 4294967295, func(v int64) { s.ResumeNonce = v }},
 		{"fillCostAlertBps", w.FillCostAlertBps, 10, 140, func(v int64) { s.FillCostAlertBps = v }},
-		{"maxSlippageBps", w.MaxSlippageBps, 1, 500, func(v int64) {
-			s.MaxSlippageBps = &v
-		}},
 		{"modelThresholdPct", w.ModelThreshold, MinModelThresholdPct, MaxModelThresholdPct, func(v int64) { s.ModelThresholdBps = v * 100 }},
+		{"maxSlippageBps", w.MaxSlippageBps, 1, sdk.MaxSlippageBpsLimit, func(v int64) { s.MaxSlippageBps = v }},
 	}
 	for _, f := range ints {
 		n, err := number(f.raw)
@@ -145,7 +142,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 			return Settings{}, fmt.Errorf("%s: %w", f.name, err)
 		}
 		if n == nil {
-			continue // only optional values can be absent here
+			continue // only the optional fillCostAlertBps, modelThresholdPct, and maxSlippageBps can be absent here
 		}
 		v, err := integer(*n, f.lo, f.hi)
 		if err != nil {

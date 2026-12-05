@@ -84,13 +84,13 @@
   .vault-balance-table .pf-token { font-size: .82rem; gap: 5px; }
   .vault-balance-table .pf-token-symbol { width: 21px; height: 21px; flex: 0 0 auto; font-size: .85rem; }
   .ws-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 2px;
+    display: flex;
+    gap: 4px;
     margin: 18px 0;
-    overflow: visible;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
-  .ws-tabs .ws-tab { min-height: 44px; padding: 7px 2px; font-size: .8rem; white-space: normal; overflow-wrap: anywhere; }
+  .ws-tabs .ws-tab { min-height: 44px; padding: 8px 12px; font-size: .82rem; white-space: nowrap; flex: 0 0 auto; }
   .modal-header .icon-button { width: 44px; height: 44px; flex: 0 0 auto; }
   .app-topbar :is(.mobile-menu, .topbar-right > .btn) { min-width: 44px; min-height: 44px; }
   .home-header .public-nav > .btn { min-height: 44px; }

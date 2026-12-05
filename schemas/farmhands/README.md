@@ -12,7 +12,7 @@ A Farmhand's **settings** are the owner's routine for it: what to buy, the targe
 | [weathervane.v3.schema.json](weathervane.v3.schema.json) | The v2 trend rider with opt-in `exitBeforeExpiry: true` to move toward the stable in the selected sell permit’s final 24 hours. Omission preserves trend trading. New swaps stop in the last three minutes. | `regime-switch-2.0.0` |
 | [stock-trader.v1.schema.json](stock-trader.v1.schema.json) | Stock Trader operating parameters. **Superseded** by the settings schemas above: it predates settings binding and carries the vault and grant IDs, which settings never do. Kept unchanged for the existing orchestrator. | — |
 
-Every settings document carries `schemaVersion` (`"1"`, `"2"`, or `"3"` according to the schema), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. None of the settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
+Every settings document carries `schemaVersion` (`"1"`, `"2"`, or `"3"` according to the schema), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. trench-digger.v1, trench-digger.v2, balancer.v1, weathervane.v2, and weathervane.v3 may also carry `maxSlippageBps`, an integer from 1 to 500: the most a trade's minimum output may sit below a fresh venue quote, in basis points. Absent means 50. It bounds every trade, and it is the only bound when the vault's price check is off for a traded token (design.md, "Price check optional"); the guarded Uniswap adapter's own per-vault setting replaces it for swaps through that adapter. Adding it changes the settings hash, so the default is best left absent. None of the settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
 
 Value conventions keep one spelling per meaning, so one meaning has one settings hash:
 
@@ -53,7 +53,7 @@ Rules that compare settings with the permit run only when a permit is given. The
   "stableDecimals": 6,
   "grants": [
     {
-      "grantId": "1", "in": "0x...", "out": "0x...",
+      "grantId": "1", "adapter": "0x...", "in": "0x...", "out": "0x...",
       "maxAmountPerTrade": "10000000", "totalBudget": "200000000",
       "expiry": 1799971200, "revoked": false,
       "maxExecutionsPerWindow": 1, "windowSeconds": 21600
@@ -65,13 +65,14 @@ Rules that compare settings with the permit run only when a permit is given. The
       "maxSpreadBps": 100, "maxStaleness": 90000,
       "feedUpdatedAt": 1798761000, "feedAnswer": "5000000000000"
     }
-  ]
+  ],
+  "guardedAdapters": ["0x..."]
 }
 ```
 
 Amounts are raw token units as decimal strings. `stableDecimals` may be absent when the caller has not read the stable's decimals (the indexer does not); `amount-precision` and `amount-above-cap` are then skipped. The runner always supplies it.
 
-`tokens` is optional. When present, it is the vault's setting for each token (`getToken`, or the latest `TokenSet`), and the token rules below run for the stable and every asset; a token missing from the list is not allowed. `feedUpdatedAt` and `feedAnswer` (the feed's `latestRoundData` at `now`) are optional together; without them only the token settings are checked. The indexer passes its token settings without feed readings, and the runner passes the live ones. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
+`tokens` is optional. When present, it is the vault's setting for each token (`getToken`, or the latest `TokenSet`), and the token rules below run for the stable and every asset; a token missing from the list is not allowed. `feedUpdatedAt` and `feedAnswer` (the feed's `latestRoundData` at `now`) are optional together; without them only the token settings are checked. The indexer passes its token settings without feed readings, and the runner passes the live ones. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator. `grants[].adapter` and `guardedAdapters` are optional and feed only `unbounded-price`. `guardedAdapters` lists the chain's guarded adapters whose `oracleRequired()` profile is false: they enforce a TWAP price bound on-chain and accept swaps with a token's price check off. A guarded adapter in its production profile refuses those swaps, so callers leave it out: the runner reads each profile on-chain, and the indexer takes it from its config. A missing adapter counts as a plain one, so the rule fails closed.
 
 ### Rule issues
 
@@ -94,11 +95,12 @@ Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Is
 | 13 | `amount-above-cap` | trench-digger, balancer, permit | For each asset with a live buy grant, in order: the amount in raw units is above the grant's `maxAmountPerTrade` (`/buySize` or `/stepUsd`); then, for the Trench Digger with `deeperDipMultiplier` m, `floor(buySize_raw × m × m)` is above it (`/deeperDipMultiplier`). The multiplication is exact, using the decimal value of m's canonical spelling. Skipped when `amount-precision` failed. | see meaning |
 | 14 | `max-buys-above-rate` | trench-digger, permit | For each asset with a live buy grant: `maxBuysPerDay` is above `maxExecutionsPerWindow × ceil(86400 / windowSeconds)`, the buys the grant's rate limit allows in a day. | `/maxBuysPerDay` |
 | 15 | `token-not-allowed` | all, permit with `tokens` | The token is not whitelisted on the vault, or missing from `tokens`. Its other token rules are skipped. | `/stable`, `/assets/i`, `/basket/i/asset`, or `/asset` |
-| 16 | `oracle-check-disabled` | all, permit with `tokens` | The vault's oracle check is disabled for the token, or it has no feed. A default Farmhand refuses such tokens. Its remaining token rules are skipped. | same |
+| 16 | `oracle-check-disabled` | all, permit with `tokens` | The vault's price check is on for the token but it has no feed, which the vault itself refuses. A token whose price check is off is accepted and none of rules 16 to 20 apply to it: they configure the on-chain check, and the runner bounds its trades by a venue quote less `maxSlippageBps` instead. | same |
 | 17 | `spread-above-default` | all, permit with `tokens` | `maxSpreadBps` is above 100, the default. | same |
 | 18 | `staleness-above-default` | all, permit with `tokens` | `maxStaleness` is 0 or above 90000 s, the 24 h heartbeat plus one hour. | same |
 | 19 | `feed-stale` | all, permit with feed readings | `now − feedUpdatedAt` is above `maxStaleness`, or `feedUpdatedAt` is after `now`. | same |
 | 20 | `feed-answer-invalid` | all, permit with feed readings | The feed's answer is zero or negative. | same |
+| 21 | `unbounded-price` | all, permit with `tokens`, mainnet chains only | The stable or the asset has the price check off, and the asset's live buy grant, or its live sell grant when the Farmhand sells (as for `sell-not-granted`), goes through an adapter that is not in `guardedAdapters`. Then nothing on-chain bounds the fill price: the vault only requires a non-zero minimum, and the runner's quote bound is client-side. Reported once per asset. Mainnet means any `chainId` other than 296, 84532, and 31337; on those testnets the web app shows a plain warning instead. | the asset's path |
 
 `maxBuysPerDay` and `cooldownHours` apply per asset, because each asset has its own buy grant and rate limit. Context-free rules do not check `cooldownHours` against `maxBuysPerDay`; the tighter of the two applies.
 

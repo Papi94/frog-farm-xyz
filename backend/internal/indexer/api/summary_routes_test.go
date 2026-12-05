@@ -41,6 +41,127 @@ const (
 	t0  = 1_796_000_000
 )
 
+func TestSummaryVerificationInputs(t *testing.T) {
+	f := newMoneyFixture(t)
+	path := "/v1/vaults/" + vTD.Hex() + "/summary"
+	get := func(path string) (*httptest.ResponseRecorder, store.Summary) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.read.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("summary status %d: %s", rec.Code, rec.Body)
+		}
+		validate(t, compileByID(t, "indexer/summary.v1.schema.json"), rec.Body.Bytes())
+		var summary store.Summary
+		if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+			t.Fatal(err)
+		}
+		return rec, summary
+	}
+	plainResponse, plain := get(path)
+	rawResponse, extended := get(path + "?verify=1")
+	raw := extended.Verification
+	extended.Verification = nil
+	if plain.Verification != nil || raw == nil || !reflect.DeepEqual(plain, extended) {
+		t.Fatal("the opt-in response should add inputs to the same summary")
+	}
+	if plainResponse.Header().Get("ETag") == rawResponse.Header().Get("ETag") {
+		t.Fatal("different response bodies share an ETag")
+	}
+	if raw.Input.Vault != vTD || len(raw.Input.Events) == 0 || len(raw.KeptTokens) != 2 {
+		t.Fatalf("incomplete verification inputs: %+v", raw)
+	}
+	if raw.Plan == nil || extended.Plan == nil || raw.Plan.ID != extended.Plan.PlanID ||
+		!slices.Equal(raw.Plan.Assets, []string{extended.Plan.Assets[0].Asset.Address}) {
+		t.Fatalf("verification plan differs from the served plan: %+v", raw.Plan)
+	}
+	recomputed, err := money.Summarize(raw.Input)
+	if err != nil || !reflect.DeepEqual(recomputed, plain.Money) {
+		t.Fatalf("raw inputs did not reproduce the summary: %+v, %v", recomputed, err)
+	}
+}
+
+func TestVerifiedSummaryCache(t *testing.T) {
+	f := newMoneyFixture(t)
+	balances := f.cfg.Balances
+	var reads atomic.Int64
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	f.cfg.Balances = func(ctx context.Context, v common.Address, tokens []common.Address, block uint64) (map[common.Address]*big.Int, *big.Int, error) {
+		if reads.Add(1) == 1 {
+			started <- struct{}{}
+			<-release
+		}
+		return balances(ctx, v, tokens, block)
+	}
+	f.read.SetSummaryConfig(f.cfg)
+	path := "/v1/vaults/" + vTD.Hex() + "/summary?verify=1"
+	const requests = 8
+	responses := make(chan *httptest.ResponseRecorder, requests)
+	for range requests {
+		go func() {
+			rec := httptest.NewRecorder()
+			f.read.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			responses <- rec
+		}()
+	}
+	select {
+	case <-started:
+		close(release)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no response build started")
+	}
+	var tag string
+	for range requests {
+		select {
+		case rec := <-responses:
+			if tag == "" {
+				tag = rec.Header().Get("ETag")
+			}
+			if rec.Code != http.StatusOK || tag == "" || rec.Header().Get("ETag") != tag {
+				t.Fatalf("cache response %d etag %q", rec.Code, rec.Header().Get("ETag"))
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("request waiting on cache build did not finish")
+		}
+	}
+	cached := f.get(t, path, "If-None-Match", tag)
+	if cached.Code != http.StatusNotModified || reads.Load() != 1 {
+		t.Fatalf("expected a cached 304, status %d, balance reads %d", cached.Code, reads.Load())
+	}
+
+	// A newly cached price changes the response even while the indexed block stays the same.
+	if _, err := f.st.CommitRounds(store.RoundBatch{Feed: feedWBTC, Decimals: 8, Rounds: []store.RoundEntry{
+		{RoundID: "18446744073709562405", Answer: "5700000000000", UpdatedAt: t0 - 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	repriced := f.get(t, path, "If-None-Match", tag)
+	if repriced.Code != http.StatusOK || repriced.Header().Get("ETag") == tag || reads.Load() != 2 {
+		t.Fatalf("same-block price update left stale cache, status %d, balance reads %d", repriced.Code, reads.Load())
+	}
+
+	// A non-persisted empty chain batch advances the head and invalidates the cached snapshot.
+	if err := f.st.CommitChain(store.ChainBatch{From: 111, To: 111, ToHash: it.BlockHash(111)}, false); err != nil {
+		t.Fatal(err)
+	}
+	advanced := f.get(t, path)
+	if advanced.Code != http.StatusOK || advanced.Header().Get("ETag") == repriced.Header().Get("ETag") || reads.Load() != 3 {
+		t.Fatalf("new block left stale cache, status %d, balance reads %d", advanced.Code, reads.Load())
+	}
+	f.now = f.now.Add(6 * time.Second)
+	if rec := f.get(t, path); rec.Code != http.StatusOK || reads.Load() != 4 {
+		t.Fatalf("cache failed to refresh after TTL, status %d, balance reads %d", rec.Code, reads.Load())
+	}
+}
+
 var (
 	tUSDC    = common.HexToAddress("0x600d000000000000000000000000000000000001")
 	tWBTC    = common.HexToAddress("0x9a65000000000000000000000000000000000002")

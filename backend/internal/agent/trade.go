@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,9 +63,13 @@ type Trade struct {
 	RequestedAmountIn string  `json:"requestedAmountIn"`
 	EffectiveAmountIn string  `json:"effectiveAmountIn"`
 	ClampedBy         *string `json:"clampedBy"`
-	// OracleFloorOut is FrogVault.priceFloor for the effective amount; EffectiveMinAmountOut is never below it.
+	// OracleFloorOut is FrogVault.priceFloor for the effective amount, null when the vault's price check is off.
+	// EffectiveMinAmountOut is never below it, nor below the venue quote less MaxSlippageBps; MinOutBasis names which
+	// of the two, or the caller's minAmountOut, set it.
 	OracleFloorOut        *string `json:"oracleFloorOut"`
 	EffectiveMinAmountOut *string `json:"effectiveMinAmountOut"`
+	MinOutBasis           *string `json:"minOutBasis"`
+	MaxSlippageBps        int64   `json:"maxSlippageBps"`
 	Route                 *string `json:"route"`
 	RouteHash             *string `json:"routeHash"`
 	Deadline              *string `json:"deadline"`
@@ -109,7 +114,8 @@ type tradeArgs struct {
 //
 // The order: the revert breaker, the operator lock, the house-operator refusal, the grant's on-chain state (own
 // grant, pinned adapter, pinned tokens, pinned and allowed route), the last 10 minutes of the grant, the clamp to
-// min(requested, per-trade cap, budget left, vault balance), FrogVault.priceFloor as the least minAmountOut, the
+// min(requested, per-trade cap, budget left, vault balance), the least minAmountOut from minout (the oracle floor
+// raised to the venue quote less the slippage limit, or with the price check off that quote bound alone), the
 // eth_call simulation from the operator with the pinned gas limit, the operator's gas balance, and then, live only,
 // sign, send, and wait for the receipt. A revoked, expired, or rate-limited grant reaches the simulation and holds
 // there with the vault's own revert code.
@@ -208,7 +214,9 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if !st.out.RouteAllowed {
 		return hold(BlockRouteNotAllowed)
 	}
-	vc := a.vault()
+	if slices.Contains(st.out.Blockers, BlockUnboundedPrice) {
+		return hold(BlockUnboundedPrice)
+	}
 	now := st.head.Time
 	if !g.Revoked && now < g.Expiry && g.Expiry-now <= ExpiryGuardSeconds {
 		return hold(HoldExpiryNear)
@@ -233,21 +241,23 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 		return hold(BlockNoVaultBalance)
 	}
 
-	checked, floor, err := vc.PriceFloor(ctx, id, effective)
-	if err != nil {
-		if _, isRevert := revertCode(err); !isRevert {
-			return nil, fail(CodeRPCUnavailable)
-		}
-		return hold(BlockPriceUnavailable)
+	// The minimum: the oracle floor raised to the venue quote less the slippage limit, or with the vault's price check
+	// off that quote bound alone. With the check off and no quote nothing bounds the swap, so it holds.
+	m, terr := a.minOut(ctx, id, g, st.adapter, true, route, effective)
+	if terr != nil {
+		return nil, terr
 	}
-	if !checked {
-		return hold(BlockOracleUnchecked)
+	if m.hold != "" {
+		return hold(m.hold)
 	}
-	t.OracleFloorOut = decPtr(floor)
-	minOut := new(big.Int).Set(floor)
+	t.OracleFloorOut, t.MaxSlippageBps = decPtr(m.floor), m.res.SlippageBps
+	minOut := new(big.Int).Set(m.res.MinOut)
+	basis := m.res.Basis
 	if userMin != nil && userMin.Cmp(minOut) > 0 {
 		minOut.Set(userMin)
+		basis = "caller"
 	}
+	t.MinOutBasis = &basis
 	if minOut.Sign() == 0 {
 		minOut.SetInt64(1)
 	}

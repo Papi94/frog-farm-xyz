@@ -3,9 +3,11 @@ package weathervane
 import (
 	"bytes"
 	"encoding/json"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -134,29 +136,32 @@ func TestSettingsDecode(t *testing.T) {
 	}
 }
 
-func TestExplicitSlippageRequiresQuoteBoundRunner(t *testing.T) {
+// A v3 hire may combine the final-day exit with an explicit slippage limit: the runner bounds the exit's minimum
+// output by that limit below a fresh venue quote (package minout), so the exit still sells.
+func TestV3SlippageLimitWithFinalDayExit(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(fixtureRoot, SettingsSchema, "valid/exit-slippage-limit.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	decoded, err := DecodeSettings(b)
-	if err != nil || decoded.MaxSlippageBps == nil || *decoded.MaxSlippageBps != 45 {
+	if err != nil || decoded.MaxSlippageBps != 45 || !decoded.ExitBeforeExpiry {
 		t.Fatalf("v3 slippage: %+v %v", decoded, err)
 	}
-	if _, err := sdk.NewEngine(Spec(), b, sdk.Options{}); err != nil {
-		t.Fatalf("the legacy runner must load schema-valid settings: %v", err)
+	eng, err := sdk.NewEngine(Spec(), b, sdk.Options{})
+	if err != nil || eng.MaxSlippageBps() != 45 {
+		t.Fatalf("engine slippage limit: %v", err)
 	}
-	set := settings(map[string]string{"schemaVersion": `"3"`, "maxSlippageBps": "45"})
-	wantHold(t, eval(t, set, mkt(now, stayOn)), CodeSlippageUnavailable, "")
-}
-
-func TestDefaultSettingsOmitQuoteSlippage(t *testing.T) {
-	opts := Defaults(296, stable, asset)
-	raw, err := json.Marshal(opts)
+	b, err = os.ReadFile(filepath.Join(fixtureRoot, SettingsSchema, "valid/exit-before-expiry.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte(`"maxSlippageBps"`)) {
-		t.Fatalf("default quote slippage appeared in encoded settings: %s", raw)
+	if decoded, err = DecodeSettings(b); err != nil || decoded.MaxSlippageBps != sdk.DefaultMaxSlippageBps {
+		t.Fatalf("v3 default slippage: %+v %v", decoded, err)
 	}
+	set := settings(map[string]string{"schemaVersion": `"3"`, "exitBeforeExpiry": "true", "maxSlippageBps": "45"})
+	market := mkt(now, stayOn).AssetBalance(big.NewInt(100_000)).Edit(func(s *sdk.Snapshot) { s.Asset.Sell.Expiry = now.Add(time.Hour) })
+	wantTrade(t, eval(t, set, market), sdk.ActionSell, big.NewInt(capSats), CodeExpiryExit, "")
+	// With the asset's price check off, the slippage limit is the exit's only bound, and the exit still sells.
+	off := market.Edit(func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true })
+	wantTrade(t, eval(t, set, off), sdk.ActionSell, big.NewInt(capSats), CodeExpiryExit, "")
 }

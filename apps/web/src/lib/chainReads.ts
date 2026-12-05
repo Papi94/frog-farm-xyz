@@ -1,6 +1,7 @@
-import { getAbiItem, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { BaseError, getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
+import type { PriceCheckState } from "./priceCheck";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface BlockRange {
@@ -74,6 +75,103 @@ export async function scanLogRanges<T>(
   return createLogScanner(requestLimit)(ranges, read);
 }
 
+/**
+ * Early-exit log search across ranges: stops dispatching remaining chunks as soon as a matching log is found.
+ * Preserves request-budget fail-closed behavior and range splitting on RPC range rejections.
+ */
+async function findFirstLogInRanges<T>(
+  ranges: readonly BlockRange[],
+  read: (range: BlockRange) => Promise<T[]>,
+  isMatch: (item: T) => boolean,
+  requestLimit = DEFAULT_LOG_REQUEST_LIMIT,
+  concurrency = 4,
+): Promise<T | undefined> {
+  let requests = 0;
+  let matched: T | undefined;
+  let next = 0;
+
+  const scan = async (range: BlockRange): Promise<T | undefined> => {
+    if (matched) return matched;
+    if (++requests > requestLimit) throw new LogRequestLimitError();
+    try {
+      const items = await read(range);
+      const hit = items.find(isMatch);
+      if (hit && !matched) matched = hit;
+      return hit;
+    } catch (error) {
+      if (matched) return matched;
+      if (range.fromBlock >= range.toBlock || !rangeRejected.test(String(error))) throw error;
+      const mid = (range.fromBlock + range.toBlock) / 2n;
+      const left = await scan({ fromBlock: range.fromBlock, toBlock: mid });
+      if (left || matched) return left ?? matched;
+      return scan({ fromBlock: mid + 1n, toBlock: range.toBlock });
+    }
+  };
+
+  const workerCount = Math.min(concurrency, ranges.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (next < ranges.length && !matched) {
+      const range = ranges[next++];
+      await scan(range);
+    }
+  });
+  await Promise.all(workers);
+  return matched;
+}
+
+/**
+ * Orders multi-chunk origin scans from both ends (newest first, alternating with oldest) so both newly created
+ * and early-deployed vaults match in the first concurrent wave without walking every intermediate chunk.
+ * Preserves natural order for small scans (<= 4 chunks).
+ */
+function orderOriginRanges(ranges: readonly BlockRange[], upperBoundBlock?: bigint): BlockRange[] {
+  if (ranges.length <= 4) return [...ranges];
+  if (upperBoundBlock !== undefined) {
+    const within: BlockRange[] = [];
+    const after: BlockRange[] = [];
+    for (const range of ranges) {
+      if (range.fromBlock <= upperBoundBlock) within.push(range);
+      else after.push(range);
+    }
+    if (within.length > 0 && after.length > 0) {
+      return [...within.reverse(), ...after];
+    }
+  }
+  const ordered: BlockRange[] = [];
+  let left = 0;
+  let right = ranges.length - 1;
+  while (left <= right) {
+    ordered.push(ranges[right--]);
+    if (left <= right) ordered.push(ranges[left++]);
+  }
+  return ordered;
+}
+
+function originBlockCacheKey(chainId: number, factory: Address, vault: Address): string {
+  return `frogfarm:origin-block:${chainId}:${factory.toLowerCase()}:${vault.toLowerCase()}`;
+}
+
+function readCachedOriginBlock(chainId: number, factory: Address, vault: Address): bigint | undefined {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return undefined;
+    const raw = window.localStorage.getItem(originBlockCacheKey(chainId, factory, vault));
+    if (!raw || !/^\d{1,24}$/.test(raw)) return undefined;
+    return BigInt(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedOriginBlock(chainId: number, factory: Address, vault: Address, blockNumber: bigint | null): void {
+  if (blockNumber === null) return;
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(originBlockCacheKey(chainId, factory, vault), blockNumber.toString());
+  } catch {
+    // Best-effort cache only; verification always comes from on-chain logs.
+  }
+}
+
 function factoryRanges(config: ChainConfig, latest: bigint, chunkLimit: number) {
   const startBlock = config.factoryDeployBlock;
   if (startBlock !== undefined && latest < startBlock) throw new Error("The RPC head is behind the factory deployment.");
@@ -110,6 +208,7 @@ export async function fetchOwnedVaults(
   for (const log of logs) {
     if (!log.removed && sameAddress(log.address, factory) && log.args.vault) {
       candidates.set(log.args.vault.toLowerCase(), { vault: log.args.vault, blockNumber: log.blockNumber });
+      writeCachedOriginBlock(config.id, factory, log.args.vault, log.blockNumber);
     }
   }
   const owned = await mapLimit([...candidates.values()], 6, async (entry) => {
@@ -120,15 +219,46 @@ export async function fetchOwnedVaults(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Factory origin: a vault added by address gets owner actions only after the configured factory's VaultCreated log
-// for it is found. A look-alike contract (same ABI, different code or deployer) has no such log.
+// Factory origin: a vault added by address gets owner actions only after the configured factory confirms it created
+// the vault. Factories from the mainnet hardening on answer `isVault(vault)` in one call, which works for a vault of
+// any age; earlier factories (the deployed testnet ones) have no such function, so the browser looks for the
+// factory's VaultCreated log instead. A look-alike contract (same ABI, different code or deployer) has neither.
 // ---------------------------------------------------------------------------------------------------------------------
 
 export type VaultOrigin =
   | { status: "verified"; factory: Address; createdFor?: Address; blockNumber: bigint | null; transactionHash: Hex | null }
   | { status: "unverified"; reason: string; partial?: true };
 
-export async function verifyVaultOrigin(client: PublicClient, config: ChainConfig, vault: Address): Promise<VaultOrigin> {
+export interface VerifyVaultOriginOptions {
+  /**
+   * Optional known creation block hint (or lazy resolver) for pre-hardening factories without `isVault`.
+   * Only consulted after `factoryIsVault` cannot answer, and verified directly on-chain in 1 eth_getLogs call.
+   */
+  hintBlock?: bigint | (() => Promise<bigint | undefined>);
+  /** Optional upper bound (e.g. earliest known vault activity block) prioritized before newer blocks. */
+  upperBoundBlock?: bigint;
+}
+
+/**
+ * The factory's `isVault` answer, or undefined when the factory has no such function (a pre-hardening factory: the call
+ * reverts or returns no data). Any failure of the call itself also falls back to the log scan, which reports its own
+ * errors; only non-viem errors (bugs) are rethrown.
+ */
+async function factoryIsVault(client: PublicClient, factory: Address, vault: Address): Promise<boolean | undefined> {
+  try {
+    return await client.readContract({ address: factory, abi: frogVaultFactoryAbi, functionName: "isVault", args: [vault] });
+  } catch (error) {
+    if (error instanceof BaseError) return undefined;
+    throw error;
+  }
+}
+
+export async function verifyVaultOrigin(
+  client: PublicClient,
+  config: ChainConfig,
+  vault: Address,
+  options?: VerifyVaultOriginOptions,
+): Promise<VaultOrigin> {
   const factory = config.factory;
   if (!factory) {
     return { status: "unverified", reason: `No FrogVaultFactory is configured for ${config.name}, so the vault's origin cannot be checked.` };
@@ -136,22 +266,75 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
   const code = await client.getCode({ address: vault });
   if (!code || code === "0x") return { status: "unverified", reason: "There is no contract at this address." };
 
+  const registered = await factoryIsVault(client, factory, vault);
+  if (registered === true) return { status: "verified", factory, blockNumber: null, transactionHash: null };
+  if (registered === false) {
+    return { status: "unverified", reason: `The configured factory ${factory} did not create this address. It may be a look-alike contract.` };
+  }
+
+  const isVaultCreatedMatch = (log: {
+    removed?: boolean;
+    address: Address;
+    args: { vault?: Address; owner?: Address };
+  }): boolean => Boolean(!log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault) && log.args.owner);
+
+  // Fast trustless fallback for pre-hardening factories: if we have a creation-block hint (explicit, cached, or
+  // lazily resolved from the indexer), confirm the exact VaultCreated log directly against RPC in one eth_getLogs call.
+  const cachedHint = readCachedOriginBlock(config.id, factory, vault);
+  const candidateHint =
+    typeof options?.hintBlock === "bigint"
+      ? options.hintBlock
+      : cachedHint ?? (typeof options?.hintBlock === "function" ? await options.hintBlock() : undefined);
+  if (candidateHint !== undefined && (config.factoryDeployBlock === undefined || candidateHint >= config.factoryDeployBlock)) {
+    try {
+      const hintLogs = await client.getLogs({
+        address: factory,
+        event: vaultCreatedEvent,
+        args: { vault },
+        fromBlock: candidateHint,
+        toBlock: candidateHint,
+        strict: true,
+      });
+      const hintMatch = hintLogs.find(isVaultCreatedMatch);
+      if (hintMatch?.args.owner) {
+        writeCachedOriginBlock(config.id, factory, vault, hintMatch.blockNumber);
+        return {
+          status: "verified",
+          factory,
+          createdFor: hintMatch.args.owner,
+          blockNumber: hintMatch.blockNumber,
+          transactionHash: hintMatch.transactionHash,
+        };
+      }
+    } catch {
+      // Fall through to the full bounded scan if the single-block hint check fails.
+    }
+  }
+
   // Uncached: viem reuses a block number for a few seconds, which would leave a vault created in the last blocks
   // outside the scan and mark it unverified.
   const latest = await client.getBlockNumber({ cacheTime: 0 });
   const { ranges, fromBlock, partial } = factoryRanges(config, latest, config.factoryScanLimits.originChunks);
-  const logs = await scanLogRanges(ranges, (range) =>
-    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
+  const orderedRanges = orderOriginRanges(ranges, options?.upperBoundBlock);
+  let limitReached = false;
+  const match = await findFirstLogInRanges(
+    orderedRanges,
+    (range) => client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
+    isVaultCreatedMatch,
     config.factoryScanLimits.rpcRequests,
+    orderedRanges.length > 4 ? 6 : 4,
   ).catch((error: unknown) => {
-    if (error instanceof LogRequestLimitError) return undefined;
+    if (error instanceof LogRequestLimitError) {
+      limitReached = true;
+      return undefined;
+    }
     throw error;
   });
-  if (!logs) {
+  if (limitReached) {
     return { status: "unverified", partial: true, reason: "The factory-origin scan reached the RPC request limit." };
   }
-  const match = logs.find((log) => !log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
   if (match?.args.owner) {
+    writeCachedOriginBlock(config.id, factory, vault, match.blockNumber);
     return {
       status: "verified",
       factory,
@@ -169,20 +352,6 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
 // ---------------------------------------------------------------------------------------------------------------------
 // Activity
 // ---------------------------------------------------------------------------------------------------------------------
-
-const tokenSetEvent = getAbiItem({ abi: frogVaultAbi, name: "TokenSet" });
-const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
-
-const activityEvents = [
-  getAbiItem({ abi: frogVaultAbi, name: "Executed" }),
-  getAbiItem({ abi: frogVaultAbi, name: "GrantCreated" }),
-  getAbiItem({ abi: frogVaultAbi, name: "GrantRateLimitSet" }),
-  getAbiItem({ abi: frogVaultAbi, name: "GrantRevoked" }),
-  tokenSetEvent,
-  getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" }),
-  getAbiItem({ abi: frogVaultAbi, name: "Withdrawn" }),
-  getAbiItem({ abi: frogVaultAbi, name: "OwnerCallExecuted" }),
-] as const;
 
 export type ActivityKind =
   | "Executed"
@@ -210,81 +379,6 @@ export function sortActivity(items: ActivityItem[]): ActivityItem[] {
   return [...items].sort((a, b) => (key(a) === key(b) ? 0 : key(a) > key(b) ? -1 : 1));
 }
 
-/** Recent vault events and inbound ERC-20 transfers, newest first. Native value transfers emit no log. */
-export async function fetchActivity(
-  client: PublicClient, config: ChainConfig, vault: Address,
-): Promise<ScanResult<ActivityItem> & { inboundTransfersPartial: boolean }> {
-  const latest = await client.getBlockNumber({ cacheTime: 0 });
-  const { rpcRequests, originChunks } = config.factoryScanLimits;
-  const rangeBudget = config.logChunkBlocks * BigInt(rpcRequests);
-  const ranges = scanRanges(latest, {
-    startBlock: config.factoryDeployBlock,
-    maxScanBlocks: config.maxScanBlocks < rangeBudget ? config.maxScanBlocks : rangeBudget,
-    chunkBlocks: config.logChunkBlocks,
-  });
-  const fromBlock = ranges[0]?.fromBlock ?? latest;
-  if (!ranges.length) return { items: [], fromBlock, toBlock: latest, inboundTransfersPartial: false };
-
-  const scan = createLogScanner(rpcRequests);
-  const logs = (await scan(ranges, (range) =>
-    client.getLogs({ address: vault, events: activityEvents, ...range, strict: true }),
-  )).filter((log) => !log.removed && sameAddress(log.address, vault));
-  const items: ActivityItem[] = logs.map((log) => ({
-    kind: log.eventName,
-    args: log.args,
-    blockNumber: log.blockNumber,
-    logIndex: log.logIndex,
-    transactionHash: log.transactionHash,
-  }));
-
-  const tokens = new Map<string, Address>(config.tokens.map(({ address }) => [address.toLowerCase(), address]));
-  const addToken = (log: { address: Address; removed?: boolean; args: { token: Address; allowed: boolean } }) => {
-    if (!log.removed && sameAddress(log.address, vault) && log.args.allowed) {
-      tokens.set(log.args.token.toLowerCase(), log.args.token);
-    }
-  };
-  for (const log of logs) if (log.eventName === "TokenSet") addToken(log);
-
-  // Older whitelist events can name custom tokens whose transfers fall inside the recent activity window.
-  const history = factoryRanges(config, latest, originChunks);
-  let inboundTransfersPartial = history.partial;
-  if (history.fromBlock < fromBlock) {
-    const older = scanRanges(fromBlock - 1n, {
-      startBlock: history.fromBlock,
-      maxScanBlocks: fromBlock - history.fromBlock,
-      chunkBlocks: config.logChunkBlocks,
-    });
-    try {
-      const settings = await scan(older, (range) =>
-        client.getLogs({ address: vault, event: tokenSetEvent, ...range, strict: true }),
-      );
-      for (const log of settings) addToken(log);
-    } catch {
-      inboundTransfersPartial = true;
-    }
-  }
-
-  if (tokens.size > 0) {
-    const addresses = [...tokens.values()];
-    try {
-      const transfers = await scan(ranges, (range) => client.getLogs({
-        address: addresses, event: transferEvent, args: { to: vault }, ...range, strict: true,
-      }));
-      for (const log of transfers) {
-        const { from, to, value } = log.args;
-        if (log.removed || !tokens.has(log.address.toLowerCase()) || !sameAddress(to, vault) || sameAddress(from, vault) || value === 0n) continue;
-        items.push({
-          kind: "TokenReceived", args: { token: log.address, from, to, value },
-          blockNumber: log.blockNumber, logIndex: log.logIndex, transactionHash: log.transactionHash,
-        });
-      }
-    } catch {
-      inboundTransfersPartial = true;
-    }
-  }
-  return { items: sortActivity(items), fromBlock, toBlock: latest, inboundTransfersPartial };
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Vault state
 // ---------------------------------------------------------------------------------------------------------------------
@@ -310,6 +404,12 @@ export interface GrantView {
   windowResetsAt: bigint;
 }
 
+/** How a token's USD value was read. Only "priced" carries usdValue and unitUsd. */
+export type TokenPricing =
+  | { kind: "priced"; feed: Address }
+  | { kind: "not-priced"; reason: "no-feed" }
+  | { kind: "stale" | "unavailable"; feed: Address };
+
 export interface TokenView {
   address: Address;
   symbol: string;
@@ -318,6 +418,13 @@ export interface TokenView {
   config: TokenConfigInput;
   /** Chainlink USD estimate of the vault balance, when a feed is known and fresh. Display only. */
   usdValue?: number;
+  /**
+   * Whether the token could be priced: with the vault's configured feed whenever it has one, whether or not its price
+   * check is on, else the chain config's feed. not-priced means no feed at all, so the value is unknown, never zero.
+   */
+  pricing?: TokenPricing;
+  /** The vault's price check for the token: off is a supported owner choice that never blocks trading. */
+  priceCheck?: PriceCheckState;
   /** Chainlink USD price for 1 whole token unit, derived directly from the fresh feed answer. */
   unitUsd?: number;
   priceUpdatedAt?: bigint;
@@ -455,6 +562,13 @@ async function readUsd(
   }
 }
 
+/** Classifies a USD read: priced when a fresh unit price came back, stale when the feed answered too old a round. */
+export function tokenPricing(feed: Address | undefined, price: { unitUsd?: number; priceUpdatedAt?: bigint }): TokenPricing {
+  if (!feed) return { kind: "not-priced", reason: "no-feed" };
+  if (price.unitUsd !== undefined) return { kind: "priced", feed };
+  return { kind: price.priceUpdatedAt !== undefined ? "stale" : "unavailable", feed };
+}
+
 /** Reads owner, grants with rate-limit state, token settings, balances, USD estimates, and adapter flags for one vault. */
 export async function fetchVaultState(
   client: PublicClient,
@@ -499,15 +613,17 @@ export async function fetchVaultState(
           ? Promise.resolve(known.decimals)
           : client.readContract({ address, abi: erc20Abi, functionName: "decimals" }).catch(() => undefined),
       ]);
-      // Price with the vault's own feed when the token is oracle-checked, else the configured feed.
-      const vaultFeed = cfg.allowed && !cfg.oracleCheckDisabled && !sameAddress(cfg.feed, zeroAddress) ? cfg.feed : undefined;
+      // Price with the vault's own feed whenever one is configured, whether or not its price check is on, else the
+      // chain config's feed. With neither, the token is not priced: its value is unknown, never zero.
+      const vaultFeed = cfg.allowed && !sameAddress(cfg.feed, zeroAddress) ? cfg.feed : undefined;
       const feed = vaultFeed ?? known?.feed?.address;
-      const maxAge = vaultFeed ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
+      const maxAge = vaultFeed && cfg.maxStaleness > 0 ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
       const price =
         feed && decimals !== undefined
           ? await readUsd(client, feed, maxAge, block.timestamp, balance, decimals)
           : {};
-      return { address, symbol, decimals, balance, config: cfg, ...price };
+      const priceCheck: PriceCheckState | undefined = cfg.allowed ? (cfg.oracleCheckDisabled ? "off" : "on") : undefined;
+      return { address, symbol, decimals, balance, config: cfg, ...price, pricing: tokenPricing(feed, price), priceCheck };
     }),
   );
 

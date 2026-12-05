@@ -10,6 +10,7 @@ import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from
 export const wagmiConfig = createConfig({
   chains: [baseSepoliaConfig.chain, hederaTestnetConfig.chain, baseConfig.chain, hederaConfig.chain],
   connectors: [injected()],
+  pollingInterval: 12_000,
   transports: {
     [baseSepolia.id]: http(baseSepoliaConfig.rpcUrl, { timeout: 15_000 }),
     [hederaTestnet.id]: http(hederaTestnetConfig.rpcUrl, { timeout: 15_000 }),

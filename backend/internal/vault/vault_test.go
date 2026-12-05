@@ -316,3 +316,49 @@ func (s guardStub) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.
 	}
 	return m.Outputs.Pack(s[m.Name]...)
 }
+
+// TestDecodeMainnetHardeningErrors checks that the errors added by the mainnet contract hardening decode by name from
+// the embedded ABIs, and that errors shared between the vault and the guarded adapter keep one selector.
+func TestDecodeMainnetHardeningErrors(t *testing.T) {
+	for _, m := range []string{"requireOracle", "grantInvalidated", "tokenFirstValidGrantId", "MAX_STALENESS",
+		"renounceOwnership"} {
+		if _, ok := ABI.Methods[m]; !ok {
+			t.Errorf("missing method %s", m)
+		}
+	}
+	if _, ok := ABI.Events["TokenProtectionWeakened"]; !ok {
+		t.Error("missing event TokenProtectionWeakened")
+	}
+	// getGrant and getToken keep their output shapes, so this client still reads the deployed testnet vaults.
+	if got := len(ABI.Methods["getGrant"].Outputs[0].Type.TupleElems); got != 13 {
+		t.Errorf("getGrant tuple has %d fields", got)
+	}
+	if got := len(ABI.Methods["getToken"].Outputs[0].Type.TupleElems); got != 5 {
+		t.Errorf("getToken tuple has %d fields", got)
+	}
+
+	invalidated := ABI.Errors["GrantInvalidated"]
+	args, _ := invalidated.Inputs.Pack(big.NewInt(7))
+	if got := DecodeRevert(append(append([]byte{}, invalidated.ID[:4]...), args...)); got != "GrantInvalidated(7)" {
+		t.Errorf("got %s", got)
+	}
+	for _, name := range []string{"RenounceDisabled", "FloorOverflow"} {
+		if got := DecodeRevert(ABI.Errors[name].ID.Bytes()[:4]); got != name {
+			t.Errorf("got %s, want %s", got, name)
+		}
+	}
+	for _, name := range []string{"OracleCheckRequired", "InsufficientOutput", "UnsupportedTokenDecimals",
+		"UnsupportedFeedDecimals"} {
+		v, a := ABI.Errors[name], GuardedAdapterABI.Errors[name]
+		if v.ID != a.ID {
+			t.Errorf("%s: vault %s and adapter %s differ", name, v.Sig, a.Sig)
+		}
+	}
+	// The guarded adapter's own net-output check maps to the same code as the vault's.
+	out := GuardedAdapterABI.Errors["InsufficientOutput"]
+	args, _ = out.Inputs.Pack(big.NewInt(99), big.NewInt(100))
+	data := append(append([]byte{}, out.ID[:4]...), args...)
+	if code, ok := SimulationCode(WrapRevert(&dataErr{hexutil.Encode(data)})); !ok || code != CodeOutputBelowFloor {
+		t.Fatalf("InsufficientOutput: %q %v", code, ok)
+	}
+}

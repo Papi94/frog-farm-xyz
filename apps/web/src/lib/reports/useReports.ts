@@ -8,6 +8,7 @@ import { getHireRegistry } from "@/config/hireRegistry";
 import { farmhandSettingsAt } from "@/farmhands/settings/current";
 import { readFarmhandSettings } from "@/farmhands/settings/validation";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
+import { useTabVisible } from "@/lib/indexer/client";
 import { readGrantEvidence } from "./chain";
 import { same } from "./envelopes";
 import { checkIndexerChain, reportClient, type Missing, type PageRequest } from "./indexer";
@@ -79,7 +80,15 @@ export function useReports(
   config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest,
 ) {
   const client = usePublicClient({ chainId: config.id });
-  return useQuery(reportsQueryOptions(config, state, activity, client, grantId, requested));
+  const visible = useTabVisible();
+  const base = reportsQueryOptions(config, state, activity, client, grantId, requested);
+  return useQuery({
+    ...base,
+    enabled: base.enabled && visible,
+    refetchInterval: visible ? base.refetchInterval : false,
+    refetchIntervalInBackground: false,
+    refetchOnReconnect: false,
+  });
 }
 
 export { REPORTS_PAGE_SIZE } from "./indexer";

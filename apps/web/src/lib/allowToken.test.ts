@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { Address } from "viem";
-import { baseSepoliaConfig, DEFAULT_SPREAD_BPS, hederaTestnetConfig } from "@/config/chains";
-import { buildAllowTokenCall, decodeAllowTokenCall } from "./allowToken";
+import { zeroAddress, type Address } from "viem";
+import {
+  baseConfig,
+  baseSepoliaConfig,
+  DEFAULT_MAX_FEED_AGE_SECONDS,
+  DEFAULT_SPREAD_BPS,
+  hederaTestnetConfig,
+} from "@/config/chains";
+import { buildAllowTokenCall, buildAllowTokenPriceCheckOffCall, decodeAllowTokenCall } from "./allowToken";
 import { encodeSetTokens } from "./vaultCalls";
 
 describe("allowToken builder and exact calldata decode", () => {
@@ -32,6 +38,38 @@ describe("allowToken builder and exact calldata decode", () => {
         expect(decoded!.config.oracleCheckDisabled).toBe(false);
       }
     }
+  });
+
+  it("builds a price-check-off setting that keeps the configured feed for pricing, and decodes it exactly", () => {
+    const token = hederaTestnetConfig.tokens.find(({ feed }) => feed)!;
+    const plan = buildAllowTokenPriceCheckOffCall(hederaTestnetConfig, token.address)!;
+    expect(plan.setting.config).toEqual({
+      allowed: true, oracleCheckDisabled: true, feed: token.feed!.address, maxSpreadBps: DEFAULT_SPREAD_BPS,
+      maxStaleness: token.feed!.heartbeatSeconds + 3_600,
+    });
+    expect(decodeAllowTokenCall(plan.data, plan.setting)?.matchesReview).toBe(true);
+    // A reviewed check-on setting never matches signed check-off calldata, and the reverse.
+    const checked = buildAllowTokenCall(hederaTestnetConfig, token.address)!;
+    expect(decodeAllowTokenCall(plan.data, checked.setting)?.matchesReview).toBe(false);
+    expect(decodeAllowTokenCall(checked.data, plan.setting)?.matchesReview).toBe(false);
+    expect(buildAllowTokenPriceCheckOffCall(hederaTestnetConfig, "0x000000000000000000000000000000000000beef")).toBeUndefined();
+  });
+
+  it("uses positive spread and staleness defaults for a configured token with no Chainlink feed", () => {
+    const noFeedToken = baseConfig.tokens.find((entry) => !entry.feed);
+    expect(noFeedToken).toBeDefined();
+    expect(buildAllowTokenCall(baseConfig, noFeedToken!.address)).toBeUndefined();
+
+    const plan = buildAllowTokenPriceCheckOffCall(baseConfig, noFeedToken!.address);
+    expect(plan).toBeDefined();
+    expect(plan!.setting.config).toEqual({
+      allowed: true,
+      oracleCheckDisabled: true,
+      feed: zeroAddress,
+      maxSpreadBps: DEFAULT_SPREAD_BPS,
+      maxStaleness: DEFAULT_MAX_FEED_AGE_SECONDS,
+    });
+    expect(decodeAllowTokenCall(plan!.data, plan!.setting)?.matchesReview).toBe(true);
   });
 
   it("returns undefined for tokens without a checked-in Chainlink feed", () => {

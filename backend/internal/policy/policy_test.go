@@ -13,6 +13,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
@@ -117,6 +118,7 @@ func setup(t *testing.T) (*Policy, *fakeReader, market.Snapshot) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.cfg.GuardedAdapters = []common.Address{adapter}
 	snap := market.Snapshot{
 		ChainID: 8453, Vault: vaultAddr, BlockTime: now.Unix(),
 		Stock: market.Token{Symbol: "NVDAc", Address: nvdac, Decimals: 8, VaultBalance: big.NewInt(50_000_000),
@@ -222,9 +224,11 @@ func TestModelCannotLowerMinOut(t *testing.T) {
 	if res.Decision.MinAmountOut.Cmp(r.floor) != 0 {
 		t.Fatalf("minAmountOut %s, want vault floor", res.Decision.MinAmountOut)
 	}
-	// Without an oracle-checked floor there is no safe minimum: hold.
+	// Without an oracle-checked floor and without a venue quote there is no safe minimum: hold.
 	r.checked = false
 	r.floor = new(big.Int)
+	wantHold(t, decide(t, p, snap, answer(decision.ChoiceBuy, 0.95)), "quote-unavailable")
+	r.checked, r.floor = true, new(big.Int)
 	wantHold(t, decide(t, p, snap, answer(decision.ChoiceBuy, 0.95)), "oracle-floor")
 	r.checked, r.floorEr = true, errors.New("StalePrice")
 	wantHold(t, decide(t, p, snap, answer(decision.ChoiceBuy, 0.95)), "oracle-floor")
@@ -242,7 +246,6 @@ func TestRouteNotAllowedHolds(t *testing.T) {
 
 func TestRefusesUnsafeTokenSettings(t *testing.T) {
 	cases := map[string]func(r *fakeReader){
-		"token-oracle-checked": func(r *fakeReader) { c := r.tokens[nvdac]; c.OracleCheckDisabled = true; r.tokens[nvdac] = c },
 		"token-spread": func(r *fakeReader) {
 			c := r.tokens[usdc]
 			c.MaxSpreadBps = RecommendedMaxSpreadBps + 1
@@ -419,7 +422,7 @@ func TestPassingChecksCarryNoFailureText(t *testing.T) {
 	}
 	failureText := []string{"outside", "down", "not ", "no ", "disabled", "above", "differs", "expires", "<"}
 	stateful := map[string]bool{"cooldown": false, "max-trades-per-day": false, "min-confidence": false,
-		"rate-limit": false, "token-allowed": false, "size": false}
+		"rate-limit": false, "token-allowed": false, "size": false, "min-out": false}
 	for _, c := range res.Checks {
 		if !c.OK {
 			t.Fatalf("swap with failing check %+v", c)
@@ -459,4 +462,195 @@ func findCheck(res Result, name string) Check {
 		}
 	}
 	return Check{}
+}
+
+type fakeQuotes struct {
+	q    minout.Quote
+	err  error
+	reqs []minout.Request
+}
+
+func (f *fakeQuotes) Quote(_ context.Context, r minout.Request) (minout.Quote, error) {
+	f.reqs = append(f.reqs, r)
+	return f.q, f.err
+}
+
+// The vault's price check is the owner's option, and the policy trades with it on or off.
+//
+//   - On: the minimum is the larger of the vault floor and the venue quote less the slippage limit; without a quote,
+//     the floor alone, as before.
+//   - Off: the vault has no floor, so the minimum is the venue quote less the slippage limit (or the guarded
+//     adapter's TWAP floor, if higher). It is never zero, and without a quote the swap holds with quote-unavailable.
+func TestPriceCheckOptional(t *testing.T) {
+	// These cases run on Base, a mainnet, and setup lists the fixture adapter as guarded: through a plain adapter a
+	// price-check-off swap holds with unbounded-price there (TestUnboundedPrice).
+	off := func(r *fakeReader, feed common.Address) {
+		c := r.tokens[nvdac]
+		c.OracleCheckDisabled, c.Feed, c.MaxSpreadBps = true, feed, 2500
+		r.tokens[nvdac] = c
+		r.checked, r.floor = false, new(big.Int) // FrogVault.priceFloor with the check off
+	}
+	buy := answer(decision.ChoiceBuy, 0.9)
+
+	// On, with a quote whose bound is above the floor: the quote bound wins.
+	p, r, snap := setup(t)
+	fq := &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(14_000_000), Source: "uniswap-v3-quoter"}}
+	p.cfg.Quotes = fq
+	res := decide(t, p, snap, buy)
+	if res.Kind != decision.KindSwap || res.Decision.MinAmountOut.Int64() != 13_930_000 || res.MinOut.Basis != minout.BasisQuote {
+		t.Fatalf("on with quote: %s %v %+v", res.Reason, res.Decision.MinAmountOut, res.MinOut)
+	}
+	if len(fq.reqs) != 1 || fq.reqs[0].Adapter != adapter || fq.reqs[0].AmountIn.Int64() != 25e6 || !bytes.Equal(fq.reqs[0].Path, buyPath) {
+		t.Fatalf("quote request %+v", fq.reqs)
+	}
+	// On, with a quote below the floor: the floor wins.
+	fq.q.AmountOut = big.NewInt(12_000_000)
+	if res := decide(t, p, snap, buy); res.Decision.MinAmountOut.Cmp(r.floor) != 0 {
+		t.Fatalf("on, quote below floor: %v", res.Decision.MinAmountOut)
+	}
+	// On, quote unavailable: the floor alone, unchanged from before.
+	fq.err = errors.New("QuoterV2 reverted")
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap || res.Decision.MinAmountOut.Cmp(r.floor) != 0 {
+		t.Fatalf("on, no quote: %s %v", res.Reason, res.Decision.MinAmountOut)
+	}
+
+	// Off, with a feed and a spread no checked token may have: trades, bounded by the quote at 50 bps.
+	p, r, snap = setup(t)
+	off(r, nvdaFeed)
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(13_000_001)}}
+	res = decide(t, p, snap, buy)
+	// ceil(13_000_001 × 9950 / 10000) = 12_935_001
+	if res.Kind != decision.KindSwap || res.Decision.MinAmountOut.Int64() != 12_935_001 {
+		t.Fatalf("off with feed: %s %v", res.Reason, res.Decision.MinAmountOut)
+	}
+	if !hasCheck(res, "token-price-check-off", true) || !hasCheck(res, "token-oracle-checked", true) {
+		t.Fatalf("checks %+v", res.Checks)
+	}
+	// The owner's slippage setting is used, never a looser one.
+	p.cfg.MaxSlippageBps = 120
+	if res := decide(t, p, snap, buy); res.Decision.MinAmountOut.Int64() != 12_844_001 || res.MinOut.SlippageBps != 120 {
+		t.Fatalf("off, 120 bps: %v %+v", res.Decision.MinAmountOut, res.MinOut)
+	}
+	p.cfg.MaxSlippageBps = 5000 // out of range: the hard maximum applies
+	if res := decide(t, p, snap, buy); res.MinOut.SlippageBps != 500 || res.Decision.MinAmountOut.Int64() != 12_350_001 {
+		t.Fatalf("off, clamp: %v %+v", res.Decision.MinAmountOut, res.MinOut)
+	}
+
+	// Off, without a feed: the feed comparison is skipped and the swap still trades.
+	p, r, snap = setup(t)
+	off(r, common.Address{})
+	snap.Stock.Price = nil
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap || res.Decision.MinAmountOut.Int64() != 19_900_000 {
+		t.Fatalf("off without feed: %s %v", res.Reason, res.Decision.MinAmountOut)
+	}
+	// Off with a feed that differs from the chain config: still refused, because it would price the token.
+	p, r, snap = setup(t)
+	off(r, usdcFeed)
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}
+	wantHold(t, decide(t, p, snap, buy), "token-feed")
+
+	// Off, quote unavailable, or no quoter at all: hold, never trade blind.
+	p, r, snap = setup(t)
+	off(r, nvdaFeed)
+	p.cfg.Quotes = &fakeQuotes{err: errors.New("QuoterV2 reverted")}
+	res = decide(t, p, snap, buy)
+	wantHold(t, res, "quote-unavailable")
+	if res.Decision.MinAmountOut != nil {
+		t.Fatal("hold carries a minimum")
+	}
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: new(big.Int)}}
+	wantHold(t, decide(t, p, snap, buy), "quote-unavailable")
+	p.cfg.Quotes = nil
+	wantHold(t, decide(t, p, snap, buy), "quote-unavailable")
+
+	// Off, through the guarded adapter: its per-vault slippage replaces the settings', and its TWAP floor is a minimum
+	// on its own, even when the spot quote failed.
+	p.cfg.MaxSlippageBps = 50
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000), GuardFloor: big.NewInt(19_950_000), GuardSlippageBps: 30}}
+	res = decide(t, p, snap, buy)
+	// The quote less the guard's 30 bps is 19_940_000, below the TWAP floor, which sets the minimum.
+	if res.Decision.MinAmountOut.Int64() != 19_950_000 || res.MinOut.Basis != minout.BasisGuardTWAP ||
+		res.MinOut.SlippageSource != minout.SlippageGuard || res.MinOut.QuoteMin.Int64() != 19_940_000 {
+		t.Fatalf("guarded: %v %+v", res.Decision.MinAmountOut, res.MinOut)
+	}
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{GuardFloor: big.NewInt(19_000_000), GuardSlippageBps: 50}}
+	if res := decide(t, p, snap, buy); res.Decision.MinAmountOut.Int64() != 19_000_000 || res.MinOut.Basis != minout.BasisGuardTWAP {
+		t.Fatalf("guarded, TWAP only: %v %+v", res.Decision.MinAmountOut, res.MinOut)
+	}
+}
+
+// On a mainnet, a swap with a price-check-off token through a plain adapter holds with unbounded-price before any
+// floor or quote read: nothing on-chain would bound its price. Through a guarded adapter it trades. On a testnet the
+// plain adapter is allowed.
+func TestUnboundedPrice(t *testing.T) {
+	buy := answer(decision.ChoiceBuy, 0.9)
+	off := func(r *fakeReader) {
+		c := r.tokens[nvdac]
+		c.OracleCheckDisabled = true
+		r.tokens[nvdac] = c
+		r.checked, r.floor = false, new(big.Int)
+	}
+	p, r, snap := setup(t)
+	off(r)
+	p.cfg.GuardedAdapters = nil
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}
+	res := decide(t, p, snap, buy)
+	wantHold(t, res, minout.UnboundedPrice)
+	if len(r.floorIn) != 0 {
+		t.Fatal("floor read after an unbounded-price refusal")
+	}
+	p.cfg.GuardedAdapters = []common.Address{adapter}
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap {
+		t.Fatalf("guarded: %s", res.Reason)
+	}
+	// With the check on, a plain adapter is bounded by the vault floor.
+	p, _, snap = setup(t)
+	p.cfg.GuardedAdapters = nil
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap {
+		t.Fatalf("check on, plain adapter: %s", res.Reason)
+	}
+	// On a testnet a plain adapter with the check off trades, bounded by the quote.
+	p, r, snap = setup(t)
+	off(r)
+	p.cfg.GuardedAdapters, p.cfg.ChainID, p.cfg.Params.ChainID, snap.ChainID = nil, 84532, 84532, 84532
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap || res.Decision.MinAmountOut.Int64() != 19_900_000 {
+		t.Fatalf("testnet, plain adapter: %s %v", res.Reason, res.Decision.MinAmountOut)
+	}
+}
+
+type requirerQuotes struct {
+	fakeQuotes
+	required bool
+	err      error
+}
+
+func (r *requirerQuotes) OracleRequired(context.Context, common.Address) (bool, error) {
+	return r.required, r.err
+}
+
+// A guarded adapter in its production profile refuses swaps with the price check off: the policy holds with
+// oracle-check-required before simulating. In the oracle-optional profile it trades; an unreadable profile holds.
+func TestGuardedAdapterOracleRequired(t *testing.T) {
+	buy := answer(decision.ChoiceBuy, 0.9)
+	for _, c := range []struct {
+		required bool
+		err      error
+		swap     bool
+	}{{false, nil, true}, {true, nil, false}, {true, errors.New("no such function"), false}} {
+		p, r, snap := setup(t)
+		cfg := r.tokens[nvdac]
+		cfg.OracleCheckDisabled = true
+		r.tokens[nvdac] = cfg
+		r.checked, r.floor = false, new(big.Int)
+		p.cfg.Quotes = &requirerQuotes{fakeQuotes: fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}, required: c.required, err: c.err}
+		res := decide(t, p, snap, buy)
+		if c.swap != (res.Kind == decision.KindSwap) {
+			t.Fatalf("required %v err %v: %s", c.required, c.err, res.Reason)
+		}
+		if !c.swap {
+			wantHold(t, res, minout.HoldOracleCheckRequired)
+		}
+	}
 }

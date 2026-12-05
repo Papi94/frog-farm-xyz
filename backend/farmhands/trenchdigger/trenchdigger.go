@@ -111,7 +111,8 @@ var signals = []sdk.SignalNeed{
 
 // Spec returns Trench Digger's registry entry.
 func Spec() sdk.Spec {
-	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError, sdk.CodePriceStale, sdk.CodeTooSmall, sdk.CodeBasisUnverified}
+	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError, sdk.CodePriceStale, sdk.CodeTooSmall, sdk.CodeBasisUnverified,
+		sdk.CodeCrossCheckSkipped, sdk.CodeNotPriced}
 	for c := range journal {
 		codes = append(codes, c)
 	}
@@ -207,23 +208,49 @@ func (t *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	if !okT {
 		return hold(sdk.R(sdk.CodeSourceStale, sdk.Name("source", sdk.SignalKey(sdk.RoleCoinbaseTicker, market))))
 	}
-	if !okR {
+	// The cross-check uses the asset's Chainlink round whenever the asset has a feed, whether or not the vault's price
+	// check is on. Only an asset with no feed and the check off skips it, with a typed reason, and then the Coinbase
+	// price alone drives the triggers.
+	var skipped []sdk.Reason
+	switch {
+	case !okR && !noFeed(asset.Token):
 		return hold(sdk.R(sdk.CodeSourceStale, sdk.Name("source", sdk.SignalKey(sdk.RoleChainlinkRound, market))))
-	}
-	if gap := sdk.GapBps(tick.Value.PriceE8, round.Value.AnswerE8); gap >= s.MaxSourceGapBps {
-		return hold(sdk.R(CodeSourceGap, sdk.Bps("gap", gap), sdk.Bps("limit", s.MaxSourceGapBps),
-			sdk.PriceE8("coinbase", tick.Value.PriceE8), sdk.PriceE8("chainlink", round.Value.AnswerE8)))
+	case !okR:
+		skipped = []sdk.Reason{sdk.R(sdk.CodeCrossCheckSkipped, sdk.Symbol("token", asset.Token.Symbol))}
+	default:
+		if gap := sdk.GapBps(tick.Value.PriceE8, round.Value.AnswerE8); gap >= s.MaxSourceGapBps {
+			return hold(sdk.R(CodeSourceGap, sdk.Bps("gap", gap), sdk.Bps("limit", s.MaxSourceGapBps),
+				sdk.PriceE8("coinbase", tick.Value.PriceE8), sdk.PriceE8("chainlink", round.Value.AnswerE8)))
+		}
 	}
 	price := tick.Value.PriceE8
-	if s.PriceSource == SourceChainlink {
-		price = round.Value.AnswerE8
+	var roundE8 int64 // zero when the asset has no feed: the exit then cannot value the position
+	if okR {
+		roundE8 = round.Value.AnswerE8
+		if s.PriceSource == SourceChainlink {
+			price = roundE8
+		}
 	}
+	in, rs := t.decide(snap, price, roundE8)
+	if len(skipped) > 0 && len(rs) < sdk.MaxReasons {
+		rs = append(rs, skipped...)
+	}
+	return in, rs
+}
+
+// noFeed reports whether a token has no Chainlink feed in the vault and its price check is off, the one case in which
+// Trench Digger does without Chainlink.
+func noFeed(t sdk.Token) bool { return t.OracleCheckDisabled && t.Oracle == nil }
+
+// decide runs the exit and the dip rules at price, with roundE8 the asset's Chainlink price or zero.
+func (t *Strategy) decide(snap sdk.Snapshot, price, roundE8 int64) (sdk.Intent, []sdk.Reason) {
+	s := t.s
 
 	// The exit comes before the dips: a due take-profit sells, a finished asset buys no more, and otherwise the
 	// position's progress rides along with the dip decision as its first hold reason.
 	var waiting []sdk.Reason
 	if s.Exit.TakeProfit() {
-		in, rs, done := t.exit(snap, round.Value.AnswerE8)
+		in, rs, done := t.exit(snap, roundE8)
 		if done {
 			return in, rs
 		}
@@ -358,8 +385,21 @@ func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []s
 		return hold(sdk.R(CodeFinished, amt("sold", pos.Sold), sdk.Amount("proceeds", pos.Proceeds, stable.Decimals, stable.Symbol),
 			sdk.Count("fills", int64(len(fills)))))
 	}
-	if stable.Oracle == nil || !stable.Oracle.Usable {
-		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", stable.Symbol)))
+	// A token with the price check off and no usable feed is not priced: no sale can be judged, but dip buys go on.
+	for _, u := range []struct {
+		tok sdk.Token
+		ok  bool
+	}{{asset, assetE8 > 0}, {stable, stable.Oracle != nil && stable.Oracle.Usable && stable.Oracle.PriceE8 > 0}} {
+		if u.ok {
+			continue
+		}
+		if u.tok.OracleCheckDisabled {
+			if pos.Units == nil || pos.Units.Sign() <= 0 {
+				return sdk.Intent{}, nil, false // nothing held, so nothing to value
+			}
+			return sdk.Hold(), []sdk.Reason{sdk.R(sdk.CodeNotPriced, sdk.Symbol("token", u.tok.Symbol))}, false
+		}
+		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", u.tok.Symbol)))
 	}
 	prog, err := costbasis.Evaluate(pos, costbasis.Prices{AssetE8: assetE8, StableE8: stable.Oracle.PriceE8,
 		AssetDecimals: asset.Decimals, StableDecimals: stable.Decimals}, s.Exit.UpPct)
@@ -424,19 +464,23 @@ func (t *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
 	market := asset.Market
 	tick, okT := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, market))
 	rnd, okR := sdk.FreshSignal[sdk.Round](snap, sdk.SignalKey(sdk.RoleChainlinkRound, market))
-	if !okT || !okR {
+	if !okT || (!okR && !noFeed(asset.Token)) {
 		return nil
 	}
 	price := tick.Value.PriceE8
-	if s.PriceSource == SourceChainlink {
-		price = rnd.Value.AnswerE8
+	var roundE8 int64
+	if okR {
+		roundE8 = rnd.Value.AnswerE8
+		if s.PriceSource == SourceChainlink {
+			price = roundE8
+		}
 	}
 	var out []sdk.Reason
 	if r, ok := t.watchDip(snap, price); ok {
 		out = append(out, r)
 	}
 	if s.Exit.TakeProfit() {
-		if r, ok := t.watchTakeProfit(snap, rnd.Value.AnswerE8); ok {
+		if r, ok := t.watchTakeProfit(snap, roundE8); ok {
 			out = append(out, r)
 		}
 	}
@@ -485,7 +529,7 @@ func (t *Strategy) watchTakeProfit(snap sdk.Snapshot, assetE8 int64) (sdk.Reason
 			return sdk.Reason{}, false
 		}
 	}
-	if stable.Oracle == nil || !stable.Oracle.Usable {
+	if assetE8 <= 0 || stable.Oracle == nil || !stable.Oracle.Usable {
 		return sdk.Reason{}, false
 	}
 	fills := costbasis.BookFills(snap.Book.Trades, asset.Symbol)

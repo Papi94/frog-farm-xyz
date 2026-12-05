@@ -15,6 +15,7 @@ import {
   formatUsdE6,
   formatUtcTime,
 } from "./format";
+import type { PlanAction } from "@/lib/money/actions";
 import type { MoneyActionKind, VaultSummaryV1 } from "./types";
 import { WalletPreview } from "@/components/ui/WalletPreview";
 
@@ -29,6 +30,8 @@ export interface MoneyActionOption {
 
 export interface MoneyActionsProps {
   summary: VaultSummaryV1;
+  /** Optional policy list from lib/money/actions.ts `planActions(summary)` to gate rendered actions. */
+  allowedActions?: readonly PlanAction[];
   onAction?: (action: MoneyActionKind) => void;
   actionHrefs?: Partial<Record<MoneyActionKind, string>>;
   /** Optional estimated network fee label from networkFee.ts for the inline pre-wallet preview strip. */
@@ -38,6 +41,19 @@ export interface MoneyActionsProps {
   /** True when the owner cancelled the last wallet prompt. */
   cancelled?: boolean;
 }
+
+const ACTION_KIND_TO_PLAN_ACTION: Record<MoneyActionKind, PlanAction> = {
+  "withdraw-asset": "withdraw",
+  "withdraw-stable": "withdraw",
+  "withdraw-all": "withdraw-everything",
+  deposit: "deposit",
+  "stop-buying": "stop-buying",
+  "stop-plan": "stop-plan",
+  "extend-budget": "extend",
+  "set-new-end-date": "set-end-date",
+  "resume-plan": "resume",
+  "keep-holding": "keep-holding",
+};
 
 /**
  * Derives concrete owner money actions purely from GET /v1/vaults/{vault}/summary.
@@ -198,13 +214,18 @@ function actionButtonClass(tone: MoneyActionOption["tone"]): string {
  */
 export function MoneyActions({
   summary,
+  allowedActions,
   onAction,
   actionHrefs,
   estimatedFeeLabel,
   chainName,
   cancelled = false,
 }: MoneyActionsProps) {
-  const options = deriveMoneyActions(summary);
+  const derived = deriveMoneyActions(summary);
+  const allowedSet = allowedActions ? new Set(allowedActions) : null;
+  const options = allowedSet
+    ? derived.filter((option) => allowedSet.has(ACTION_KIND_TO_PLAN_ACTION[option.id]))
+    : derived;
   const hasTakeProfit = summary.plan?.settings?.exit?.mode === "takeProfit";
   const sourceBadge = summary.money.pricing.oldestPriceAt
     ? `On-chain block ${summary.asOf.block} · Chainlink ${formatUtcTime(summary.money.pricing.oldestPriceAt)}`
@@ -231,35 +252,43 @@ export function MoneyActions({
       </header>
 
       <div className="money-actions-body">
-        <div className="money-actions-grid" role="group" aria-label="Owner money actions">
-          {options.map((option) => {
-            const href = actionHrefs?.[option.id];
-            return (
-              <article key={option.id} className="fh-qa-tile money-action-tile">
-                <div className="money-action-copy">
-                  <span className="fh-qa-kicker">{option.kicker}</span>
-                  <h3>{option.title}</h3>
-                  <p className="small muted">{option.description}</p>
-                </div>
-                <div className="money-action-cta">
-                  {href && !onAction ? (
-                    <Link className={actionButtonClass(option.tone)} href={href}>
-                      {option.buttonLabel}
-                    </Link>
-                  ) : (
-                    <button
-                      type="button"
-                      className={actionButtonClass(option.tone)}
-                      onClick={() => onAction?.(option.id)}
-                    >
-                      {option.buttonLabel}
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+        {options.length > 0 ? (
+          <div className="money-actions-grid" role="group" aria-label="Owner money actions">
+            {options.map((option) => {
+              const href = actionHrefs?.[option.id];
+              return (
+                <article key={option.id} className="fh-qa-tile money-action-tile">
+                  <div className="money-action-copy">
+                    <span className="fh-qa-kicker">{option.kicker}</span>
+                    <h3>{option.title}</h3>
+                    <p className="small muted">{option.description}</p>
+                  </div>
+                  <div className="money-action-cta">
+                    {href && !onAction ? (
+                      <Link className={actionButtonClass(option.tone)} href={href}>
+                        {option.buttonLabel}
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        className={actionButtonClass(option.tone)}
+                        onClick={() => onAction?.(option.id)}
+                      >
+                        {option.buttonLabel}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="small muted">
+            {summary.overlap
+              ? "Stop the older overlapping plan above before changing this vault plan."
+              : "No additional money actions are available right now."}
+          </p>
+        )}
 
         <WalletPreview
           variant="strip"

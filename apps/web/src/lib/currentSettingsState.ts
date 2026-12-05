@@ -17,6 +17,7 @@ export type CurrentSettingsViewState =
       settingsHash: Hex;
       transactionHash: Hex;
       source: "indexer" | "chain";
+      grantIds?: readonly bigint[];
     }
   | {
       kind: "retry";
@@ -76,6 +77,7 @@ export function describeCurrentSettingsState(
       settingsHash: query.data.settingsHash,
       transactionHash: query.data.transactionHash,
       source: query.data.source,
+      grantIds: query.data.grantIds,
     };
   }
 
@@ -103,26 +105,43 @@ export function resolveHostedFarmhand(
 ): HostedFarmhandIdentity {
   if (state.kind === "verified") {
     if (state.settings.farmhand === "weathervane") {
+      const v2 = state.settings.schemaVersion === "2" ? state.settings : null;
+      const share = v2 ? v2.riskOnSharePct : 60;
+      const band = v2 ? v2.hysteresisPct : 3;
+      const maDays = v2 ? v2.maDays : 50;
+      const newsSentence =
+        !v2 || v2.newsGate === "on"
+          ? "Pauses new buys around major news or shocks."
+          : "Major-news pause is off.";
       return {
         farmhand: "weathervane",
         name: "Weathervane",
         art: pose === "active" ? art.weathervane : art.weathervaneResting,
         avatarSrc: art.weathervane.src,
         howItDecidesTitle: "Weathervane decision chain",
-        howItDecidesBody:
-          "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. Pauses new buys at the News Gate around major news or shocks.",
+        howItDecidesBody: `Holds ${share}% in the asset more than ${band}% above its ${maDays}-day average, moves to cash more than ${band}% below, and holds steady in between. ${newsSentence}`,
         showWeathervaneGuide: true,
       };
     }
     if (state.settings.farmhand === "trench-digger") {
+      const exit = "exit" in state.settings ? state.settings.exit : undefined;
+      const exitSentence =
+        exit?.mode === "takeProfit"
+          ? exit.after === "repeat"
+            ? `Sells ${exit.sellSharePct}% of what it bought once it is up ${exit.upPct}% on cost, then keeps buying dips with the budget left.`
+            : `Sells ${exit.sellSharePct}% of what it bought once it is up ${exit.upPct}% on cost, then stops buying.`
+          : "Holds what it buys in your vault until you withdraw, with no sell permission.";
+      const newsSentence =
+        state.settings.newsGate === "on"
+          ? "Pauses new buys around major news or shocks."
+          : "Major-news pause is off.";
       return {
         farmhand: "trench-digger",
         name: "Trench Digger",
         art: art.trenchDigger,
         avatarSrc: art.trenchDigger.src,
         howItDecidesTitle: "Trench Digger dip rules",
-        howItDecidesBody:
-          "Buys dips on the triggers you configured from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink, and never sells. Pauses new buys at the News Gate around major news or shocks.",
+        howItDecidesBody: `Buys dips on your signed triggers, cross-checked against Chainlink. ${exitSentence} ${newsSentence}`,
         showWeathervaneGuide: false,
       };
     }
@@ -209,19 +228,68 @@ export function classifyEndedGrants(
   return { kind: "expired", expiredCount: expired.length, endedAt: latestExpiry };
 }
 
+export interface VerifiedPlanIdentityHint {
+  kind: "hosted" | "byo";
+  farmhand: string | null;
+  settingsStatus: "verified" | "missing" | "invalid" | null;
+  grants: readonly { grantId: string }[];
+  settings?: {
+    exit?: { mode: "hold" | "takeProfit"; upPct?: number; sellSharePct?: 25 | 50 | 100; after?: "stop" | "repeat" };
+    onPark?: "hold" | "exit-to-cash";
+  } | null;
+}
+
+function resolveIdentityFromSummaryPlan(
+  plan: VerifiedPlanIdentityHint,
+  pose: "active" | "resting",
+): HostedFarmhandIdentity | null {
+  if (plan.kind !== "hosted" || plan.settingsStatus !== "verified") return null;
+  if (plan.farmhand === "weathervane") {
+    return {
+      farmhand: "weathervane",
+      name: "Weathervane",
+      art: pose === "active" ? art.weathervane : art.weathervaneResting,
+      avatarSrc: art.weathervane.src,
+      howItDecidesTitle: "Weathervane decision chain",
+      howItDecidesBody:
+        "Follows your signed trend rules and moves between your chosen asset and cash within your on-chain limits.",
+      showWeathervaneGuide: true,
+    };
+  }
+  if (plan.farmhand === "trench-digger") {
+    const exit = plan.settings?.exit;
+    const exitSentence =
+      exit?.mode === "takeProfit" && exit.upPct !== undefined && exit.sellSharePct !== undefined
+        ? exit.after === "repeat"
+          ? `Sells ${exit.sellSharePct}% of what it bought once it is up ${exit.upPct}% on cost, then keeps buying dips with the budget left.`
+          : `Sells ${exit.sellSharePct}% of what it bought once it is up ${exit.upPct}% on cost, then stops buying.`
+        : "Holds what it buys in your vault until you withdraw, with no sell permission.";
+    return {
+      farmhand: "trench-digger",
+      name: "Trench Digger",
+      art: art.trenchDigger,
+      avatarSrc: art.trenchDigger.src,
+      howItDecidesTitle: "Trench Digger dip rules",
+      howItDecidesBody: `Buys dips on your signed triggers, cross-checked against Chainlink. ${exitSentence}`,
+      showWeathervaneGuide: false,
+    };
+  }
+  return null;
+}
+
 /**
- * Derives a vault's hosted Farmhand strictly from BOTH verified current settings AND live permits
- * (`!revoked && expiry > now`). Rate-limited and spent grants still count as live so a second hosted
- * hire cannot stack and Stop revokes every live hosted grant. Revoked-only vaults show `"stopped"`
- * with no Farmhand name; expired-only vaults show `"expired"` with their end date.
+ * Derives a vault's hosted Farmhand strictly from BOTH verified current settings (or a verified
+ * indexer plan whose grant IDs overlap the live permits) AND live permits (`!revoked && expiry > now`).
+ * Never attaches a revoked plan's settings name to unrelated live grants.
  */
 export function deriveVaultHostedFarmhand(input: {
   config: Pick<ChainConfig, "farmhandOperator">;
   state?: Pick<VaultState, "grants" | "nowSeconds">;
   settingsState: CurrentSettingsViewState;
+  summaryPlan?: VerifiedPlanIdentityHint | null;
   pose?: "active" | "resting";
 }): VaultHostedFarmhandState {
-  const { config, state, settingsState, pose = "resting" } = input;
+  const { config, state, settingsState, summaryPlan = null, pose = "resting" } = input;
   const hosted = config.farmhandOperator?.toLowerCase();
   if (!state || !hosted) return { status: "none" };
 
@@ -230,9 +298,40 @@ export function deriveVaultHostedFarmhand(input: {
 
   const liveGrants = hostedGrants.filter((g) => isLivePermit(g, state.nowSeconds));
   if (liveGrants.length > 0) {
+    const liveIdSet = new Set(liveGrants.map((g) => g.id));
+    const settingsMatchesLive =
+      settingsState.kind === "verified" &&
+      (!settingsState.grantIds ||
+        settingsState.grantIds.length === 0 ||
+        settingsState.grantIds.some((id) => liveIdSet.has(id)));
+
+    const summaryMatchesLive = Boolean(
+      summaryPlan &&
+        summaryPlan.kind === "hosted" &&
+        summaryPlan.settingsStatus === "verified" &&
+        summaryPlan.grants.some((grant) => {
+          try {
+            return liveIdSet.has(BigInt(grant.grantId));
+          } catch {
+            return false;
+          }
+        }),
+    );
+
+    const effectiveSettingsState: CurrentSettingsViewState = settingsMatchesLive
+      ? settingsState
+      : { kind: "none" };
+    const fromSettings = resolveHostedFarmhand(effectiveSettingsState, pose);
+    const identity =
+      fromSettings.farmhand !== undefined
+        ? fromSettings
+        : summaryMatchesLive && summaryPlan
+          ? (resolveIdentityFromSummaryPlan(summaryPlan, pose) ?? fromSettings)
+          : fromSettings;
+
     return {
       status: "active",
-      identity: resolveHostedFarmhand(settingsState, pose),
+      identity,
       activeGrants: liveGrants,
     };
   }

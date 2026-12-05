@@ -17,10 +17,12 @@
     "market-hours": "outside market hours",
     "max-trades-per-day": "daily trade limit reached",
     "min-confidence": "confidence too low",
+    "min-out": "minimum output not set",
     "off": "off",
     "on": "on",
     "oracle-floor": "no fair price floor",
     "policy-refused": "trade refused",
+    "quote-unavailable": "no fresh quote from the swap route",
     "route-allowed": "route not allowed",
     "sell": "sell",
     "sequencer": "network not ready",
@@ -29,8 +31,10 @@
     "token-allowed": "token not allowed",
     "token-feed": "price feed differs",
     "token-oracle-checked": "vault price check turned off",
+    "token-price-check-off": "vault price check turned off",
     "token-spread": "spread above the default",
     "trench-digger": "Trench Digger",
+    "unbounded-price": "price not bounded on chain",
     "us-cpi": "US inflation data",
     "weathervane": "Weathervane"
   },
@@ -166,6 +170,16 @@
       "group": "reason",
       "template": "Held. The settings or inputs are not set up correctly.",
       "fields": []
+    },
+    "cross-check-skipped": {
+      "group": "reason",
+      "template": "Did not cross-check the {token} price with Chainlink. It has no feed and its price check is off.",
+      "fields": [
+        {
+          "key": "token",
+          "kind": "symbol"
+        }
+      ]
     },
     "deadline-exceeds-permit": {
       "group": "reason",
@@ -303,6 +317,16 @@
         }
       ]
     },
+    "not-priced": {
+      "group": "reason",
+      "template": "{token} has no price feed, so its value is not priced.",
+      "fields": [
+        {
+          "key": "token",
+          "kind": "symbol"
+        }
+      ]
+    },
     "operator-gas-low": {
       "group": "reason",
       "template": "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue.",
@@ -315,7 +339,7 @@
     },
     "oracle-unchecked": {
       "group": "reason",
-      "template": "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",
+      "template": "Held. The vault price check was off for {token}, and this Farmhand version did not trade such tokens.",
       "fields": [
         {
           "key": "token",
@@ -367,6 +391,20 @@
       "group": "reason",
       "template": "Held. The pool price had moved too far from its recent average, so your vault's pool check refused the trade.",
       "fields": []
+    },
+    "price-check-off": {
+      "group": "reason",
+      "template": "Price check off for {token}; using your slippage limit of {limit}.",
+      "fields": [
+        {
+          "key": "token",
+          "kind": "symbol"
+        },
+        {
+          "key": "limit",
+          "kind": "bps"
+        }
+      ]
     },
     "price-stale": {
       "group": "reason",
@@ -1343,11 +1381,6 @@
         "template": "Held. The settings do not match this vault, chain or asset.",
         "fields": []
       },
-      "slippage-unavailable": {
-        "group": "reason",
-        "template": "Held. This runner cannot enforce the signed quote slippage limit.",
-        "fields": []
-      },
       "spacing": {
         "group": "reason",
         "template": "Held back a {asset} {side}. The last {side} was less than an hour ago. The next can happen after {next}.",
@@ -1719,7 +1752,7 @@
     },
     "oracle-check-disabled": {
       "group": "plan",
-      "template": "The vault price check is off for a token in the settings.",
+      "template": "A token in the settings has the vault price check on but no price feed.",
       "fields": []
     },
     "plan-ended-budget-used": {
@@ -1962,6 +1995,11 @@
     "tx-failed": {
       "group": "plan",
       "template": "The hire transaction failed.",
+      "fields": []
+    },
+    "unbounded-price": {
+      "group": "plan",
+      "template": "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow.",
       "fields": []
     },
     "wrong-target": {

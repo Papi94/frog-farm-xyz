@@ -10,6 +10,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
@@ -36,6 +37,9 @@ var runnerCodes = map[string]string{
 	"deadline-exceeds-permit": "deadline-exceeds-permit",
 	"operator-gas-low":        CodeOperatorGasLow,
 	"basis-unverified":        string(sdk.CodeBasisUnverified),
+	// The runner holds a price-check-off swap through a guarded adapter in its production profile before simulating;
+	// the shared simulation line says it.
+	"oracle-check-required": minout.HoldOracleCheckRequired,
 }
 
 // maxReportChecks bounds the checks a v2 report carries; the payload size test covers 24.
@@ -199,6 +203,11 @@ func summarizeSDK(t *tick, rec audit.Record, pairing Pairing, interval int64) bo
 	}
 	if s.state == "" {
 		s.state = string(sdk.StateWaiting)
+	}
+	// The oracle stage's notes follow: price-check-off says the trade's minimum came from a venue quote and the owner's
+	// slippage limit, and not-priced that a token has no feed. They never lead.
+	if len(reasons) > 0 {
+		reasons = append(append([]sdk.Reason(nil), reasons...), out.Notes...)
 	}
 	for i, r := range reasons {
 		if len(s.reasons) >= report.MaxReasons {

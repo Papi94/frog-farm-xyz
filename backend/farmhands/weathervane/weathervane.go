@@ -16,8 +16,8 @@
 // Guide rules R1 to R9 hold a trade before it is sized; safeguards G1, G2, G3, G5, G6, and G8 pause buys or park. The
 // spec defines no G4. G7, an operator alert after three failed decision model calls in a row, is not implemented;
 // each failed or invalid call already skips the buy with model-fallback (see model.go). R28, the spec's pre-trade quote cost
-// check, is not implemented: every fill is bounded by the vault's oracle floor as minAmountOut, which the simulation
-// also enforces, and the fill cost alert and G8 act on measured fills. A park latches until
+// check, is not implemented: every fill is bounded by the runner's minAmountOut, the vault's oracle floor or a fresh
+// venue quote less the owner's slippage limit (package minout), which the simulation also enforces, and the fill cost alert and G8 act on measured fills. A park latches until
 // the owner sends new settings, such as one that only raises resumeNonce. With onPark exit-to-cash, a parked
 // Weathervane first sells to 0% within the permit's limits. Risk-off sells are never held by volatility or buy pauses.
 //
@@ -102,14 +102,13 @@ const (
 	// Context.
 	CodeTrend sdk.Code = "trend"
 	// Holds: on target.
-	CodeOnTarget            sdk.Code = "on-target"
-	CodeInCash              sdk.Code = "in-cash"
-	CodeExpiryCash          sdk.Code = "expiry-cash"
-	CodeExpiryCashNoDate    sdk.Code = "expiry-cash-no-date"
-	CodeExpiryCutoff        sdk.Code = "expiry-exit-cutoff"
-	CodeExpiryPending       sdk.Code = "expiry-exit-pending"
-	CodeExpiryNoSell        sdk.Code = "expiry-no-sell-permit"
-	CodeSlippageUnavailable sdk.Code = "slippage-unavailable"
+	CodeOnTarget         sdk.Code = "on-target"
+	CodeInCash           sdk.Code = "in-cash"
+	CodeExpiryCash       sdk.Code = "expiry-cash"
+	CodeExpiryCashNoDate sdk.Code = "expiry-cash-no-date"
+	CodeExpiryCutoff     sdk.Code = "expiry-exit-cutoff"
+	CodeExpiryPending    sdk.Code = "expiry-exit-pending"
+	CodeExpiryNoSell     sdk.Code = "expiry-no-sell-permit"
 	// Holds: guide rules.
 	CodeStormy     sdk.Code = "stormy"
 	CodeSpike      sdk.Code = "spike"
@@ -162,14 +161,13 @@ var journal = map[sdk.Code]string{
 	CodeExpiryExit: "Moving {asset} to {stable} before the sell permit expires at {at}.",
 	CodeTrend:      "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
 
-	CodeOnTarget:            "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
-	CodeInCash:              "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
-	CodeExpiryCash:          "Holding {stable}. The sell permit expiry is {at}.",
-	CodeExpiryCashNoDate:    "Holding {stable}. There is no {asset} left to sell.",
-	CodeExpiryCutoff:        "Held. The sell permit is too close to expiry at {at}.",
-	CodeExpiryPending:       "Waiting for an earlier {asset} trade to settle before selling again.",
-	CodeExpiryNoSell:        "Held. The final-day exit needs an active {asset} sell permit.",
-	CodeSlippageUnavailable: "Held. This runner cannot enforce the signed quote slippage limit.",
+	CodeOnTarget:         "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
+	CodeInCash:           "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
+	CodeExpiryCash:       "Holding {stable}. The sell permit expiry is {at}.",
+	CodeExpiryCashNoDate: "Holding {stable}. There is no {asset} left to sell.",
+	CodeExpiryCutoff:     "Held. The sell permit is too close to expiry at {at}.",
+	CodeExpiryPending:    "Waiting for an earlier {asset} trade to settle before selling again.",
+	CodeExpiryNoSell:     "Held. The final-day exit needs an active {asset} sell permit.",
 
 	CodeStormy:     "Held back a {asset} buy. Short-term volatility of {rv} is more than double its 30-day norm of {median}.",
 	CodeSpike:      "Held back a {asset} buy. The price jumped {jump} in the last 24 hours.",
@@ -236,7 +234,7 @@ var signals = []sdk.SignalNeed{
 
 // Spec returns Weathervane's registry entry.
 func Spec() sdk.Spec {
-	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError, sdk.CodeTooSmall, sdk.CodePriceStale}
+	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError, sdk.CodeTooSmall, sdk.CodePriceStale, sdk.CodeCrossCheckSkipped}
 	for c := range journal {
 		codes = append(codes, c)
 	}
@@ -307,22 +305,43 @@ type state struct {
 
 // Decide runs one tick: settings and book checks, parks, the daily close and trend, the guide rules, then sizing.
 func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+	in, rs := w.decide(snap)
+	if _, _, skipped, ok := assetPrice(snap); ok && skipped && len(rs) < sdk.MaxReasons {
+		rs = append(rs, sdk.R(sdk.CodeCrossCheckSkipped, sdk.Symbol("token", snap.Asset.Token.Symbol)))
+	}
+	return in, rs
+}
+
+// assetPrice is the price Weathervane values the asset at: the vault's Chainlink price whenever the asset has a usable
+// feed, whether or not its price check is on. An asset with no usable feed (none, an unusable round, or a price at or
+// below zero) and the check off is valued at the Coinbase spot price instead, and skipped reports that the oracle
+// against spot cross-check cannot run. ok is false when neither exists, and Decide then holds with price-stale.
+func assetPrice(snap sdk.Snapshot) (e8 int64, at time.Time, skipped, ok bool) {
+	t := snap.Asset.Token
+	if o := t.Oracle; o != nil && o.Usable && o.PriceE8 > 0 {
+		return o.PriceE8, o.UpdatedAt, false, true
+	}
+	if !t.OracleCheckDisabled {
+		return 0, time.Time{}, false, false
+	}
+	tick, fresh := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, snap.Asset.Market))
+	if !fresh || tick.Value.PriceE8 <= 0 {
+		return 0, time.Time{}, true, false
+	}
+	return tick.Value.PriceE8, tick.At, true, true
+}
+
+func (w *Strategy) decide(snap sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
 	s := w.s
 	a := snap.Asset
 	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) {
 		return hold(sdk.R(CodeMismatch))
 	}
-	// PR #75 supplies internal/minout and feeds the signed limit into the policy for buys and sells.
-	// Keep explicit limits fail-closed until that policy is wired in. The legacy oracle floor alone
-	// cannot enforce a bound relative to a venue quote.
-	if s.MaxSlippageBps != nil {
-		return hold(sdk.R(CodeSlippageUnavailable))
-	}
 	if !snap.Book.Readable {
 		return hold(sdk.R(CodeBookUnread))
 	}
-	orc := a.Token.Oracle.PriceE8
-	if snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
+	orc, orcAt, _, priced := assetPrice(snap)
+	if !priced || snap.Now.Sub(orcAt) > oracleMaxAge {
 		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", a.Token.Symbol)))
 	}
 	st, dailyCloses := w.measure(snap, orc)
@@ -526,10 +545,14 @@ func (w *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
 	s := w.s
 	a := snap.Asset
 	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) ||
-		s.MaxSlippageBps != nil || !snap.Book.Readable || snap.Book.Parked != nil || a.Token.Oracle == nil || snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
+		!snap.Book.Readable || snap.Book.Parked != nil {
 		return nil
 	}
-	st, dailyCloses := w.measure(snap, a.Token.Oracle.PriceE8)
+	orc, orcAt, _, priced := assetPrice(snap)
+	if !priced || snap.Now.Sub(orcAt) > oracleMaxAge {
+		return nil
+	}
+	st, dailyCloses := w.measure(snap, orc)
 	if w.expiryExitActive(snap) || w.safety(st, dailyCloses).Park != nil {
 		return nil
 	}

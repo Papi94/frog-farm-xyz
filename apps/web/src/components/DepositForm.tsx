@@ -5,7 +5,13 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { isAddress, zeroAddress, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
-import { buildAllowTokenCall, decodeAllowTokenCall, type AllowTokenPlan } from "@/lib/allowToken";
+import {
+  buildAllowTokenCall,
+  buildAllowTokenPriceCheckOffCall,
+  decodeAllowTokenCall,
+  type AllowTokenPlan,
+  type PriceCheckOffAllowTokenPlan,
+} from "@/lib/allowToken";
 import type { DepositPreview } from "@/lib/deposit";
 import {
   decodeDepositCall,
@@ -20,6 +26,7 @@ import {
 import { errorMessage } from "@/lib/errors";
 import { formatBps, formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
 import { nextStepAfter } from "@/lib/journey";
+import { chainlinkOffLine } from "@/lib/protections";
 import { amountText } from "@/lib/tokens";
 import type { TokenSettingInput } from "@/lib/vaultCalls";
 import { vaultHref } from "./FarmContext";
@@ -106,6 +113,23 @@ export async function requestWatchAsset(
   }
 }
 
+/** True when the connected wallet has zero balance of the chain's primary deposit token (or all known deposit tokens). */
+export function needsDepositTokens(
+  config: ChainConfig,
+  tokens: readonly DepositAssetOption[],
+  account?: Address,
+): boolean {
+  if (!account) return false;
+  const stableAddress = config.stockTrader?.stableToken?.toLowerCase();
+  const primary =
+    (stableAddress ? tokens.find((t) => t.address.toLowerCase() === stableAddress) : undefined) ??
+    tokens.find((t) => t.symbol === "tUSDC") ??
+    tokens[0];
+  if (primary && primary.walletBalance === 0n) return true;
+  const known = tokens.filter((t) => t.walletBalance !== undefined);
+  return known.length > 0 && known.every((t) => t.walletBalance === 0n);
+}
+
 export type DepositFormProps = {
   config: ChainConfig;
   vault: Address;
@@ -116,6 +140,8 @@ export type DepositFormProps = {
   verified: boolean;
   isOwner: boolean;
   hasActiveFarmhand?: boolean;
+  /** True only when the vault has an active GuardedUniswapV3Adapter enforcing on-chain pool safety checks. */
+  hasGuardedAdapter?: boolean;
   tokens: readonly DepositAssetOption[];
   walletBalancesLoading?: boolean;
   customAddress?: string;
@@ -131,10 +157,44 @@ export type DepositFormProps = {
   onConfirmed?: () => void;
   onRefresh?: () => void;
   onSwitchChain?: () => void;
+  /** Optional testnet faucet card rendered inline when the connected wallet needs deposit tokens or gas. */
+  faucetSlot?: ReactNode;
+  /** Force-show `faucetSlot` inline (for example when a Hedera testnet wallet has low HBAR for gas). */
+  forceFaucetSlot?: boolean;
   sectionRef?: RefObject<HTMLElement | null>;
   initialSelection?: string;
   initialAmount?: string;
 };
+
+/** Renders the honest review summary when allowing a token in DepositForm, conditional on guarded adapter availability. */
+export function AllowTokenReviewSummary({
+  symbol,
+  vaultName,
+  config,
+  priceCheckOff,
+  hasGuardedAdapter,
+}: {
+  symbol: string;
+  vaultName: string;
+  config: ChainConfig;
+  priceCheckOff: boolean;
+  hasGuardedAdapter: boolean;
+}) {
+  return (
+    <p>
+      {priceCheckOff ? (
+        <>
+          Allow <strong>{symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} with the Chainlink price check off.{" "}
+          {chainlinkOffLine({ guardActive: hasGuardedAdapter, testnet: config.testnet })}
+        </>
+      ) : (
+        <>
+          Allow <strong>{symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} using the default Chainlink price check, so you can deposit and trade it.
+        </>
+      )}
+    </p>
+  );
+}
 
 /**
  * End-to-end vault deposit form ("Deposit funds · Stock the barn").
@@ -151,6 +211,7 @@ export function DepositForm({
   verified,
   isOwner,
   hasActiveFarmhand = false,
+  hasGuardedAdapter = false,
   tokens,
   walletBalancesLoading = false,
   customAddress = "",
@@ -166,6 +227,8 @@ export function DepositForm({
   onConfirmed,
   onRefresh,
   onSwitchChain,
+  faucetSlot,
+  forceFaucetSlot = false,
   sectionRef,
   initialSelection,
   initialAmount = "",
@@ -183,7 +246,7 @@ export function DepositForm({
   const [watchingAsset, setWatchingAsset] = useState(false);
   const [watchNotice, setWatchNotice] = useState<{ token: string; text: string }>();
   const [review, setReview] = useState<DepositReviewSubmission>();
-  const [allowDialog, setAllowDialog] = useState<AllowTokenPlan>();
+  const [allowDialog, setAllowDialog] = useState<AllowTokenPlan | PriceCheckOffAllowTokenPlan>();
   const [deposited, setDeposited] = useState<{
     hash: Hex;
     amountLabel: string;
@@ -206,6 +269,7 @@ export function DepositForm({
     : tokens.find((t) => t.address.toLowerCase() === selection.toLowerCase()) ?? tokens[0];
 
   const symbolLabel = selectedToken?.symbol ?? "tokens";
+  const walletNeedsTokens = needsDepositTokens(config, tokens, account);
   const percentPresets = buildDepositPercentPresets(selectedToken);
   const showWatchAsset = Boolean(selectedToken && (selectedToken.vaultBalance ?? 0n) === 0n);
   const activeWatchNotice =
@@ -218,6 +282,10 @@ export function DepositForm({
   const allowPlan =
     selectedToken && !selectedToken.allowed && onAllowToken
       ? buildAllowTokenCall(config, selectedToken.address)
+      : undefined;
+  const allowPriceCheckOffPlan =
+    selectedToken && !selectedToken.allowed && onAllowToken
+      ? buildAllowTokenPriceCheckOffCall(config, selectedToken.address)
       : undefined;
 
   const validation = validateDepositForm({
@@ -428,24 +496,40 @@ export function DepositForm({
           )}
         </div>
 
+        {(walletNeedsTokens || forceFaucetSlot) && faucetSlot}
+
         {selectedToken && !selectedToken.allowed && (
-          allowPlan ? (
+          allowPlan || allowPriceCheckOffPlan ? (
             <div className="barn-allow-step" role="region" aria-label={`Allow ${selectedToken.symbol} in your vault`}>
               <div>
                 <strong>Step 1 of 2: Allow {selectedToken.symbol} in your vault</strong>
                 <p className="small muted">
-                  New vaults only accept tokens you allow. Allow {selectedToken.symbol} with {config.name}&apos;s default Chainlink price check at {formatBps(allowPlan.setting.config.maxSpreadBps)} max spread, then deposit.
+                  {allowPlan
+                    ? `New vaults only accept tokens you allow. Allow ${selectedToken.symbol} with ${config.name}'s default Chainlink price check at ${formatBps(allowPlan.setting.config.maxSpreadBps)} max spread, or allow it with the price check off.`
+                    : `New vaults only accept tokens you allow. ${selectedToken.symbol} has no Chainlink feed configured on ${config.name}, so you can allow it with the price check off and rely on your slippage limit.`}
                 </p>
               </div>
               <div className="actions">
-                <button
-                  type="button"
-                  className="game-btn game-btn-gold game-btn-sm"
-                  disabled={!ownerActions}
-                  onClick={() => setAllowDialog(allowPlan)}
-                >
-                  <Icon name="shield" /> Allow {selectedToken.symbol} in your vault
-                </button>
+                {allowPlan && (
+                  <button
+                    type="button"
+                    className="game-btn game-btn-gold game-btn-sm"
+                    disabled={!ownerActions}
+                    onClick={() => setAllowDialog(allowPlan)}
+                  >
+                    <Icon name="shield" /> Allow {selectedToken.symbol} in your vault
+                  </button>
+                )}
+                {allowPriceCheckOffPlan && (
+                  <button
+                    type="button"
+                    className={allowPlan ? "game-btn game-btn-wood game-btn-sm" : "game-btn game-btn-gold game-btn-sm"}
+                    disabled={!ownerActions}
+                    onClick={() => setAllowDialog(allowPriceCheckOffPlan)}
+                  >
+                    Allow with price check off
+                  </button>
+                )}
                 {!onChain && account && onSwitchChain && (
                   <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onSwitchChain}>
                     Switch wallet to {config.name}
@@ -698,15 +782,21 @@ export function DepositForm({
       {allowDialog && onAllowToken && (() => {
         const decodedAllow = decodeAllowTokenCall(allowDialog.data, allowDialog.setting);
         const allowMatches = Boolean(decodedAllow?.matchesReview);
+        const priceCheckOff = allowDialog.setting.config.oracleCheckDisabled;
+        const configuredFeedDesc = allowDialog.token.feed?.description;
         return (
           <OwnerTxDialog
             title={`Allow ${allowDialog.token.symbol} in your vault`}
             receiptTitle={`Allow ${allowDialog.token.symbol}`}
             artwork={art.priceGuardScale}
             reviewSummary={
-              <p>
-                Allow <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} using the default Chainlink price check, so you can deposit and trade it.
-              </p>
+              <AllowTokenReviewSummary
+                symbol={allowDialog.token.symbol}
+                vaultName={vaultName}
+                config={config}
+                priceCheckOff={priceCheckOff}
+                hasGuardedAdapter={hasGuardedAdapter}
+              />
             }
             rows={[
               ["Vault", <span key="v" className="mono break">{vault}</span>],
@@ -725,19 +815,23 @@ export function DepositForm({
                 decodedAllow ? (
                   <span key="f" className="mono break">
                     {decodedAllow.config.oracleCheckDisabled
-                      ? "Disabled"
-                      : `Enabled · ${allowDialog.token.feed.description} · ${decodedAllow.config.feed}`}
+                      ? configuredFeedDesc
+                        ? `Off · valuation feed ${configuredFeedDesc} · ${decodedAllow.config.feed}`
+                        : "Off · no Chainlink feed"
+                      : `On · ${configuredFeedDesc ?? "Chainlink USD feed"} · ${decodedAllow.config.feed}`}
                   </span>
                 ) : (
                   "-"
                 ),
               ],
-              ["Max spread", decodedAllow ? formatBps(decodedAllow.config.maxSpreadBps) : "-"],
-              ["Max feed age", decodedAllow ? formatDuration(decodedAllow.config.maxStaleness) : "-"],
+              ["Max spread", decodedAllow ? (decodedAllow.config.oracleCheckDisabled ? "Not used · check off" : formatBps(decodedAllow.config.maxSpreadBps)) : "-"],
+              ["Max feed age", decodedAllow ? (decodedAllow.config.oracleCheckDisabled ? "Not used · check off" : formatDuration(decodedAllow.config.maxStaleness)) : "-"],
               [
                 "Calldata check",
                 allowMatches
-                  ? `Allows exactly ${allowDialog.token.symbol} with the Chainlink price check above.`
+                  ? priceCheckOff
+                    ? `Allows exactly ${allowDialog.token.symbol} with the Chainlink price check off.`
+                    : `Allows exactly ${allowDialog.token.symbol} with the Chainlink price check above.`
                   : "Mismatch: do not sign. Close and review again.",
               ],
               ["Funds transferred", "None"],
@@ -764,7 +858,8 @@ export function DepositForm({
                 artwork={art.vaultBarnChest}
                 summary={
                   <p>
-                    Allowed <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong> with Chainlink price check enabled. Close this card to enter your deposit amount.
+                    Allowed <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong>{" "}
+                    {priceCheckOff ? "with the Chainlink price check off" : "with Chainlink price check on"}. Close this card to enter your deposit amount.
                   </p>
                 }
                 primary={{ label: `Deposit ${allowDialog.token.symbol}`, href: `${vaultHref("/vault", vault)}#deposit-funds` }}

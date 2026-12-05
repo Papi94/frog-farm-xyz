@@ -26,8 +26,9 @@ export interface WizardTokenRow {
   feed: string;
   spreadBps: string;
   maxAgeHours: string;
-  /** Advanced, unsafe: only honoured together with `confirmDisable`. */
+  /** Owner choice: when true, disables the vault's Chainlink price check for this token. */
   disableOracle: boolean;
+  /** Legacy field kept for compatibility; toggling the price check off requires no second confirmation box. */
   confirmDisable: boolean;
   note?: string;
 }
@@ -173,7 +174,7 @@ export function wizardExpiry(days: string, nowSeconds: bigint): bigint | undefin
 
 /**
  * Converts the wizard form into the exact setup batch. Returns errors instead of guessing whenever input is
- * ambiguous. A disabled oracle check without the explicit confirmation is an error.
+ * ambiguous. Turning off a token's price check adds a plain warning and preserves the review-before-sign flow.
  */
 export function buildWizardSetup(
   form: WizardForm,
@@ -210,11 +211,8 @@ export function buildWizardSetup(
     if (row.maxAgeHours.trim() === "" || !Number.isFinite(hours) || hours <= 0) {
       errors.push(`${label}: max feed age must be a positive number of hours.`);
     }
-    if (row.disableOracle && !row.confirmDisable) {
-      errors.push(`${label}: tick the confirmation to disable the oracle check, or re-enable it.`);
-    }
     if (row.disableOracle) {
-      warnings.push(`${label}: oracle check disabled. Swaps have no price protection; default Farmhands refuse it.`);
+      warnings.push(`${label}: price check off. The vault sets no oracle floor; Farmhands bound each trade by a fresh venue quote less your slippage limit.`);
     } else if (Number.isInteger(spread) && spread > DEFAULT_SPREAD_BPS) {
       warnings.push(`${label}: spread above ${DEFAULT_SPREAD_BPS} bps; default Farmhands refuse it.`);
     }

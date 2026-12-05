@@ -8,9 +8,11 @@ import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import vectors from "../../../../schemas/farmhands/vectors.json";
 import { initialWizardForm } from "./wizard";
 import {
+  applyHirePreset,
   buildBasketPermitOptions,
   buildCanonicalSettings,
   buildHireContractHeadline,
+  COMFORT_DEFAULTS,
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
@@ -18,6 +20,7 @@ import {
   summarizeHireTotals,
   validateHireSettings,
 } from "./hireSettings";
+import type { VaultState } from "./chainReads";
 
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address;
 
@@ -106,7 +109,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(validateHireSettings(fixed, { chainId: 8453, stableDecimals: 6 })).toEqual([]);
   });
 
-  it("validates Trench Digger (trench-digger.v1) dip triggers, newsGate, buySize cap, and cross-check bounds", () => {
+  it("validates Trench Digger v2 dip triggers, newsGate, buySize cap, and cross-check bounds", () => {
     const draft = createInitialHireDraft({
       farmhand: "trench-digger",
       stable: STABLE,
@@ -115,16 +118,17 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(draft.newsGate).toBe("on");
     expect(validateHireSettings(draft, { chainId: 296, stableDecimals: 6 })).toEqual([]);
     const bundle = buildCanonicalSettings(draft, 296);
-    expect(bundle?.schemaId).toBe("trench-digger.v1");
-    expect(bundle?.payload).toMatchObject({ newsGate: "on" });
+    expect(bundle?.schemaId).toBe("trench-digger.v2");
+    expect(bundle?.payload).toMatchObject({ newsGate: "on", exit: { mode: "hold" } });
     expect(buildCanonicalSettings({ ...draft, newsGate: "off" }, 296)?.payload).toMatchObject({ newsGate: "off" });
     expect(describeTrigger({ kind: "drop24hPct", pct: 3 }, "BTC")).toBe("Buy when BTC drops 3% in a day");
 
-    // Buy size above per-trade cap gets a one-click fix
+    // Every asset budget must cover the derived buy cap.
     const tooLarge = { ...draft, buySize: "999" };
-    const capIssue = validateHireSettings(tooLarge, { chainId: 296, stableDecimals: 6 }).find((i) => i.id === "td-buy-size-cap");
-    expect(capIssue?.fix).toBeDefined();
-    expect(validateHireSettings(capIssue!.fix!.apply(tooLarge), { chainId: 296, stableDecimals: 6 })).toEqual([]);
+    const capIssues = validateHireSettings(tooLarge, { chainId: 296, stableDecimals: 6 }).filter((i) => i.id.startsWith("td-budget-below-buy-cap"));
+    expect(capIssues).toHaveLength(2);
+    const fixed = capIssues.reduce((draft, issue) => issue.fix!.apply(draft), tooLarge);
+    expect(validateHireSettings(fixed, { chainId: 296, stableDecimals: 6 })).toEqual([]);
 
     // Cooldown must align with whole 6-hour permit windows (hireCadenceIssue)
     const badCooldown = { ...draft, cooldownHours: 5 };
@@ -135,6 +139,14 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     // Precision beyond settlement decimals caught by readFarmhandSettings
     const badPrecision = { ...draft, buySize: "25.1234567" };
     expect(validateHireSettings(badPrecision, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "buySize")).toBe(true);
+  });
+
+  it.each(["1.5", "abc", "", "0"])("reports an invalid Trench Digger budget %j without comparing it to the cap", (buyBudget) => {
+    const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: STABLE, initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 1) });
+    draft.basket[0].buyBudget = buyBudget;
+    const issues = validateHireSettings(draft, { chainId: 296, stableDecimals: 6 });
+    expect(issues).toMatchObject([{ id: `row-buy-budget-${draft.basket[0].address.toLowerCase()}`,
+      field: "buyBudget", severity: "error", message: expect.stringContaining("positive total buy budget in whole USDC") }]);
   });
 
   it("marks Blue Chip as Base mainnet coming later with a one-click switch to Weathervane", () => {
@@ -158,7 +170,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     const totals = summarizeHireTotals(draft);
     expect(totals.permitCount).toBe(2);
     expect(totals.maxTradesPerWindow).toBe(8);
-    expect(totals.sentence).toBe("At most 8 trades every 6 hours across 2 assets, at most $100 per trade.");
+    expect(totals.sentence).toBe("At most 8 trades every 6 hours across 2 assets, with a 50 USDC cap per buy.");
 
     const manual = splitBasketByTarget(
       [
@@ -193,6 +205,60 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(headline).toContain("50-day average");
     expect(headline).toContain("News Gate");
     expect(headline).not.toMatch(/[()—]/);
+  });
+
+  it("marks a token whose price check is off as ready with the slippage line, and a stale feed only blocks a checked token", () => {
+    const hedera = getChainConfig(296)!;
+    const draft = createInitialHireDraft({ farmhand: "weathervane", stable: hedera.tokens[0], initialAssets: [hedera.tokens[1]] });
+    const token = hedera.tokens[1];
+    const state = (oracleCheckDisabled: boolean) => ({
+      tokens: [{ address: token.address, symbol: token.symbol, decimals: token.decimals, balance: 10n,
+        config: { allowed: true, oracleCheckDisabled, feed: token.feed!.address, maxSpreadBps: 100, maxStaleness: 90_000 } }],
+    }) as unknown as VaultState;
+    const off = deriveBasketAssetChecks({ config: hedera, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
+    // Hedera testnet's adapter is a plain one, so the off check is ready with a plain testnet warning.
+    expect(off).toMatchObject({ status: "ready", priceCheck: "off", priceBound: "unbounded", unboundedPrice: "warning",
+      detail: expect.stringMatching(new RegExp(`^Price check off for ${token.symbol}; using your slippage limit of 0\\.75%\\. Testnet only: `)) });
+    const adapter = getHireRegistry(hedera).adapter!.address;
+    const guarded = deriveBasketAssetChecks({ config: { ...hedera, guardedAdapters: [{ address: adapter, oracleRequired: false }] }, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
+    expect(guarded).toMatchObject({ status: "ready", priceBound: "guard-twap", detail: `Price check off for ${token.symbol}; using your slippage limit of 0.75%.` });
+    expect(guarded.unboundedPrice).toBeUndefined();
+    // On a mainnet the same plain-adapter row is blocked.
+    const mainnet = deriveBasketAssetChecks({ config: { ...hedera, id: 8453 }, state: state(true), basket: draft.basket })[0];
+    expect(mainnet).toMatchObject({ status: "blocked-price", label: "No on-chain price bound", unboundedPrice: "error" });
+    // A production-profile guard refuses check-off swaps: blocked as oracle-check-required on every chain.
+    for (const id of [296, 8453]) {
+      const required = deriveBasketAssetChecks({ config: { ...hedera, id, guardedAdapters: [{ address: adapter, oracleRequired: true }] },
+        state: state(true), basket: draft.basket })[0];
+      expect(required).toMatchObject({ status: "blocked-price", oracleCheckRequired: true,
+        detail: "This route's guarded adapter requires the Chainlink price check; turn the check on for this token." });
+    }
+    // An oracle-optional guard on a mainnet is allowed.
+    const mainGuarded = deriveBasketAssetChecks({ config: { ...hedera, id: 8453, guardedAdapters: [{ address: adapter, oracleRequired: false }] },
+      state: state(true), basket: draft.basket })[0];
+    expect(mainGuarded).toMatchObject({ status: "ready", priceBound: "guard-twap" });
+    const on = deriveBasketAssetChecks({ config: hedera, state: state(false), basket: draft.basket })[0];
+    expect(on).toMatchObject({ status: "feed-stale", priceCheck: "on" });
+  });
+
+  it("writes maxSlippageBps only when set, and rejects values outside 1 to 500 without clamping", () => {
+    const hedera = getChainConfig(296)!;
+    for (const farmhand of ["weathervane", "trench-digger"] as const) {
+      const draft = createInitialHireDraft({ farmhand, stable: hedera.tokens[0], initialAssets: [hedera.tokens[1]] });
+      expect(buildCanonicalSettings(draft, 296)!.canonicalJson).not.toContain("maxSlippageBps");
+      for (const maxSlippageBps of [1, 500]) {
+        const set = { ...draft, maxSlippageBps };
+        expect(buildCanonicalSettings(set, 296)!.canonicalJson).toContain(`"maxSlippageBps":${maxSlippageBps}`);
+        expect(validateHireSettings(set, { chainId: 296, stableDecimals: 6 }).filter(({ field }) => field === "maxSlippageBps")).toEqual([]);
+      }
+      for (const maxSlippageBps of [0, 501, 50.5]) {
+        const set = { ...draft, maxSlippageBps };
+        expect(buildCanonicalSettings(set, 296)!.payload).toMatchObject({ maxSlippageBps });
+        const issue = validateHireSettings(set, { chainId: 296, stableDecimals: 6 }).find(({ field }) => field === "maxSlippageBps");
+        expect(issue).toMatchObject({ id: "max-slippage-bounds", severity: "error" });
+        expect(issue!.fix!.apply(set).maxSlippageBps).toBeUndefined();
+      }
+    }
   });
 
   it("matches official Go weathervane.v2 settingsHash and suffixHex byte for byte on Hedera testnet", () => {
@@ -305,5 +371,24 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(sellGrant.params.windowSeconds).toBe(12 * 3_600);
     expect(buyGrant.params.maxExecutionsPerWindow).toBe(3);
     expect(sellGrant.params.maxExecutionsPerWindow).toBe(3);
+  });
+
+  it("applies complete Comfort presets in applyHirePreset including budget, term, and pace", () => {
+    const hedera = getChainConfig(296)!;
+    const base = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable: hedera.tokens[0],
+      initialAssets: [hedera.tokens[1]],
+    });
+
+    const careful = applyHirePreset({ ...base, totalBudgetUsd: 350 }, "careful");
+    expect(careful.totalBudgetUsd).toBe(COMFORT_DEFAULTS.careful.totalBudgetUsd);
+    expect(careful.totalPerTradeUsd).toBe(COMFORT_DEFAULTS.careful.totalPerTradeUsd);
+    expect(careful.expiryDays).toBe(COMFORT_DEFAULTS.careful.expiryDays);
+
+    const standard = applyHirePreset({ ...base, totalBudgetUsd: 0 }, "standard");
+    expect(standard.totalBudgetUsd).toBe(COMFORT_DEFAULTS.standard.totalBudgetUsd);
+    const busy = applyHirePreset({ ...base, totalBudgetUsd: Number.NaN }, "busy");
+    expect(busy.totalBudgetUsd).toBe(COMFORT_DEFAULTS.busy.totalBudgetUsd);
   });
 });

@@ -10,16 +10,19 @@ import (
 )
 
 // Engine evaluates one strategy with its settings. It is the pure part of the runner: it reads only the snapshot it
-// is given and returns an Outcome. The runner turns a trade outcome into an on-chain order with the vault's oracle
-// floor as minAmountOut, then simulates, signs, reports, and audits it.
+// is given and returns an Outcome. The runner turns a trade outcome into an on-chain order whose minAmountOut is the
+// larger of the vault's oracle floor and a fresh venue quote less the owner's slippage limit, or, for a token whose
+// vault price check is off, that quote bound alone, then simulates, signs, reports, and audits it.
 //
 // Evaluate applies the stages in a fixed order, and the first stage that says no settles the tick:
 //
 //  1. input: the snapshot names a time and a focus asset;
 //  2. permit: the grant for a side the strategy may trade is live, unexpired, has budget, and has a trade left in
 //     its rate window;
-//  3. oracle: the asset and the stable are oracle-checked, their spreads are at most the ceiling (100 bps, the
-//     recommended default, and never more for a default-roster strategy), and their price feeds are usable;
+//  3. oracle: for each of the asset and the stable whose vault price check is on, its spread is at most the ceiling
+//     (100 bps, the recommended default, and never more for a default-roster strategy) and its price feed is usable.
+//     A token whose check is off is the owner's choice and trades: the outcome notes it (price-check-off), and its
+//     feed, when it has a usable one, still prices it; without one it is not priced (not-priced);
 //  4. signals: every required signal is present and fresh;
 //  5. guards, pre: each guard may veto or cap;
 //  6. strategy: Decide returns hold or a trade with a size request;
@@ -63,6 +66,9 @@ type Options struct {
 	// Model is the decision model the runner lends to the spec's Reviewer, or nil when none is configured. Only
 	// Spec.Reviewer sees it, and only ReviewBuy uses what it builds.
 	Model DecisionModel
+	// MaxSlippageBps is the owner's slippage limit the price-check-off note names. NewEngine sets it from the
+	// settings' maxSlippageBps (SlippageBpsOf); a value set here is ignored.
+	MaxSlippageBps int64
 }
 
 // NewEngine decodes the settings with the spec's codec and builds the strategy, guards, and sizer.
@@ -73,6 +79,9 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	set, err := LoadSettings(spec.Settings, rawSettings)
 	if err != nil {
 		return nil, err
+	}
+	if opts.MaxSlippageBps, err = SlippageBpsOf(set.Raw); err != nil {
+		return nil, fmt.Errorf("%s: %w", spec.Name, err)
 	}
 	parts, err := spec.Build(set.Value)
 	if err != nil {
@@ -180,6 +189,10 @@ func signalAge(now, at time.Time, skew time.Duration) int64 {
 // Spec returns the engine's strategy spec.
 func (e *Engine) Spec() Spec { return e.spec }
 
+// MaxSlippageBps is the owner's slippage limit from the settings: maxSlippageBps, or DefaultMaxSlippageBps. The runner
+// bounds every order's minimum output with it.
+func (e *Engine) MaxSlippageBps() int64 { return e.opts.MaxSlippageBps }
+
 // Sells reports whether the engine may sell under its settings: Spec.SellsWith for the decoded settings.
 func (e *Engine) Sells() bool { return e.sells }
 
@@ -217,6 +230,7 @@ type Order struct {
 	// LimitedBy names what set AmountIn: request, sizer, per-trade-cap, budget, balance, or guard:<name>.
 	LimitedBy string `json:"limitedBy"`
 	// OracleE8 is the vault's oracle price of the asset on the tick, kept so the book can measure the fill against it.
+	// It is zero when the asset is not priced: its price check is off and it has no usable feed.
 	OracleE8 int64 `json:"oracleE8,omitempty"`
 }
 
@@ -268,6 +282,10 @@ type Outcome struct {
 	Error string `json:"error,omitempty"`
 	// Review records the buy review, when ReviewBuy ran one.
 	Review *ReviewRecord `json:"review,omitempty"`
+	// Notes are the oracle stage's facts about the traded tokens, set once that stage passed: price-check-off for a
+	// token whose vault price check is off, and not-priced for one of those without a usable feed. They never decide
+	// the tick.
+	Notes []Reason `json:"notes,omitempty"`
 }
 
 // Evaluate runs one tick for the snapshot's focus asset. The engine replaces the snapshot's settings with its own and
@@ -309,10 +327,18 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		}
 	}
 
-	// 3. oracle: the floor needs both tokens oracle-checked, within the spread ceiling, with usable feeds.
+	// 3. oracle: a token with the vault's price check on needs the vault floor, so it must be within the spread
+	// ceiling with a usable feed. A token with the check off has no floor and no spread: the runner bounds its trades
+	// by a fresh venue quote less the owner's slippage limit, and holds when it has no quote. Its feed, when usable,
+	// still prices it.
+	var notes []Reason
 	for _, t := range []Token{snap.Asset.Token, snap.Stable} {
 		if t.OracleCheckDisabled {
-			return hold("oracle", R(CodeOracleUnchecked, Symbol("token", t.Symbol)))
+			notes = append(notes, R(CodePriceCheckOff, Symbol("token", t.Symbol), Bps("limit", e.opts.MaxSlippageBps)))
+			if !priced(t) {
+				notes = append(notes, R(CodeNotPriced, Symbol("token", t.Symbol)))
+			}
+			continue
 		}
 		if t.SpreadBps < 0 || t.SpreadBps > e.opts.MaxSpreadBps {
 			return hold("oracle", R(CodeSpreadTooWide, Symbol("token", t.Symbol), Bps("spread", t.SpreadBps), Bps("limit", e.opts.MaxSpreadBps)))
@@ -321,12 +347,19 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 			return hold("oracle", R(CodePriceStale, Symbol("token", t.Symbol)))
 		}
 	}
+	o.Notes = notes
 
 	// 4. signals
 	var stale *SignalState
 	for _, n := range e.signals {
+		required := n.Required
+		if n.Role == RoleChainlinkRound && n.PerAsset && snap.Asset.Token.OracleCheckDisabled && snap.Asset.Token.Oracle == nil {
+			// The asset has no feed and its price check is off, so there is no Chainlink round to wait for. The
+			// strategy skips its cross-check with a typed reason instead.
+			required = false
+		}
 		if n.PerAsset && snap.Asset.Market == "" {
-			if n.Required {
+			if required {
 				return hold("signals", R(CodeConfigError))
 			}
 			continue
@@ -337,7 +370,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 			st.AgeSeconds = signalAge(now, sig.At, snap.Skew())
 		}
 		o.Signals = append(o.Signals, st)
-		if n.Required && !st.Fresh && stale == nil {
+		if required && !st.Fresh && stale == nil {
 			stale = &SignalState{Key: st.Key}
 		}
 	}
@@ -457,7 +490,9 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		Side: in.Action, Asset: snap.Asset.Token.Symbol, GrantID: cloneInt(g.ID),
 		TokenIn: tokenIn.Address, TokenOut: tokenOut.Address,
 		Requested: cloneInt(in.AmountIn), AmountIn: amount, LimitedBy: limitedBy,
-		OracleE8: snap.Asset.Token.Oracle.PriceE8,
+	}
+	if priced(snap.Asset.Token) {
+		order.OracleE8 = snap.Asset.Token.Oracle.PriceE8
 	}
 
 	// 10. minimum
@@ -548,15 +583,26 @@ func (e *Engine) vetoed(c Check, o *Outcome) (r Reason, stop, bad bool) {
 	return *c.Veto, true, false
 }
 
-// worthTrading reports whether amount of token is worth at least the minimum trade at the vault's oracle price.
+// worthTrading reports whether amount of token is worth at least the minimum trade at the vault's oracle price. A
+// token whose price check is off and that has no usable feed is not priced: only a positive amount is required, and
+// the runner's quote bound and the permit's caps size the trade.
 func (e *Engine) worthTrading(amount *big.Int, token Token) bool {
-	if amount == nil || amount.Sign() <= 0 || token.Oracle == nil || token.Oracle.PriceE8 <= 0 {
+	if amount == nil || amount.Sign() <= 0 {
+		return false
+	}
+	if token.OracleCheckDisabled && !priced(token) {
+		return true
+	}
+	if token.Oracle == nil || token.Oracle.PriceE8 <= 0 {
 		return false
 	}
 	v := new(big.Int).Mul(amount, big.NewInt(token.Oracle.PriceE8))
 	v.Quo(v, pow10(int(token.Decimals)))
 	return v.Cmp(big.NewInt(e.opts.MinTradeE8)) >= 0
 }
+
+// priced reports whether a token has a usable feed price.
+func priced(t Token) bool { return t.Oracle != nil && t.Oracle.Usable && t.Oracle.PriceE8 > 0 }
 
 func (o Order) clone() Order {
 	o.GrantID, o.Requested, o.AmountIn = cloneInt(o.GrantID), cloneInt(o.Requested), cloneInt(o.AmountIn)

@@ -68,8 +68,8 @@ export function validateCustomOperatorAddress(input: {
 
 /**
  * Builds the custom / Bring-your-own-agent setup multicall from the Hire draft + Advanced token settings.
- * Enforces explicit confirmations for both spreads above 100 bps (`advancedConfirmed`) and disabled
- * Chainlink oracle checks (`row.confirmDisable`) across single-asset and multi-asset baskets.
+ * Enforces explicit confirmation for spreads above 100 bps (`advancedConfirmed`) across single-asset and
+ * multi-asset baskets; turning the per-token Chainlink price check off needs no extra confirmation checkbox.
  */
 export function buildCustomBasketSetup({
   config,
@@ -97,9 +97,6 @@ export function buildCustomBasketSetup({
   for (const row of advancedForm.tokens) {
     if (!usedAddrs.has(row.address.toLowerCase())) continue;
     if (row.disableOracle) {
-      if (!row.confirmDisable) {
-        confirmationErrors.push(`${row.symbol}: confirm disabling the Chainlink price check under Advanced.`);
-      }
       continue;
     }
     const spreadRaw = row.spreadBps.trim();
@@ -192,14 +189,16 @@ export function buildCustomBasketSetup({
     const spread = Number(row.spreadBps || DEFAULT_SPREAD_BPS);
     const maxAge = Math.round(Number(row.maxAgeHours || DEFAULT_MAX_FEED_AGE_SECONDS / 3600) * 3600);
     if (row.disableOracle) {
-      warnings.push(`${row.symbol}: Chainlink price check is disabled.`);
+      warnings.push(`${row.symbol}: Chainlink price check is off. Trades use your slippage limit below a fresh venue quote.`);
     }
     tokenInputs.push({
       token: getAddress(row.address),
       config: {
         allowed: true,
         oracleCheckDisabled: row.disableOracle,
-        feed: row.disableOracle ? "0x0000000000000000000000000000000000000000" : getAddress(row.feed.trim()),
+        // A feed the owner entered stays configured with the check off, so the token is still priced for display.
+        feed: row.disableOracle && !isAddress(row.feed.trim(), { strict: false })
+          ? "0x0000000000000000000000000000000000000000" : getAddress(row.feed.trim()),
         maxSpreadBps: spread,
         maxStaleness: maxAge,
       },

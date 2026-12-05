@@ -406,6 +406,59 @@
       "want": "Buying is stopped. Weathervane can still move your tWBTC to cash."
     },
     {
+      "name": "price-check-off",
+      "description": "The engine's note for a token whose vault price check is off, with the owner's slippage limit in bps.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "price-check-off",
+        "fields": [
+          {
+            "key": "token",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "limit",
+            "kind": "bps",
+            "value": "50"
+          }
+        ]
+      },
+      "want": "Price check off for tWBTC; using your slippage limit of 0.5%."
+    },
+    {
+      "name": "cross-check-skipped",
+      "description": "A strategy skipped its Chainlink cross-check for a token with no feed and the price check off.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "cross-check-skipped",
+        "fields": [
+          {
+            "key": "token",
+            "kind": "symbol",
+            "value": "tWBTC"
+          }
+        ]
+      },
+      "want": "Did not cross-check the tWBTC price with Chainlink. It has no feed and its price check is off."
+    },
+    {
+      "name": "not-priced",
+      "description": "A token with the price check off and no usable feed is not priced, never valued at 0.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "not-priced",
+        "fields": [
+          {
+            "key": "token",
+            "kind": "symbol",
+            "value": "tUSDC"
+          }
+        ]
+      },
+      "want": "tUSDC has no price feed, so its value is not priced."
+    },
+    {
       "name": "wv-expiry-exit",
       "description": "The final-day sell reason includes the sell permit expiry.",
       "strategy": "weathervane",
@@ -488,16 +541,6 @@
         ]
       },
       "want": "Held. The sell permit is too close to expiry at Dec 8 16:00 UTC."
-    },
-    {
-      "name": "wv-slippage-unavailable",
-      "description": "The signed quote bound cannot yet be enforced by the legacy runner.",
-      "strategy": "weathervane",
-      "reason": {
-        "code": "slippage-unavailable",
-        "fields": []
-      },
-      "want": "Held. This runner cannot enforce the signed quote slippage limit."
     },
     {
       "name": "deadline-exceeds-permit",

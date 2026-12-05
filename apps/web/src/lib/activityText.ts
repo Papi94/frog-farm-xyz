@@ -33,7 +33,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
       const tOut = meta(arg.tokenOut as Address);
       return {
         title: `${amountText(arg.amountIn as bigint, tIn)} → ${amountText(arg.amountOut as bigint, tOut)}`,
-        summary: `Grant ${id} by operator ${shortAddress(String(arg.operator))}; enforced minimum ${amountText(arg.minAmountOut as bigint, tOut)}`,
+        summary: `Grant ${id}${typeof arg.operator === "string" ? ` by operator ${shortAddress(arg.operator)}` : ""}; enforced minimum ${amountText(arg.minAmountOut as bigint, tOut)}`,
         label: "Executed",
         kind: "success",
         icon: "check",
@@ -74,9 +74,9 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         summary: !arg.allowed
           ? "Grants can no longer use this token."
           : disabled
-            ? "Oracle check DISABLED: swaps with this token have no oracle price floor."
+            ? "Price check off: the vault sets no oracle floor for this token. Farmhands bound each trade by a fresh venue quote less your slippage limit."
             : `Oracle checked by ${shortAddress(String(arg.feed))}, spread ${formatBps(Number(arg.maxSpreadBps))}, max feed age ${formatDuration(Number(arg.maxStaleness))}`,
-        label: disabled ? "Oracle off" : "Token set",
+        label: disabled ? "Price check off" : "Token set",
         kind: disabled ? "warning" : "neutral",
         icon: disabled ? "alert" : "leaf",
       };
@@ -112,7 +112,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
     case "OwnerCallExecuted":
       return {
         title: `Owner call to ${shortAddress(String(arg.target))}`,
-        summary: `Selector ${(arg.selector as Hex) ?? "0x00000000"}, value ${String(arg.value)} wei`,
+        summary: `Selector ${(arg.selector as Hex) ?? "0x00000000"}${arg.value === undefined ? "" : `, value ${String(arg.value)} wei`}`,
         label: "Owner call",
         kind: "warning",
         icon: "alert",

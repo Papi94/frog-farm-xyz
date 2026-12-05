@@ -1,6 +1,7 @@
 import { zeroAddress } from "viem";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS } from "@/config/chains";
 import { formatTokenAmount, parseAmount } from "@/lib/format";
+import { DEFAULT_MAX_SLIPPAGE_BPS, isMainnet, MAX_SLIPPAGE_BPS, priceBound, UNBOUNDED_PRICE_MESSAGE } from "@/lib/priceCheck";
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
 import {
@@ -15,6 +16,8 @@ export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
   revoked: boolean; maxExecutionsPerWindow: number; windowSeconds: number;
   adapterEnabled?: boolean;
+  /** The grant's adapter. Absent counts as a plain adapter for unbounded-price. */
+  adapter?: string;
 };
 export type SettingsPermitToken = {
   address: string;
@@ -27,12 +30,47 @@ export type SettingsPermitToken = {
 export type SettingsPermitContext = {
   chainId: number; now: number; stableDecimals?: number; grants: readonly SettingsPermitGrant[];
   tokens?: readonly SettingsPermitToken[];
+  /**
+   * The chain's guarded adapters in the oracle-optional profile: the only adapters that bound a price-check-off grant
+   * on-chain (unbounded-price). Production-profile guards are not listed: they refuse check-off swaps.
+   */
+  guardedAdapters?: readonly string[];
 };
 type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: SettingsPermitContext }
   | SettingsPermitContext;
 type SettingsValidation = { ok: true; settings: FarmhandSettings } | { ok: false; issues: SettingsIssue[] };
 
 export const TRENCH_DIGGER_DEFAULTS = { newsGate: "on" } as const satisfies Pick<TrenchDiggerSettings, "newsGate">;
+
+export { DEFAULT_MAX_SLIPPAGE_BPS, MAX_SLIPPAGE_BPS };
+
+/** Settings documents that can carry maxSlippageBps. weathervane.v1 cannot. */
+export type SlippageSettings = Exclude<FarmhandSettings, WeathervaneSettings>;
+
+export function supportsMaxSlippage(settings: FarmhandSettings): settings is SlippageSettings {
+  return !(settings.farmhand === "weathervane" && settings.schemaVersion === "1");
+}
+
+/** The slippage limit a Farmhand applies: the document's maxSlippageBps, or the default when it is absent. */
+export function effectiveMaxSlippageBps(settings: FarmhandSettings): number {
+  return supportsMaxSlippage(settings) && settings.maxSlippageBps !== undefined ? settings.maxSlippageBps : DEFAULT_MAX_SLIPPAGE_BPS;
+}
+
+/**
+ * Sets or clears maxSlippageBps. undefined omits the member, so default settings keep their bytes and hash and the
+ * runner applies the 50 bps default. A number is written as given, never clamped: readFarmhandSettings rejects values
+ * outside 1 to 500 or not whole.
+ */
+export function withMaxSlippageBps<T extends FarmhandSettings>(settings: T, bps: number | undefined): T {
+  if (!supportsMaxSlippage(settings)) {
+    if (bps === undefined) return settings;
+    throw new Error("This settings version has no slippage setting.");
+  }
+  const { maxSlippageBps: _omit, ...rest } = settings as SlippageSettings;
+  void _omit;
+  if (bps === undefined) return rest as T;
+  return { ...rest, maxSlippageBps: bps } as T;
+}
 export const TRENCH_DIGGER_DEFAULT_EXIT = { mode: "hold" } as const satisfies TrenchDiggerExit;
 
 /** New permits use v2. Existing v1 settings still decode and validate as written. */
@@ -85,7 +123,7 @@ function getTypedSettings(input: unknown): SettingsValidation {
 
 const tokenRules = {
   "token-not-allowed": "Whitelist this token in the vault.",
-  "oracle-check-disabled": "Enable the oracle check and configure a feed for this token.",
+  "oracle-check-disabled": "Configure a price feed for this token, or turn its price check off.",
   "spread-above-default": "The feed spread is above the default Farmhand limit of 100 bps.",
   "staleness-above-default": "Set a maximum feed age between 1 and 90,000 seconds.",
   "feed-stale": "The token’s price feed is stale.",
@@ -108,7 +146,11 @@ function permitTokenIssues(
       add("token-not-allowed", path);
       continue;
     }
-    if (setting.oracleCheckDisabled || setting.feed.toLowerCase() === zeroAddress) {
+    // The price check off is a supported owner choice: trades are then bounded by a fresh venue quote less the
+    // owner's slippage limit, and the spread, staleness, and feed rules only configure the on-chain check.
+    if (setting.oracleCheckDisabled) continue;
+    // A checked token without a feed: the vault refuses this configuration, so it only comes from a malformed permit.
+    if (setting.feed.toLowerCase() === zeroAddress) {
       add("oracle-check-disabled", path);
       continue;
     }
@@ -128,6 +170,93 @@ function permitTokenIssues(
     (ranked.get(code) ?? []).map((path) => ({ code, path, message: tokenRules[code] })));
 }
 
+/** The settings' assets with their JSON Pointer paths, in document order. */
+function settingsAssets(settings: FarmhandSettings): { token: string; path: string }[] {
+  return settings.farmhand === "trench-digger"
+    ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
+    : settings.farmhand === "weathervane" && settings.schemaVersion !== "1"
+      ? [{ token: settings.asset, path: "/asset" }]
+      : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
+}
+
+/**
+ * Each asset's live buy grant and, when the settings sell, live sell grant: not revoked, unexpired at the permit's
+ * time, the highest grant ID for the pair.
+ */
+function liveGrants(settings: FarmhandSettings, assets: readonly { token: string }[], permit?: SettingsPermitContext) {
+  const live = (from: string, to: string) => permit?.grants.reduce<SettingsPermitGrant | undefined>((best, grant) => {
+    if (grant.revoked || grant.expiry <= permit.now || grant.in.toLowerCase() !== from || grant.out.toLowerCase() !== to) return best;
+    return !best || BigInt(grant.grantId) > BigInt(best.grantId) ? grant : best;
+  }, undefined);
+  const buys = assets.map(({ token }) => live(settings.stable, token));
+  const needsSell = settings.farmhand !== "trench-digger" || trenchDiggerTakesProfit(settings);
+  const sells = needsSell ? assets.map(({ token }) => live(token, settings.stable)) : [];
+  return { buys, sells, needsSell };
+}
+
+/**
+ * The asset paths whose live grants have no on-chain price bound, on any chain: the same test as rule 21 without its
+ * mainnet gate, so the hire flow can warn about them on testnets. Empty without permit tokens.
+ */
+export function unboundedPriceAssetPaths(settings: FarmhandSettings, permit: SettingsPermitContext): string[] {
+  if (!permit.tokens) return [];
+  const assets = settingsAssets(settings);
+  const { buys, sells } = liveGrants(settings, assets, permit);
+  return unboundedPricePaths(settings.stable, assets, buys, sells, permit);
+}
+
+/**
+ * Rule 21, unbounded-price, on mainnets only (any chain but the known testnets, so an unknown chain fails closed): for
+ * each asset whose stable or asset has the vault's price check off, the live buy grant and, when the document sells,
+ * the live sell grant must go through a guarded adapter. Through a plain adapter the vault only requires a non-zero
+ * minimum, so nothing on-chain bounds the price. Reported once per asset. Missing grants are left to buy-not-granted
+ * and sell-not-granted. On testnets the hire flow warns instead (hireSettings).
+ */
+function unboundedPriceIssues(
+  stable: string, assets: readonly { token: string; path: string }[], buys: readonly (SettingsPermitGrant | undefined)[],
+  sells: readonly (SettingsPermitGrant | undefined)[], permit?: SettingsPermitContext,
+): SettingsIssue[] {
+  if (!permit?.tokens || !isMainnet(permit.chainId)) return [];
+  return unboundedPricePaths(stable, assets, buys, sells, permit)
+    .map((path) => ({ code: "unbounded-price", path, message: UNBOUNDED_PRICE_MESSAGE }));
+}
+
+function unboundedPricePaths(
+  stable: string, assets: readonly { token: string; path: string }[], buys: readonly (SettingsPermitGrant | undefined)[],
+  sells: readonly (SettingsPermitGrant | undefined)[], permit: SettingsPermitContext,
+): string[] {
+  const guarded = permit.guardedAdapters ?? [];
+  return checkOffGrantPaths(stable, assets, buys, sells, permit, (grant) => priceBound(false, grant.adapter, guarded) === "unbounded");
+}
+
+/** Asset paths with a price-check-off stable or asset whose live buy or sell grant matches pick. */
+function checkOffGrantPaths(
+  stable: string, assets: readonly { token: string; path: string }[], buys: readonly (SettingsPermitGrant | undefined)[],
+  sells: readonly (SettingsPermitGrant | undefined)[], permit: SettingsPermitContext, pick: (grant: SettingsPermitGrant) => boolean,
+): string[] {
+  const tokens = permit.tokens ?? [];
+  const off = (token: string) => tokens.some(({ address, allowed, oracleCheckDisabled }) =>
+    address.toLowerCase() === token.toLowerCase() && allowed && oracleCheckDisabled);
+  return assets.flatMap(({ token, path }, i) => {
+    if (!off(stable) && !off(token)) return [];
+    const grants = [buys[i], sells[i]].filter((grant): grant is SettingsPermitGrant => grant !== undefined);
+    return grants.some(pick) ? [path] : [];
+  });
+}
+
+/**
+ * The asset paths with a price-check-off token whose live grant goes through one of requiredGuards: guarded adapters in
+ * the production profile, which refuse every check-off swap (oracle-check-required, blocked on every chain).
+ */
+export function oracleRequiredAssetPaths(settings: FarmhandSettings, permit: SettingsPermitContext, requiredGuards: readonly string[]): string[] {
+  if (!permit.tokens || requiredGuards.length === 0) return [];
+  const assets = settingsAssets(settings);
+  const { buys, sells } = liveGrants(settings, assets, permit);
+  const required = new Set(requiredGuards.map((a) => a.toLowerCase()));
+  return checkOffGrantPaths(settings.stable, assets, buys, sells, permit,
+    (grant) => grant.adapter !== undefined && required.has(grant.adapter.toLowerCase()));
+}
+
 export function readFarmhandSettings(input: unknown, context: ValidationContext = {}): SettingsValidation {
   const parsed = getTypedSettings(input);
   if (!parsed.ok) return parsed;
@@ -137,11 +266,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
   const stableDecimals = permit?.stableDecimals ?? context.stableDecimals;
   const issues: SettingsIssue[] = [];
   const issue = (code: string, path: string, message: string) => issues.push({ code, path, message });
-  const assets = settings.farmhand === "trench-digger"
-    ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
-    : settings.farmhand === "weathervane" && settings.schemaVersion !== "1"
-      ? [{ token: settings.asset, path: "/asset" }]
-      : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
+  const assets = settingsAssets(settings);
   const seen = new Set<string>();
   for (const { token, path } of assets) if (token === settings.stable) issue("asset-is-stable", path, "Choose an asset other than the settlement token.");
   for (const { token, path } of assets) {
@@ -182,13 +307,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
   }
 
   if (chainId !== undefined && settings.chainId !== chainId) issue("chain-mismatch", "/chainId", "Choose settings for this chain.");
-  const live = (from: string, to: string) => permit?.grants.reduce<SettingsPermitGrant | undefined>((best, grant) => {
-    if (grant.revoked || grant.expiry <= permit.now || grant.in.toLowerCase() !== from || grant.out.toLowerCase() !== to) return best;
-    return !best || BigInt(grant.grantId) > BigInt(best.grantId) ? grant : best;
-  }, undefined);
-  const buys = assets.map(({ token }) => live(settings.stable, token));
-  const needsSell = settings.farmhand !== "trench-digger" || trenchDiggerTakesProfit(settings);
-  const sells = needsSell ? assets.map(({ token }) => live(token, settings.stable)) : [];
+  const { buys, sells, needsSell } = liveGrants(settings, assets, permit);
   if (permit) {
     assets.forEach(({ path }, i) => {
       if (!buys[i]) issue("buy-not-granted", path, "Add an active buy permit for this asset.");
@@ -224,6 +343,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
     }
   }
   issues.push(...permitTokenIssues(settings.stable, assets, permit));
+  issues.push(...unboundedPriceIssues(settings.stable, assets, buys, sells, permit));
   assets.forEach(({ path }, i) => {
     if (buys[i]?.adapterEnabled === false || sells[i]?.adapterEnabled === false) {
       issue("adapter-disabled", path, "Enable the swap adapter used by the active permit for this asset.");

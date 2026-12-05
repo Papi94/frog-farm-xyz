@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import snapshot from "../../../../../schemas/farmhands/settings-snapshot.json";
-import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, settingsBasket, TRENCH_DIGGER_DEFAULTS, type SettingsPermitContext } from "./validation";
+import {
+  DEFAULT_MAX_SLIPPAGE_BPS, effectiveMaxSlippageBps, hireCadenceIssue, MAX_SLIPPAGE_BPS, readFarmhandSettings, sanitizeFarmhandNotes,
+  settingsBasket, TRENCH_DIGGER_DEFAULTS, withMaxSlippageBps, type FarmhandSettings, type SettingsPermitContext,
+} from "./validation";
 
 const root = new URL("../../../../../", import.meta.url);
 const families = ["trench-digger", "balancer", "weathervane"] as const;
@@ -136,4 +139,60 @@ describe("weathervane.v2 and trench-digger newsGate parity fixtures", () => {
       expect(readFarmhandSettings(fixture.json)).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
     });
   }
+});
+
+describe("price check optional", () => {
+  const fixture = JSON.parse(readFileSync(new URL("schemas/examples/farmhands/trench-digger.v2/rules/token-oracle-disabled.json", root), "utf8")) as {
+    settings: FarmhandSettings; permit: SettingsPermitContext;
+  };
+  const zero = "0x0000000000000000000000000000000000000000";
+  const withAsset = (patch: Partial<SettingsPermitContext["tokens"] extends readonly (infer T)[] | undefined ? T : never>) => ({
+    ...fixture.permit,
+    tokens: fixture.permit.tokens!.map((token, i) => (i === 1 ? { ...token, ...patch } : token)) as SettingsPermitContext["tokens"],
+  });
+  const codes = (permit: SettingsPermitContext) => {
+    const result = readFarmhandSettings(fixture.settings, { permit });
+    return result.ok ? [] : result.issues.map(({ code, path }) => ({ code, path }));
+  };
+
+  it("oracle on: keeps the spread, staleness, and feed rules", () => {
+    expect(codes(withAsset({ oracleCheckDisabled: false }))).toEqual([]);
+    expect(codes(withAsset({ oracleCheckDisabled: false, maxSpreadBps: 150 }))).toEqual([{ code: "spread-above-default", path: "/assets/0" }]);
+    expect(codes(withAsset({ oracleCheckDisabled: false, feed: zero }))).toEqual([{ code: "oracle-check-disabled", path: "/assets/0" }]);
+  });
+
+  it("oracle off with a feed: accepted, and a stale feed or wide spread does not block", () => {
+    expect(codes(withAsset({ oracleCheckDisabled: true }))).toEqual([]);
+    expect(codes(withAsset({ oracleCheckDisabled: true, maxSpreadBps: 2500, feedUpdatedAt: 1, feedAnswer: "0" }))).toEqual([]);
+  });
+
+  it("oracle off without a feed: accepted", () => {
+    expect(codes(withAsset({ oracleCheckDisabled: true, feed: zero, maxSpreadBps: 0, maxStaleness: 0 }))).toEqual([]);
+  });
+
+  it("bounds maxSlippageBps to whole numbers from 1 to 500 and never clamps", () => {
+    const base = fixture.settings;
+    expect(DEFAULT_MAX_SLIPPAGE_BPS).toBe(50);
+    expect(MAX_SLIPPAGE_BPS).toBe(500);
+    expect(effectiveMaxSlippageBps(base)).toBe(50);
+    for (const bps of [1, 50, 500]) {
+      const next = withMaxSlippageBps(base, bps);
+      expect(readFarmhandSettings(next)).toMatchObject({ ok: true, settings: { maxSlippageBps: bps } });
+      expect(effectiveMaxSlippageBps(next)).toBe(bps);
+    }
+    for (const bps of [0, 501, 50.5, -1]) {
+      const next = withMaxSlippageBps(base, bps);
+      expect((next as { maxSlippageBps?: number }).maxSlippageBps).toBe(bps);
+      expect(readFarmhandSettings(next)).toMatchObject({ ok: false, issues: [{ code: "schema-invalid", path: "/maxSlippageBps" }] });
+    }
+    expect(readFarmhandSettings({ ...base, maxSlippageBps: "50" })).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
+    expect("maxSlippageBps" in withMaxSlippageBps(withMaxSlippageBps(base, 120), undefined)).toBe(false);
+  });
+
+  it("weathervane.v1 has no slippage setting", () => {
+    const v1 = fixtureFiles("weathervane.v1", "valid")[0].json as FarmhandSettings;
+    expect(effectiveMaxSlippageBps(v1)).toBe(DEFAULT_MAX_SLIPPAGE_BPS);
+    expect(() => withMaxSlippageBps(v1, 100)).toThrow();
+    expect(readFarmhandSettings({ ...v1, maxSlippageBps: 100 })).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
+  });
 });

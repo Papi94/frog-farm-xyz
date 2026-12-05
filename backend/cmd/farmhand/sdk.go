@@ -103,7 +103,7 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	book := hist.Trades
 	fh.SDK = &farmhand.SDKRunner{Engine: eng, Sources: srcs, FetchTimeout: sdkFetchTimeout, Market: mkt, Book: book, BookReadable: true,
 		ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry}
-	fh.Policy = pol.ForStrategy(decision.Strategy{Name: spec.Name, Version: spec.Version})
+	fh.Policy = pol.ForStrategy(decision.Strategy{Name: spec.Name, Version: spec.Version}).WithSlippage(eng.MaxSlippageBps())
 	set := eng.Settings()
 	if w, ok := set.Value.(weathervane.Settings); ok && w.ExitBeforeExpiry {
 		receipts, _ := caller.(fills.Receipts)

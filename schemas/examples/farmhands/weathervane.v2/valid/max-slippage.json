@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "2",
+  "farmhand": "weathervane",
+  "rulebook": "regime-switch-2.0.0",
+  "chainId": 8453,
+  "stable": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  "maxSlippageBps": 200,
+  "asset": "0x4200000000000000000000000000000000000006",
+  "maDays": 50,
+  "hysteresisPct": 3,
+  "riskOnSharePct": 60,
+  "rebalanceBandPct": 10,
+  "lossParkPct": 12,
+  "onPark": "exit-to-cash",
+  "resumeNonce": 3,
+  "decisionModel": "on",
+  "newsGate": "off",
+  "fillCostAlertBps": 40
+}

@@ -1,5 +1,5 @@
 {
-  "description": "The asset's oracle check is disabled, which a default Farmhand refuses.",
+  "description": "The asset's price check is off on the vault. That is a supported owner choice: the runner bounds each trade by a fresh venue quote less the slippage limit, so no token rule applies.",
   "settings": {
     "schemaVersion": "1",
     "farmhand": "trench-digger",
@@ -61,10 +61,5 @@
       }
     ]
   },
-  "expect": [
-    {
-      "code": "oracle-check-disabled",
-      "path": "/assets/0"
-    }
-  ]
+  "expect": []
 }

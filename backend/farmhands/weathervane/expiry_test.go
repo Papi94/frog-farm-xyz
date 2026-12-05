@@ -73,7 +73,6 @@ func TestFinalDayExitSafeguards(t *testing.T) {
 		{"rate window", func(s *sdk.Snapshot) { s.Asset.Sell.Window.Remaining = 0 }, sdk.CodeWindow},
 		{"budget spent", func(s *sdk.Snapshot) { s.Asset.Sell.Remaining.SetInt64(0) }, sdk.CodeBudgetSpent},
 		{"stale oracle", func(s *sdk.Snapshot) { s.Stable.Oracle.Usable = false }, sdk.CodePriceStale},
-		{"unchecked oracle", func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true }, sdk.CodeOracleUnchecked},
 		{"park hold", func(s *sdk.Snapshot) { s.Book.Parked = &sdk.Park{At: now.Add(-day), Code: CodeParked} }, CodeParkedHolding},
 		{"unreadable book", func(s *sdk.Snapshot) { s.Book.Readable = false }, CodeBookUnread},
 		{"unsettled sell", func(s *sdk.Snapshot) {

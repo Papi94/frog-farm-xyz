@@ -19,6 +19,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/adapters", title: "Swap adapters", description: "DEX swap adapters, routes, and price check details.", icon: "tools" },
   { path: "/settings", title: "Settings & networks", description: "Display preferences, motion, and live network contracts.", icon: "settings" },
   { path: "/connect", title: "Wallet & network", description: "Connect an injected browser wallet and choose a supported network.", icon: "wallet" },
+  { path: "/faucet", title: "Test funds · faucet", description: "Send testnet HBAR and demo tokens to any wallet address.", icon: "sprout" },
   { path: "/docs", title: "Docs", description: "How Frog Farm works: vaults, agents, permissions, and the price check.", icon: "book" },
   { path: "/farm", title: "All vaults", description: "Map and list view of every vault your wallet owns.", icon: "grid" },
 ];

@@ -35,6 +35,8 @@ const (
 const (
 	// QuoteOracleSwap is OracleSwapAdapter.quote(tokenIn, tokenOut, amountIn).
 	QuoteOracleSwap = "oracle-swap"
+	// QuoteUniswapV3 is the chain's Uniswap QuoterV2.quoteExactInput(path, amountIn) (Chain.QuoterV2).
+	QuoteUniswapV3 = "uniswap-v3-quoter"
 	// QuoteNone means the adapter has no view quote; only simulate_trade gives an output.
 	QuoteNone = "none"
 )
@@ -65,6 +67,9 @@ type Adapter struct {
 	Quote    string         `json:"quote"`
 	// Routes lists the only routes the agent builds for a v3-path adapter. A token-pair route is derived.
 	Routes []Route `json:"routes,omitempty"`
+	// Guarded marks a GuardedUniswapV3Adapter: it enforces the owner's per-vault slippage limit against its TWAP
+	// quote on-chain, so the agent reads that limit and the TWAP floor from it. None is pinned yet.
+	Guarded bool `json:"guarded,omitempty"`
 }
 
 // Chain is one pinned chain.
@@ -93,8 +98,10 @@ type Chain struct {
 	HouseOperators  []common.Address `json:"houseOperators"`
 	FeeMode         string           `json:"feeMode"`
 	ExecuteGasLimit uint64           `json:"executeGasLimit"`
-	Adapters        []Adapter        `json:"adapters"`
-	Tokens          []Token          `json:"tokens"`
+	// QuoterV2 is the chain's Uniswap v3 QuoterV2, which a uniswap-v3-quoter adapter is quoted through.
+	QuoterV2 common.Address `json:"quoterV2,omitzero"`
+	Adapters []Adapter      `json:"adapters"`
+	Tokens   []Token        `json:"tokens"`
 	// Stable is the pinned stable token. A proposed grant trades it against one other pinned token, never two assets.
 	Stable common.Address `json:"stable"`
 }
@@ -166,6 +173,7 @@ func Pinned() Manifest {
 				},
 				FeeMode:         FeeModeEIP1559,
 				ExecuteGasLimit: 600_000,
+				QuoterV2:        common.HexToAddress("0xC5290058841028F1614F3A6F0F5816cAd0df5E27"),
 				// The public Base Sepolia pools do not track Chainlink, so the demo tokens trade through Frog Farm's own
 				// tUSDC/tWBTC 0.05 percent Uniswap v3 pool (deploy/records/84532/uniswap-pool-1796412046.json),
 				// initialized at the Chainlink price, via UniswapV3Adapter and SwapRouter02.
@@ -174,7 +182,7 @@ func Pinned() Manifest {
 					Address:  common.HexToAddress("0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1"),
 					Tier:     0,
 					Encoding: route.EncodingV3Path,
-					Quote:    QuoteNone,
+					Quote:    QuoteUniswapV3,
 					Routes: []Route{
 						{common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"), common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"),
 							"0x3d69fdcfe14ba14b977efacd3472aabac75272c40001f4a69ff65644c5c16de3b0295d6875f9e5ff7ef6b5"},

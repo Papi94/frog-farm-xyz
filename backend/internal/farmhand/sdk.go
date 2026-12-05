@@ -26,7 +26,7 @@ import (
 
 // SDKRunner runs an SDK strategy inside the farmhand tick. The strategy only answers with an intent; everything
 // safety-critical stays on the existing path: the policy gate, the policy's on-chain grant, token, rate-limit, size,
-// route, and oracle-floor checks (through Policy.DecideSized), the strict decision round trip, simulation, signing,
+// route, and minimum output checks (through Policy.DecideSized), the strict decision round trip, simulation, signing,
 // the audit record, and signed reports.
 type SDKRunner struct {
 	Engine *sdk.Engine
