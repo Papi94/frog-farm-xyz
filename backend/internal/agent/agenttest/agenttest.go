@@ -104,6 +104,8 @@ type Chain struct {
 	Code map[common.Address][]byte
 	// Enabled lists adapters enabled on the vault besides the pinned Adapter.
 	Enabled map[common.Address]bool
+	// EnabledFails makes isAdapterEnabled fail for these adapters, as an RPC error would.
+	EnabledFails map[common.Address]bool
 	// AllowedRoutes lists route hashes a grant allows besides its token-pair route.
 	AllowedRoutes map[int64][]common.Hash
 	// TokenConfigs replaces the vault's getToken answer for a token.
@@ -293,6 +295,9 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 		}
 		return pack(m, big.NewInt(int64(g.MaxExecutionsPerWindow-g.ExecutionsInWindow)), new(big.Int).SetUint64(g.WindowStart+uint64(g.WindowSeconds))), nil
 	case "isAdapterEnabled":
+		if c.EnabledFails[args[0].(common.Address)] {
+			return nil, errors.New("isAdapterEnabled: upstream unavailable")
+		}
 		return pack(m, args[0].(common.Address) == Adapter || c.Enabled[args[0].(common.Address)]), nil
 	case "getToken":
 		t := args[0].(common.Address)

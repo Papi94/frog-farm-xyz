@@ -290,8 +290,16 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 		return nil, &ToolError{Code: CodeInvalidArguments, Field: "/route"}
 	}
 	if needGrant && !custom {
+		// A permit.change that names no adapter keeps the adapter of the grants it replaces (defaultAdapter).
+		var keep *common.Address
+		if in.Kind == ProposeChange && in.Adapter == "" {
+			var terr *ToolError
+			if keep, terr = replacedAdapter(ctx, at, in.ReplaceGrantIDs); terr != nil {
+				return nil, terr
+			}
+		}
 		var terr *ToolError
-		g, pinnedAdapter, terr = a.proposedGrant(in, head.Time, func(ad common.Address) (bool, error) {
+		g, pinnedAdapter, terr = a.proposedGrant(in, head.Time, keep, func(ad common.Address) (bool, error) {
 			return at.IsAdapterEnabled(ctx, ad)
 		})
 		if terr != nil {
@@ -460,9 +468,32 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 	return out, nil
 }
 
-// proposedGrant builds the grant of a permit.grant or permit.change from typed arguments and the manifest. enabled
-// reads whether the vault has an adapter enabled at the proposal's block; it is called only to pick a default adapter.
-func (a *Agent) proposedGrant(in proposeArgs, now uint64, enabled func(common.Address) (bool, error)) (*byo.GrantParams, Adapter, *ToolError) {
+// replacedAdapter is the one adapter every grant in ids uses, read at the proposal's block, or nil when they differ or
+// one does not exist (the grant checks after the proposed grant report that).
+func replacedAdapter(ctx context.Context, at *vault.Client, ids []string) (*common.Address, *ToolError) {
+	var adapter *common.Address
+	for _, s := range ids {
+		id, terr := grantID(s)
+		if terr != nil {
+			terr.Field = "/replaceGrantIds"
+			return nil, terr
+		}
+		gs, err := at.GetGrant(ctx, id)
+		if err != nil {
+			return nil, fail(CodeRPCUnavailable)
+		}
+		if !gs.Exists() || (adapter != nil && *adapter != gs.Adapter) {
+			return nil, nil
+		}
+		adapter = &gs.Adapter
+	}
+	return adapter, nil
+}
+
+// proposedGrant builds the grant of a permit.grant or permit.change from typed arguments and the manifest. keep is the
+// adapter of the grants a permit.change replaces, or nil. enabled reads whether the vault has an adapter enabled at
+// the proposal's block; both are used only to pick a default adapter.
+func (a *Agent) proposedGrant(in proposeArgs, now uint64, keep *common.Address, enabled func(common.Address) (bool, error)) (*byo.GrantParams, Adapter, *ToolError) {
 	c := a.o.Chain
 	tin, tout := common.HexToAddress(in.TokenIn), common.HexToAddress(in.TokenOut)
 	if _, ok := c.Token(tin); !ok {
@@ -486,7 +517,7 @@ func (a *Agent) proposedGrant(in proposeArgs, now uint64, enabled func(common.Ad
 		}
 	default:
 		var terr *ToolError
-		if ad, terr = defaultAdapter(c, tin, tout, enabled); terr != nil {
+		if ad, terr = defaultAdapter(c, tin, tout, keep, enabled); terr != nil {
 			return nil, Adapter{}, terr
 		}
 	}
@@ -513,18 +544,46 @@ func (a *Agent) proposedGrant(in proposeArgs, now uint64, enabled func(common.Ad
 }
 
 // defaultAdapter is the pinned adapter a proposed grant uses when the request names none. A chain with one pinned
-// adapter uses it. Otherwise, among the Tier 0 adapters with a pinned route for tokenIn to tokenOut, it is the first
-// guarded adapter the vault has enabled, else the first unguarded one. On Base Sepolia that is
-// GuardedUniswapV3Adapter once the owner turned it on, and UniswapV3Adapter before: both trade the same pool on the
-// same route, the guarded one adds its on-chain TWAP checks, and a default never asks the owner to enable an adapter
-// they have not chosen. An agent can still name either adapter.
-func defaultAdapter(c Chain, tin, tout common.Address, enabled func(common.Address) (bool, error)) (Adapter, *ToolError) {
+// adapter uses it. Otherwise, only Tier 0 adapters with a pinned route for tokenIn to tokenOut count, in this order:
+//
+//   - keep, the adapter of the grants a permit.change replaces, while it is pinned and the vault still has it enabled,
+//     so a change never moves a grant between the plain and the guarded adapter by itself;
+//   - the first guarded adapter the vault has enabled;
+//   - the first unguarded adapter, whether or not the vault has it enabled. If it is off, the owner's review of the
+//     request enables it as part of the setup they sign, as with any pinned adapter.
+//
+// On Base Sepolia a new grant so uses GuardedUniswapV3Adapter once the owner turned it on, and UniswapV3Adapter
+// otherwise. Both trade the same pool on the same route; the guarded one adds its on-chain TWAP checks. A failed
+// enabled read refuses the proposal with rpc-unavailable rather than guess. An agent can still name either adapter.
+func defaultAdapter(c Chain, tin, tout common.Address, keep *common.Address, enabled func(common.Address) (bool, error)) (Adapter, *ToolError) {
 	if len(c.Adapters) == 1 {
 		return c.Adapters[0], nil
 	}
+	usable := func(ad Adapter) bool {
+		_, ok := ad.Route(tin, tout)
+		return ok && ad.Tier == 0
+	}
+	isOn := func(ad Adapter) (bool, *ToolError) {
+		on, err := enabled(ad.Address)
+		if err != nil {
+			return false, fail(CodeRPCUnavailable)
+		}
+		return on, nil
+	}
+	if keep != nil {
+		if ad, ok := c.Adapter(*keep); ok && usable(ad) {
+			on, terr := isOn(ad)
+			if terr != nil {
+				return Adapter{}, terr
+			}
+			if on {
+				return ad, nil
+			}
+		}
+	}
 	plain := -1
 	for i, ad := range c.Adapters {
-		if _, ok := ad.Route(tin, tout); !ok || ad.Tier != 0 {
+		if !usable(ad) {
 			continue
 		}
 		if !ad.Guarded {
@@ -533,9 +592,9 @@ func defaultAdapter(c Chain, tin, tout common.Address, enabled func(common.Addre
 			}
 			continue
 		}
-		on, err := enabled(ad.Address)
-		if err != nil {
-			return Adapter{}, fail(CodeRPCUnavailable)
+		on, terr := isOn(ad)
+		if terr != nil {
+			return Adapter{}, terr
 		}
 		if on {
 			return ad, nil

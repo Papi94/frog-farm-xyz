@@ -131,3 +131,61 @@ func TestProposeDefaultAdapterOnBaseSepolia(t *testing.T) {
 		t.Fatalf("296 read isAdapterEnabled %d times, want only the state read", n)
 	}
 }
+
+// A guarded adapter in its production profile refuses every swap while a token's Chainlink check is off, so the agent
+// refuses to propose a grant through it, named or picked by default. A failed enabled read refuses rather than guess.
+func TestProposeGuardedAdapterRefusals(t *testing.T) {
+	required := func(c *agenttest.Chain) {
+		baseVault(true, bsGuarded)(c)
+		c.OracleRequired = true
+	}
+	for name, args := range map[string]string{
+		"named":   basePair(bsUSDC, bsWBTC, bsGuarded.Hex()),
+		"default": basePair(bsUSDC, bsWBTC, ""),
+	} {
+		r := newRig(t, rigOptions{base: true, mutate: required})
+		if e, res := r.call(agent.ToolProposePermission, args); e.Error == nil || e.Error.Code != "oracle-check-required" || e.Error.Field != "/adapter" {
+			t.Errorf("oracleRequired, check off, %s: %s", name, res.Text)
+		}
+	}
+
+	r := newRig(t, rigOptions{base: true, mutate: func(c *agenttest.Chain) {
+		baseVault(false, bsPlain, bsGuarded)(c)
+		c.EnabledFails = map[common.Address]bool{bsGuarded: true}
+	}})
+	if e, res := r.call(agent.ToolProposePermission, basePair(bsUSDC, bsWBTC, "")); e.Error == nil || e.Error.Code != agent.CodeRPCUnavailable {
+		t.Fatalf("enabled read failed: %s", res.Text)
+	}
+}
+
+// A permit.change that names no adapter keeps the replaced grant's adapter while it is pinned and enabled, and only
+// otherwise falls back to the new-grant default.
+func TestProposeChangeKeepsAdapter(t *testing.T) {
+	for name, c := range map[string]struct {
+		replaced common.Address
+		enabled  []common.Address
+		want     common.Address
+	}{
+		"plain grant, both enabled":   {bsPlain, []common.Address{bsPlain, bsGuarded}, bsPlain},
+		"guarded grant, both enabled": {bsGuarded, []common.Address{bsPlain, bsGuarded}, bsGuarded},
+		"guarded grant, guarded off":  {bsGuarded, []common.Address{bsPlain}, bsPlain},
+		"plain grant, plain off":      {bsPlain, []common.Address{bsGuarded}, bsGuarded},
+		"unpinned grant, guarded on":  {common.HexToAddress("0x00000000000000000000000000000000000ada99"), []common.Address{bsGuarded}, bsGuarded},
+	} {
+		r := newRig(t, rigOptions{base: true, mutate: func(ch *agenttest.Chain) {
+			baseVault(false, c.enabled...)(ch)
+			g := ch.Grants[2]
+			g.Adapter, g.TokenIn, g.TokenOut = c.replaced, bsUSDC, bsWBTC
+			ch.Grants[2] = g
+		}})
+		args := `{"kind":"permit.change","replaceGrantIds":["2"],"tokenIn":"` + bsUSDC.Hex() + `","tokenOut":"` + bsWBTC.Hex() + `",` +
+			`"maxAmountPerTrade":"8000000","totalBudget":"20000000","expiryDays":3,"maxExecutionsPerWindow":2,"windowSeconds":21600}`
+		p := r.propose(args)
+		if _, err := byo.VerifyProposalRequest(decodeLink(t, p.Link, byo.InboxPath), 84532); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p.Grant == nil || p.Grant.Adapter != strings.ToLower(c.want.Hex()) || p.Grant.RouteHashes[0] != strings.ToLower(bsBuyRouteHash.Hex()) {
+			t.Errorf("%s: grant %+v", name, p.Grant)
+		}
+	}
+}

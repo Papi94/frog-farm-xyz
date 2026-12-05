@@ -87,5 +87,7 @@ Both adapters trade that pool with the same route bytes, so a permission's route
 guarded adapter also checks the pool's spot price against its 300 s TWAP before every swap and raises the minimum
 output to the TWAP price less the owner's slippage limit, 0.5 percent by default. Each vault owner sets these limits
 for their own vault, and `quote_within_grant` reads that vault's limit and TWAP floor from the adapter. When you
-leave `adapter` out of `propose_permission`, the binary picks the guarded adapter if the vault has it enabled, and
-UniswapV3Adapter if not. Turning the guarded adapter on is the owner's choice, made in the Frog Farm app.
+leave `adapter` out of `propose_permission`, a `permit.change` keeps the adapter of the grants it replaces while the
+vault still has it enabled. Otherwise the binary picks the guarded adapter if the vault has it enabled, and
+UniswapV3Adapter if not, even when UniswapV3Adapter is off: the owner's review then enables it as part of the setup
+they sign. Turning the guarded adapter on is the owner's choice, made in the Frog Farm app.
