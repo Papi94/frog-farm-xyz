@@ -991,7 +991,8 @@ func (g *gen) adapterVectors() (*vectorsFile, error) {
 		Description: "Vectors for adapter.enable proposal requests (proposal.adapter.enable.v1), in the format of vectors.json. " +
 			"The payload's chainId and vault must equal the request's, the adapter must not be the vault or a pair token, and " +
 			"the purpose is at most 140 characters of plain text; each failure is payload-invalid. The codehash is keccak256 " +
-			"of runtime code 0x60006000fd. stateHash covers only isAdapterEnabled(adapter). Keys are anvil's public development " +
+			"of runtime code 0x60006000fd. Only the operator may sign adapter.enable (reporter-not-authorized otherwise). stateHash " +
+			"covers only isAdapterEnabled(adapter). Keys are anvil's public development " +
 			"accounts.",
 		Generator:        base.Generator,
 		ChainID:          chainID,
@@ -1021,13 +1022,18 @@ func (g *gen) adapterVectors() (*vectorsFile, error) {
 	add("proposal-adapter-enable", "An adapter.enable proposal signed by the operator: one tUSDC to tWBTC pair, a uniswap-v3-path "+
 		"route vector, and a Sourcify link. The adapter is not enabled at basedOnBlock.", v)
 
-	if v, _, err = g.proposal(proposalSpec{signer: g.reporter, nonce: 2, kind: "adapter.enable", payload: good,
-		expiresIn: day, state: state, auth: auth}); err != nil {
+	_, byReporter, err := g.proposal(proposalSpec{signer: g.reporter, nonce: 2, kind: "adapter.enable", payload: good,
+		expiresIn: day, state: state, auth: auth})
+	if err != nil {
 		return nil, err
 	}
-	v.AuthorizationDigest = authDigest
-	add("proposal-adapter-enable-by-reporter", "The same adapter.enable signed by the reporter, carrying the operator's "+
-		"ReporterAuthorization for grant 7. adapter.enable names no existing grant, so any authorized reporter may send it.", v)
+	rj, err := compactJSON(byReporter)
+	if err != nil {
+		return nil, err
+	}
+	add("adapter-by-reporter", "Rejected: the reporter, validly signed and carrying the operator's ReporterAuthorization for grant 7, "+
+		"asks for adapter.enable. A reporter speaks only for its own grant; only the operator may sign this vault-level request.",
+		&vector{Bundle: byReporter, BundleJSON: rj, ExpectedError: "reporter-not-authorized", AuthorizationDigest: authDigest})
 
 	negative := func(name, desc, payload, expected string, nonce uint64) error {
 		_, req, err := g.proposal(proposalSpec{signer: g.operator, nonce: nonce, kind: "adapter.enable", payload: payload,
@@ -1068,8 +1074,7 @@ func (g *gen) adapterVectors() (*vectorsFile, error) {
 	other := hexutil.Encode(crypto.Keccak256([]byte{0x60, 0x01, 0x60, 0x00, 0xfd}))
 	req.PayloadBase64 = base64.StdEncoding.EncodeToString([]byte(strings.Replace(good,
 		hexutil.Encode(crypto.Keccak256(adapterRuntime)), other, 1)))
-	rj, err := compactJSON(req)
-	if err != nil {
+	if rj, err = compactJSON(req); err != nil {
 		return nil, err
 	}
 	add("adapter-codehash-swapped", "Rejected: the codehash was replaced after signing.",

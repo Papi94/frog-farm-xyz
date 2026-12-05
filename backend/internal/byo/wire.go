@@ -335,7 +335,8 @@ func VerifyProposalRequest(b []byte, chainID uint64) (VerifiedProposal, error) {
 }
 
 // Claims parses a decoded request without any signature or payload work: schemaVersion and chainId (chain-mismatch),
-// field formats (malformed), kind (unknown-kind), zero playbookHash (nonzero-playbook), nonce >= 1 (malformed), and
+// field formats (malformed), kind (unknown-kind), an adapter.enable signed by anyone but the operator
+// (reporter-not-authorized), zero playbookHash (nonzero-playbook), nonce >= 1 (malformed), and
 // issuedAt < expiresAt <= issuedAt + 72 h (bad-expiry). The result is unauthenticated: an ingest uses it only to
 // refuse a request cheaply before it verifies the signature (VerifySignatures).
 func (req ProposalRequest) Claims(chainID uint64) (Proposal, report.Signature, error) {
@@ -358,6 +359,11 @@ func (req ProposalRequest) Claims(chainID uint64) (Proposal, report.Signature, e
 	}
 	if !ValidKind(p.Kind) {
 		return Proposal{}, report.Signature{}, reject(CodeUnknownKind, "kind is not a proposal kind")
+	}
+	// A reporter speaks only for the grant it is authorized on. adapter.enable is a vault-level request that names no
+	// grant, so only the operator may sign it.
+	if p.Kind == KindAdapterEnable && p.Proposer != p.Operator {
+		return Proposal{}, report.Signature{}, reject(CodeReporterNotAuthorized, "only the operator may propose adapter.enable")
 	}
 	if p.PlaybookHash != (common.Hash{}) {
 		return Proposal{}, report.Signature{}, reject(CodeNonzeroPlaybook, "playbookHash must be zero until playbook v1")

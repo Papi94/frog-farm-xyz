@@ -215,8 +215,8 @@ func TestAdapterVectors(t *testing.T) {
 			t.Errorf("%s: MarshalAdapterEnable gives %s (%v), want %s", c.Name, b, err, c.Vector.Payload)
 		}
 	}
-	if positives != 2 {
-		t.Fatalf("%d positive adapter cases, want 2", positives)
+	if positives != 1 {
+		t.Fatalf("%d positive adapter cases, want 1", positives)
 	}
 }
 

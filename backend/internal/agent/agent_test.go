@@ -125,9 +125,10 @@ func TestToolList(t *testing.T) {
 	}
 	want := []string{
 		"vault_status", "grant_limits", "quote_within_grant", "simulate_trade", "activity",
-		"propose_permission", "propose_settings", "execute_trade", "sign_report", "submit_report", "authorize_reporter",
+		"propose_permission", "propose_adapter", "propose_settings", "execute_trade", "sign_report", "submit_report",
+		"authorize_reporter",
 	}
-	if !slices.Equal(names, want) || len(names) != 11 {
+	if !slices.Equal(names, want) || len(names) != 12 {
 		t.Fatalf("tools = %v, want exactly %v", names, want)
 	}
 	// No owner-key, raw-signing, calldata, or key-management tool, by name or by argument.

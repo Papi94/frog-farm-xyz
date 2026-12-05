@@ -75,3 +75,22 @@ func TestPayloadRulesBeyondSchema(t *testing.T) {
 		t.Errorf("oversized payload: got %v", err)
 	}
 }
+
+// TestAdapterPurposeRules: every control, format (Cf), and line or paragraph separator character is refused,
+// including format characters outside the Basic Multilingual Plane that the schema's pattern does not list; other
+// text, including non-Latin scripts and emoji, passes.
+func TestAdapterPurposeRules(t *testing.T) {
+	bad := []rune{0x00, 0x09, 0x0a, 0x1f, 0x7f, 0x85, 0x9f, 0xad, 0x600, 0x61c, 0x6dd, 0x70f, 0x180e, 0x200b, 0x200c,
+		0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2064, 0x2066, 0x2067,
+		0x2068, 0x2069, 0x206f, 0xfeff, 0xfff9, 0xfffb, 0x110bd, 0x1d173, 0xe0001, 0xe0041, '<', '>'}
+	for _, r := range bad {
+		if err := checkPurpose("Swap " + string(r) + " now"); CodeOf(err) != CodePayloadInvalid {
+			t.Errorf("U+%04X accepted", r)
+		}
+	}
+	for _, ok := range []string{"Lend idle USDC on Aave.", "Échange USDC → WETH", "利息のために預ける", "Swap 🐸 safely-ish (1:1)"} {
+		if err := checkPurpose(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+}

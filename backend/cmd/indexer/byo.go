@@ -15,14 +15,15 @@ import (
 
 // startBYO serves the BYO ingest on its own loopback listener when the config has byoIngest, sending the server's
 // exit to errc. It returns the function that shuts the server down, which does nothing when byoIngest is off.
-func startBYO(cfg config.Config, st *store.Store, grants ingest.GrantReader, metrics *ingest.Metrics,
-	logger *slog.Logger, errc chan<- error) (func(), error) {
+func startBYO(cfg config.Config, st *store.Store, grants ingest.GrantReader, code ingest.CodeReader,
+	metrics *ingest.Metrics, logger *slog.Logger, errc chan<- error) (func(), error) {
 	bc, ok := cfg.BYOConfig()
 	if !ok {
 		return func() {}, nil
 	}
 	bc.ChainTimeout = 10 * time.Second
 	bc.Metrics = metrics
+	bc.Code = code
 	h, err := ingest.NewBYO(bc, st, grants, logger)
 	if err != nil {
 		return nil, err

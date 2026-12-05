@@ -75,6 +75,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.registerPlanRoutes()
 	h.registerSummaryRoutes()
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/proposals", h.proposals)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/adapters", h.adapters)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -758,4 +759,19 @@ func (h *Handler) proposals(w http.ResponseWriter, r *http.Request) {
 	default:
 		okETag(w, r, page)
 	}
+}
+
+// adapters serves the adapters the vault has enabled with the indexer's codehash watch (adapters.v1). It sends a
+// strong ETag and answers a matching If-None-Match with 304.
+func (h *Handler) adapters(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	page, found := h.st.Adapters(v)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	okETag(w, r, page)
 }
