@@ -5,7 +5,6 @@ import type { Address } from "viem";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { usePendingRequests } from "@/components/PendingRequestsContext";
-import { byoChainAvailability } from "@/lib/farmhandRoster";
 import type { RequestsBadgeSummary } from "@/lib/indexer/proposals";
 
 export type AgentsSectionId = "hub" | "pair" | "templates" | "inbox" | "ready-made";
@@ -19,58 +18,35 @@ export interface AgentsSubnavProps {
   requestsBadge?: RequestsBadgeSummary;
 }
 
+export interface AgentsSubnavItem {
+  readonly id: Exclude<AgentsSectionId, "pair">;
+  readonly label: string;
+  readonly href: string;
+  readonly icon: string;
+}
+
+/** Canonical 4 tabs under Agents: Overview, Set up, Requests, Ready-made. Pairing lives on its own route when opened from an agent link. */
+export function buildAgentsSubnavItems(vault?: Address): readonly AgentsSubnavItem[] {
+  return [
+    { id: "hub", label: "Overview", href: vaultHref("/agents", vault), icon: "farmer" },
+    { id: "templates", label: "Set up", href: vaultHref("/agents/templates", vault), icon: "book" },
+    { id: "inbox", label: "Requests", href: vaultHref("/inbox", vault), icon: "journal" },
+    { id: "ready-made", label: "Ready-made", href: vaultHref("/farmhands", vault), icon: "sprout" },
+  ];
+}
+
 /**
- * Shared sub-navigation across the Agents family: Your agents, Pair an agent,
- * Starter templates, Agent requests inbox, and Ready-made agents.
- * Gates the Pair link when BYO pairing is not deployed on the selected network.
+ * Shared sub-navigation across the Agents family: Overview, Set up, Requests (with count badge), and Ready-made.
  */
-export function AgentsSubnav({ active, vault, chainId, chainName, requestsBadge }: AgentsSubnavProps) {
+export function AgentsSubnav({ active, vault, requestsBadge }: AgentsSubnavProps) {
   const { summary: liveSummary } = usePendingRequests();
   const badge = requestsBadge ?? liveSummary;
-  const byo = chainId !== undefined ? byoChainAvailability(chainId, chainName) : undefined;
-  const canPair = byo ? byo.canPair : true;
-
-  const items: ReadonlyArray<{
-    id: AgentsSectionId;
-    label: string;
-    href: string;
-    icon: string;
-    disabled?: boolean;
-    disabledTitle?: string;
-  }> = [
-    { id: "hub", label: "Your agents", href: vaultHref("/agents", vault), icon: "farmer" },
-    {
-      id: "pair",
-      label: "Pair an agent",
-      href: vaultHref("/agents/pair", vault),
-      icon: "permit",
-      disabled: !canPair,
-      disabledTitle: byo?.detail,
-    },
-    { id: "templates", label: "Templates", href: vaultHref("/agents/templates", vault), icon: "book" },
-    { id: "inbox", label: "Agent requests", href: vaultHref("/inbox", vault), icon: "journal" },
-    { id: "ready-made", label: "Ready-made agents", href: vaultHref("/farmhands", vault), icon: "sprout" },
-  ];
+  const items = buildAgentsSubnavItems(vault);
 
   return (
     <nav className="ff-agents-subnav" aria-label="Agent sections">
       {items.map((item) => {
         const isCurrent = item.id === active;
-        if (item.disabled) {
-          return (
-            <button
-              key={item.id}
-              type="button"
-              disabled
-              className={`ff-agents-subnav-link is-disabled${isCurrent ? " is-active" : ""}`}
-              title={item.disabledTitle}
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-              <span className="ff-subnav-unavailable-note">Not deployed</span>
-            </button>
-          );
-        }
         const showCount = item.id === "inbox" && badge.kind === "count";
         const showGated = item.id === "inbox" && badge.kind === "sign-in-required";
         return (

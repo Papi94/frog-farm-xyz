@@ -317,7 +317,7 @@ export function FarmhandsBody({
               <Status label={`BYO · ${byo.badgeLabel}`} kind={byo.badgeKind} />
             )}
             <Link className="game-btn game-btn-parchment game-btn-sm" href={templatesHref}>
-              <Icon name="book" /> Starter templates
+              <Icon name="book" /> Set up your agent
             </Link>
           </div>
         }
@@ -377,7 +377,7 @@ export function FarmhandsBody({
         <PoliteStatus>{`${selected.name}: ${selected.tagline}`}</PoliteStatus>
 
         {selected.id === "custom" ? (
-          <ByoPanel vault={vault} chainId={config.id} />
+          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
         ) : (
           <article className="fh-showcase-card" aria-labelledby="fh-showcase-title">
             <div className="fh-showcase-stage">
@@ -528,7 +528,7 @@ export function FarmhandsBody({
       {/* 3. BRING YOUR OWN AGENT ENTRY CARD (FROM U5 ByoPanel) */}
       {selected.id !== "custom" && (
         <section className="fh-directory-section" aria-label="Bring your own agent">
-          <ByoPanel vault={vault} chainId={config.id} />
+          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
         </section>
       )}
 
