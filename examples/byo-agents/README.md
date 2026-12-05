@@ -18,7 +18,7 @@ anything and reason however you like. What it can do with your vault is fixed on
 | `strategies/dca-volatility.md` | Buys on a schedule, more when calm and less when volatile. |
 
 The tool instructions live in the Frog Farm skill, published at
-https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md. Each template pins the exact skill bytes it was
+https://frogfarm.xyz/agents/v1/0.1.0/SKILL.md. Each template pins the exact skill bytes it was
 tested with and reads only a local copy that matches them. The safety rules in the template's own prompt always
 apply, and nothing in the skill can relax them.
 
@@ -94,7 +94,7 @@ the pinned hashes. Run this in the template folder, `opencode` or `claude-code`,
 prints a difference or fails:
 
 ```sh
-origin=https://ui-game-preview.frogfarm.pages.dev
+origin=https://frogfarm.xyz
 base=$origin/agents/v1/0.1.0
 # Use shasum where it exists, else sha256sum.
 sha256check() { if command -v shasum >/dev/null; then shasum -a 256 -c "$1"; else sha256sum -c "$1"; fi; }

@@ -11,7 +11,7 @@ Each run:
 - caps each run at `-run-bps` (2%) and each UTC day at `-day-bps` (10%) of the pool's reserve of the input token, and spends at most `-day-gas-eth` (0.0001 ETH, about 130 swaps at 0.006 gwei) of gas per UTC day;
 - approves SwapRouter02 for exactly the swap's input, and resets every router allowance to zero after the swap, on failure too, and at the start of each run, so the keeper key never leaves a standing approval;
 - never trades while the house operator has a pending transaction, or within `-guard` (45 s) of a fleet tick the indexer heartbeat announces; it waits at most `-max-wait` (50 s), so runs never overlap;
-- logs every run as JSON and keeps the day's totals in `-state`.
+- logs every run as JSON and keeps the day's totals in `-state`. Before it sends anything for a swap it saves a reservation of the swap's input there (`pendingSwaps`, with the swap's hash and nonce saved just before its broadcast). The daily cap counts open reservations as spent. A mined swap turns its reservation into spent input; a swap proven never broadcast, or reverted, releases it; an unknown outcome (a crash, a failed save, a receipt timeout) keeps it counted for that UTC day, and a later run settles it from the receipt. If the reservation cannot be saved, nothing is sent.
 
 Re-centring swaps move the tick, so they also write the pool's oracle observations (cardinality 100) for TWAP readers. Inside the band, the keeper still re-centres when the last observation is older than `-observe-seconds` and the move would change the tick.
 

@@ -1107,6 +1107,15 @@ export function PlanResults({
                   </div>
                 )}
 
+                {plan.settings?.exitBeforeExpiry === true && (
+                  <div className="barn-stock-preview money-park-rule">
+                    <span className="small">
+                      <strong>Final day rule:</strong> Sells back to cash 24 hours before the plan ends.
+                    </span>
+                    <span className="badge">Plan rule</span>
+                  </div>
+                )}
+
                 {buyGrant && (
                   <GrantBudgetBlock
                     grant={buyGrant}

@@ -46,9 +46,9 @@ build=0
 archive=0
 sign=0
 check=0
-# Links use the preview origin until frogfarm.xyz resolves; both are pinned in frogfarm-agent's manifest.go.
-app_url=https://ui-game-preview.frogfarm.pages.dev
-app_urls='https://ui-game-preview.frogfarm.pages.dev https://frogfarm.xyz'
+# Links open frogfarm.xyz by default; the Pages preview stays pinned second. Both match frogfarm-agent's manifest.go.
+app_url=https://frogfarm.xyz
+app_urls='https://frogfarm.xyz https://ui-game-preview.frogfarm.pages.dev'
 read_api=https://indexer-hedera.frogfarm.xyz
 ingest=https://ingest-hedera.frogfarm.xyz
 mirror=https://testnet.mirrornode.hedera.com

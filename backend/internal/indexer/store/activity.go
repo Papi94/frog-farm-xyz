@@ -543,13 +543,14 @@ func (s *Store) activitySnapshotLocked(v *vaultState) *activitySnapshot {
 	for _, e := range v.executions {
 		t := tradeSnap{Execution: e}
 		if st := s.st.streams[StreamKey{Vault: v.Address, GrantID: e.GrantID, Operator: e.Operator}]; st != nil {
-			for _, seq := range st.contexts[e.TxHash] {
-				ctx := st.bySeq[seq]
+			for _, key := range st.contexts[e.TxHash] {
+				ctx := st.bySeq[key]
 				if ctx == nil {
 					continue
 				}
 				if ds := s.st.plan.info[ctx].DecisionSequence; ds != 0 {
-					if d := st.bySeq[ds]; d != nil && d.Parsed.Kind == report.KindDecision && len(t.reports) < maxTradeReports {
+					// The decision is in the same authorization epoch as its execution context.
+					if d := st.bySeq[SeqKey{Epoch: key.Epoch, Sequence: ds}]; d != nil && d.Parsed.Kind == report.KindDecision && len(t.reports) < maxTradeReports {
 						t.reports = append(t.reports, d.Record)
 					}
 				}

@@ -75,16 +75,21 @@ type Trade struct {
 	Deadline              *string `json:"deadline"`
 	SimulatedAmountOut    *string `json:"simulatedAmountOut"`
 	// RevertCode is the simulation's revert: the vault's custom error name, error-string, or unknown-revert.
-	RevertCode         *string `json:"revertCode"`
-	FeeMode            string  `json:"feeMode"`
-	GasLimit           string  `json:"gasLimit"`
-	GasPriceWei        *string `json:"gasPriceWei"`
-	MaxGasCostWei      *string `json:"maxGasCostWei"`
+	RevertCode    *string `json:"revertCode"`
+	FeeMode       string  `json:"feeMode"`
+	GasLimit      string  `json:"gasLimit"`
+	GasPriceWei   *string `json:"gasPriceWei"`
+	MaxGasCostWei *string `json:"maxGasCostWei"`
+	// L1FeeWei is the L1 data fee estimate on an OP-stack chain such as Base, with its 25% margin: the GasPriceOracle's
+	// getL1Fee for the unsigned execute. It is null on a chain with no L1 data fee. The per-trade budget and the
+	// operator's gas balance must cover MaxGasCostWei plus it.
+	L1FeeWei           *string `json:"l1FeeWei"`
 	OperatorBalanceWei *string `json:"operatorBalanceWei"`
 	// The *Gwei and *Native fields restate the wei fields exactly: gwei is 10^9 wei, native is 10^18 wei of
 	// NativeSymbol.
 	GasPriceGwei          *string `json:"gasPriceGwei"`
 	MaxGasCostNative      *string `json:"maxGasCostNative"`
+	L1FeeNative           *string `json:"l1FeeNative"`
 	OperatorBalanceNative *string `json:"operatorBalanceNative"`
 	NativeSymbol          string  `json:"nativeSymbol"`
 	TxHash                *string `json:"txHash"`
@@ -116,8 +121,9 @@ type tradeArgs struct {
 // grant, pinned adapter, pinned tokens, pinned and allowed route), the last 10 minutes of the grant, the clamp to
 // min(requested, per-trade cap, budget left, vault balance), the least minAmountOut from minout (the oracle floor
 // raised to the venue quote less the slippage limit, or with the price check off that quote bound alone), the
-// eth_call simulation from the operator with the pinned gas limit, the operator's gas balance, and then, live only,
-// sign, send, and wait for the receipt. A revoked, expired, or rate-limited grant reaches the simulation and holds
+// eth_call simulation from the operator with the pinned gas limit, the fee cap and per-trade budget (with the L1 data
+// fee estimate on an OP-stack chain), the operator's gas balance, and then, live only, sign, send, and wait for the
+// receipt. A revoked, expired, or rate-limited grant reaches the simulation and holds
 // there with the vault's own revert code.
 func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *ToolError) {
 	var in tradeArgs
@@ -189,6 +195,15 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	defer func() { _ = lock.Release() }()
 	if a.o.Chain.IsHouseOperator(op) {
 		return hold(HoldHouseOperator)
+	}
+	// Resolve earlier signed executes first: their outcomes feed the breaker, and an unresolved one blocks a new nonce.
+	if code, terr := a.reconcileSent(ctx, dir, op, &t); terr != nil {
+		return nil, terr
+	} else if code != "" {
+		return hold(code)
+	}
+	if t.Breaker.Latched {
+		return hold(HoldBreakerOpen)
 	}
 
 	st, terr := a.readLimits(ctx, id)
@@ -294,15 +309,33 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if terr != nil {
 		return nil, terr
 	}
+	fc := a.o.Actions.Guards.feeCap
+	price, tip, code := capFee(fc, a.o.Chain.FeeMode == FeeModeLegacy, a.o.Chain.ExecuteGasLimit, price, tip, st.head)
+	if code != "" {
+		return hold(code)
+	}
 	maxCost := new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit))
 	t.GasPriceWei, t.MaxGasCostWei = decPtr(price), decPtr(maxCost)
 	t.GasPriceGwei, t.MaxGasCostNative = a.gasUnits(price)
+	// On an OP-stack chain the L1 data fee, with its margin, joins the per-trade budget and the gas balance check.
+	l1, code := a.l1Fee(ctx, fc, msg, price, tip)
+	if code != "" {
+		return hold(code)
+	}
+	need := new(big.Int).Set(maxCost)
+	if l1 != nil {
+		t.L1FeeWei, t.L1FeeNative = decPtr(l1), decUnits(l1, 18)
+		if !withinBudget(fc, a.o.Chain.ExecuteGasLimit, price, l1) {
+			return hold(HoldGasCostAboveBudget)
+		}
+		need.Add(need, l1)
+	}
 	bal, err := a.o.RPC.BalanceAt(ctx, op, nil)
 	if err != nil || bal == nil {
 		return nil, fail(CodeRPCUnavailable)
 	}
 	t.OperatorBalanceWei, t.OperatorBalanceNative = decPtr(bal), decUnits(bal, 18)
-	if bal.Cmp(maxCost) < 0 {
+	if bal.Cmp(need) < 0 {
 		return hold(HoldOperatorGasLow)
 	}
 	if a.o.Practice {
@@ -349,20 +382,23 @@ func (a *Agent) broadcast(ctx context.Context, dir string, t Trade, msg ethereum
 	if err != nil {
 		return nil, fail(CodeRPCUnavailable)
 	}
-	var tx *types.Transaction
 	chainID := new(big.Int).SetUint64(a.o.Chain.ChainID)
-	if a.o.Chain.FeeMode == FeeModeLegacy {
-		tx = types.NewTx(&types.LegacyTx{Nonce: nonce, GasPrice: price, Gas: msg.Gas, To: msg.To, Value: new(big.Int), Data: msg.Data})
-	} else {
-		tx = types.NewTx(&types.DynamicFeeTx{ChainID: chainID, Nonce: nonce, GasTipCap: tip, GasFeeCap: price, Gas: msg.Gas,
-			To: msg.To, Value: new(big.Int), Data: msg.Data})
-	}
+	tx := a.unsignedExecuteTx(nonce, msg, price, tip)
 	signed, err := types.SignTx(tx, types.LatestSignerForChainID(chainID), a.o.Keys.OperatorKey())
 	if err != nil {
 		return nil, fail(CodeSignerNotConfigured)
 	}
 	h, n := signed.Hash().Hex(), u64(nonce)
 	t.TxHash, t.Nonce = &h, &n
+	// The pending record is synced before the send; a send error or a missing receipt leaves it for reconcileSent.
+	deadline := ""
+	if t.Deadline != nil {
+		deadline = *t.Deadline
+	}
+	if terr := a.recordSent(signed, op, t.GrantID, deadline); terr != nil {
+		return nil, terr
+	}
+	a.noteBroadcast()
 	if err := s.SendTransaction(ctx, signed); err != nil {
 		t.Status = TradeSendFailed
 		return t, nil
@@ -402,6 +438,8 @@ func (a *Agent) broadcast(ctx context.Context, dir string, t Trade, msg ethereum
 		return nil, fail(CodeStateUnavailable)
 	}
 	t.Breaker = TradeBreaker{ConsecutiveReverts: br.ConsecutiveReverts, Latched: br.Latched}
+	// The outcome is on the breaker; a failed removal only makes the next call reconcile this receipt again.
+	_ = a.resolveSent(op, nonce, signed.Hash())
 	return t, nil
 }
 

@@ -233,6 +233,11 @@ type moneyFixture struct {
 
 func newMoneyFixture(t *testing.T) *moneyFixture {
 	t.Helper()
+	return newMoneyFixtureWithSettings(t, tdDoc)
+}
+
+func newMoneyFixtureWithSettings(t *testing.T, doc string) *moneyFixture {
+	t.Helper()
 	st, err := store.Open(t.TempDir(), store.Meta{ChainID: 296, Factory: it.Factory, StartBlock: 1}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +292,7 @@ func newMoneyFixture(t *testing.T) *moneyFixture {
 	// The first vStack plan's grant fills after the second hire: not part of the first plan's result at its end.
 	add(fill(t, vStack, 5, byoOp, tUSDC, tWBTC, 10_000_000, 30_000, at(109, t0-day/2, 58, 0))...)
 
-	canonical, err := settings.Canonical([]byte(tdDoc))
+	canonical, err := settings.Canonical([]byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1017,5 +1022,33 @@ func TestSummaryTokenCap(t *testing.T) {
 		!slices.Contains(sum.Money.Pricing.PartialReasons, store.ReasonTokensTruncated) || !sum.Money.Pricing.Partial ||
 		sum.Money.HoldDepositsNowUsdE6 != nil || sum.Money.WorthTodayUsdE6 != "0" {
 		t.Fatalf("byToken %d, asked %d, pricing %+v, worth %s", len(sum.Money.ByToken), asked.Load(), sum.Money.Pricing, sum.Money.WorthTodayUsdE6)
+	}
+}
+
+func TestSummaryWeathervaneExpiryChoice(t *testing.T) {
+	off, on := false, true
+	for _, tc := range []struct {
+		name    string
+		version string
+		field   string
+		want    *bool
+	}{
+		{"v2", "2", "", nil},
+		{"v3 disabled", "3", "", &off},
+		{"v3 enabled", "3", `,"exitBeforeExpiry":true`, &on},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := fmt.Sprintf(`{"schemaVersion":"%s","farmhand":"weathervane","rulebook":"regime-switch-2.0.0",`+
+				`"chainId":296,"stable":"%s","asset":"%s","maDays":50,"hysteresisPct":3,"riskOnSharePct":60,`+
+				`"rebalanceBandPct":10,"lossParkPct":12,"onPark":"hold","resumeNonce":0,"decisionModel":"off","newsGate":"on"%s}`,
+				tc.version, strings.ToLower(tUSDC.Hex()), strings.ToLower(tWBTC.Hex()), tc.field)
+			summary, _ := newMoneyFixtureWithSettings(t, doc).summaryOf(t, vTD)
+			if summary.Plan == nil || summary.Plan.Settings == nil || summary.Plan.Settings.Schema != "weathervane.v"+tc.version {
+				t.Fatalf("expected verified Weathervane settings, got %+v", summary.Plan)
+			}
+			if got := summary.Plan.Settings.ExitBeforeExpiry; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("expiry choice %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

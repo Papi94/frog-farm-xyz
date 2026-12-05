@@ -390,7 +390,19 @@ func TestNegativeVectors(t *testing.T) {
 			chainID = probe.ChainID // index the chain the request names, so the signature check decides
 			e := newEnv(t, chainID)
 			if n.ReportRequest == nil {
-				e.expect(ingest.PathAuthorizations, n.AuthorizationRequest, n.ExpectedError)
+				want := n.ExpectedError
+				// The ingest refuses an unindexed vault from the claimed fields before any signature work (Codex
+				// I1), so a request naming another vault is unknown-vault here, whatever its signature.
+				var claim struct {
+					Authorization struct {
+						Vault string `json:"vault"`
+					} `json:"authorization"`
+				}
+				json.Unmarshal(body, &claim)
+				if !strings.EqualFold(claim.Authorization.Vault, indexertest.VectorVault.Hex()) && chainID == indexertest.VectorChainID {
+					want = ingest.CodeUnknownVault
+				}
+				e.expect(ingest.PathAuthorizations, n.AuthorizationRequest, want)
 				return
 			}
 			if n.AuthorizationRequest != nil {
@@ -551,18 +563,17 @@ func TestReportRejections(t *testing.T) {
 		}
 		e.grants.Set(indexertest.VectorVault, 1, vault.Grant{Operator: indexertest.DevAddress(t, 1), Revoked: true})
 		e.setNow(int64(revokedAt) + 60)
-		// Issued before the revocation block time: accepted as history.
-		e.expect(ingest.PathReports, e.signReport(2, 1, revokedAt-1, report.KindDecision, payload), ingest.CodeAccepted)
+		// Revocation is judged at receipt (Codex I2): a report signed before the revocation but received after it is
+		// refused too, since the signed issuedAt is only the reporter's assertion.
+		e.expect(ingest.PathReports, e.signReport(2, 1, revokedAt-1, report.KindDecision, payload), ingest.CodeGrantRevoked)
 		e.expect(ingest.PathReports, e.signReport(2, 2, revokedAt, report.KindDecision, payload), ingest.CodeGrantRevoked)
 		e.expect(ingest.PathReports, e.signReport(2, 3, revokedAt+30, report.KindDecision, payload), ingest.CodeGrantRevoked)
 	})
 	t.Run("revoked on-chain but not yet confirmed", func(t *testing.T) {
 		e := setup(t)
 		e.grants.Set(indexertest.VectorVault, 1, vault.Grant{Operator: indexertest.DevAddress(t, 1), Revoked: true})
-		r := e.expect(ingest.PathReports, e.signReport(2, 1, issuedAt0, report.KindDecision, payload), ingest.CodeUnavailable)
-		if r.Status != "retry" {
-			t.Fatalf("%+v", r)
-		}
+		// Revoked on-chain is enough at receipt; there is no need to wait for the follower's revocation time.
+		e.expect(ingest.PathReports, e.signReport(2, 1, issuedAt0, report.KindDecision, payload), ingest.CodeGrantRevoked)
 	})
 	t.Run("stale and future issuedAt", func(t *testing.T) {
 		e := setup(t)
@@ -627,12 +638,16 @@ func TestReportRejections(t *testing.T) {
 		// Rotate to anvil 3 with nonce 2. The old reporter's reports stop at once.
 		e.expect(ingest.PathAuthorizations, e.authorize(2, indexertest.DevAddress(t, 3), expiresAt), ingest.CodeAccepted)
 		e.expect(ingest.PathReports, e.signReport(2, 2, issuedAt0+1, report.KindDecision, payload), report.CodeReporterNotAuthorized)
-		e.expect(ingest.PathAuthorizations, e.authorize(1, reporter(t), expiresAt), ingest.CodeStaleNonce)
-		// The new reporter continues the grant's sequence.
-		e.expect(ingest.PathReports, e.signReport(3, 1, issuedAt0+1, report.KindDecision, payload), ingest.CodeSequenceNotIncreasing)
+		// The superseded authorization is stored history: an exact resubmission is a duplicate (Codex I5), never a
+		// write. Another nonce-1 authorization is stale.
+		e.expect(ingest.PathAuthorizations, e.authorize(1, reporter(t), expiresAt), ingest.CodeDuplicate)
+		e.expect(ingest.PathAuthorizations, e.authorize(1, indexertest.DevAddress(t, 3), expiresAt), ingest.CodeStaleNonce)
+		// The new authorization is a new epoch (Codex I7): the new reporter's sequence starts again and increases.
+		e.expect(ingest.PathReports, e.signReport(3, 1, issuedAt0+1, report.KindDecision, payload), ingest.CodeAccepted)
+		e.expect(ingest.PathReports, e.signReport(3, 1, issuedAt0+2, report.KindDecision, payload), ingest.CodeSequenceNotIncreasing)
 		e.expect(ingest.PathReports, e.signReport(3, 2, issuedAt0+1, report.KindDecision, payload), ingest.CodeAccepted)
 		recs, _ := e.st.Reports(indexertest.VectorVault, "1", store.Page{Limit: 10})
-		if len(recs) != 2 || recs[1].Authorization.Authorization.Nonce != "2" || recs[0].Authorization.Authorization.Nonce != "1" {
+		if len(recs) != 3 || recs[1].Authorization.Authorization.Nonce != "2" || recs[0].Authorization.Authorization.Nonce != "1" {
 			t.Fatalf("reports do not carry the authorization that covered them: %+v", recs)
 		}
 	})
@@ -653,7 +668,10 @@ func TestReportRejections(t *testing.T) {
 		e.expect(ingest.PathAuthorizations, e.authorize(1, reporter(t), issuedAt0+10), ingest.CodeAccepted)
 		e.setNow(issuedAt0 + 11)
 		e.expect(ingest.PathReports, e.signReport(2, 1, issuedAt0+11, report.KindDecision, payload), report.CodeAuthorizationExpired)
-		e.expect(ingest.PathReports, e.signReport(2, 1, issuedAt0+10, report.KindDecision, payload), ingest.CodeAccepted)
+		// Expiry is judged at receipt (Codex I2): a report backdated to the authorization's last second is refused.
+		e.expect(ingest.PathReports, e.signReport(2, 1, issuedAt0+10, report.KindDecision, payload), report.CodeAuthorizationExpired)
+		e.setNow(issuedAt0 + 9)
+		e.expect(ingest.PathReports, e.signReport(2, 1, issuedAt0+9, report.KindDecision, payload), ingest.CodeAccepted)
 	})
 	t.Run("malformed", func(t *testing.T) {
 		e := setup(t)

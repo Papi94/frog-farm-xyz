@@ -317,7 +317,8 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 	ok := res.check("grant-exists", g.Exists(), "") &&
 		res.check("grant-operator", g.Operator == p.cfg.Operator, "grant operator is not this Farmhand's signer") &&
 		res.check("grant-not-revoked", !g.Revoked, "") &&
-		res.check("grant-not-expired", uint64(deadline.Unix()) <= g.Expiry, "grant expires before the swap deadline") &&
+		res.check("grant-not-expired", uint64(now.Unix()) < g.Expiry, "grant expired") &&
+		res.check("deadline-exceeds-permit", uint64(deadline.Unix()) <= g.Expiry, "grant expires before the swap deadline") &&
 		res.check("grant-tokens", g.TokenIn == tokenIn && g.TokenOut == tokenOut, "grant token pair does not match the "+side+" side")
 	if !ok {
 		return p.hold(now, res, failedReason(res), a), nil

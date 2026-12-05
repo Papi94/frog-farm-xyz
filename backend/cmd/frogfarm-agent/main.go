@@ -137,8 +137,11 @@ flags for every tool command and mcp:
   --testnet-only      refuse non-testnet chains (default on)
   --rpc URL           one of the pinned RPC URLs (default: the first)
   --app-url URL       one of the pinned app URLs for pairing and inbox links (default: the first)
-  --state-dir DIR     operator lock, revert breaker, report sequences, nonces
+  --state-dir DIR     operator lock, revert breaker, report sequences, nonces, unresolved executes
                       (default $FROGFARM_AGENT_STATE_DIR, else ~/.frogfarm-agent)
+  --max-fee-per-gas-wei N, --max-trade-fee-wei N
+                      lower the pinned execute_trade fee cap and gas budget; never above them
+                      (default $FROGFARM_AGENT_MAX_FEE_PER_GAS_WEI, $FROGFARM_AGENT_MAX_TRADE_FEE_WEI)
   --json              accepted; output is always JSON
 
 keys (environment only): OPERATOR_KEY_FILE, or OPERATOR_KEYSTORE_FILE with OPERATOR_PASSWORD_FILE;
@@ -188,6 +191,8 @@ func run(ctx context.Context, args []string, d deps) int {
 	deadline := fs.Int("deadline-seconds", agent.DefaultDeadlineSeconds, "execute deadline after the latest block")
 	operator := fs.String("operator", "", "operator address")
 	limit := fs.Int("limit", agent.DefaultActivityLimit, "fills and reports per grant")
+	maxFee := fs.String("max-fee-per-gas-wei", "", "lower the pinned execute_trade fee cap per gas (default $"+EnvMaxFeePerGasWei+")")
+	maxTradeFee := fs.String("max-trade-fee-wei", "", "lower the pinned execute_trade gas budget (default $"+EnvMaxTradeFeeWei+")")
 	positional, err := parseInterspersed(fs, rest)
 	if err != nil {
 		return exitUsage
@@ -228,6 +233,11 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 		chain.AppBaseURL = strings.TrimSpace(*appURL)
 	}
+	guards, err := feeGuards(chain.ChainID, *maxFee, *maxTradeFee, d.getenv)
+	if err != nil {
+		fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
+		return exitUsage
+	}
 
 	// Build the tool call before any network access, so a bad command line costs nothing.
 	var tool string
@@ -255,7 +265,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
 		return exitTool
 	}
-	actions := agent.ActionOptions{StateDir: stateDirFor(*stateDir, d.getenv)}
+	actions := agent.ActionOptions{StateDir: stateDirFor(*stateDir, d.getenv), Guards: guards}
 	if *live {
 		// Only --live gets a sender. In practice mode the agent has nothing to broadcast with.
 		if s, ok := rpc.(agent.TxSender); ok {

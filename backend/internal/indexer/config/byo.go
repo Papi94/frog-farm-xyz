@@ -2,8 +2,10 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -25,9 +27,28 @@ type BYOIngest struct {
 	SignerPerMinute int `json:"signerPerMinute"`
 	SignerBurst     int `json:"signerBurst"`
 	MaxSigners      int `json:"maxSigners"`
-	// GlobalPerMinute and GlobalBurst limit every BYO request before it is decoded.
+	// GlobalPerMinute and GlobalBurst limit every BYO request whose signature verified, over all routes. Requests
+	// refused before that never take a global token.
 	GlobalPerMinute int `json:"globalPerMinute"`
 	GlobalBurst     int `json:"globalBurst"`
+	// RoutePerMinute and RouteBurst bound the unauthenticated work of the report and authorization routes, one bucket
+	// each, before decoding. Defaults 240 and 60.
+	RoutePerMinute int `json:"routePerMinute"`
+	RouteBurst     int `json:"routeBurst"`
+	// ClientIPHeader is "CF-Connecting-IP" when the listener is reachable only through a Cloudflare Tunnel; it keys a
+	// per-source bucket (SourcePerMinute, SourceBurst, MaxSources; defaults 60, 20, 10000). Empty means no
+	// per-source limit. The address is kept only as an in-memory HMAC, never stored or logged.
+	ClientIPHeader  string `json:"clientIpHeader,omitempty"`
+	SourcePerMinute int    `json:"sourcePerMinute"`
+	SourceBurst     int    `json:"sourceBurst"`
+	MaxSources      int    `json:"maxSources"`
+	// VerifyConcurrency and RPCConcurrency bound concurrent signature recoveries and getGrant calls. Defaults 8, 4.
+	VerifyConcurrency int `json:"verifyConcurrency"`
+	RPCConcurrency    int `json:"rpcConcurrency"`
+	// VaultBytesPerDay and OperatorBytesPerDay bound the log bytes of accepted reports and authorizations per vault
+	// and per operator over any 24 h. Defaults 16 MiB and 8 MiB. Revocations are exempt.
+	VaultBytesPerDay    int64 `json:"vaultBytesPerDay"`
+	OperatorBytesPerDay int64 `json:"operatorBytesPerDay"`
 	// HouseOperators are the hosted Farmhand operators, which this listener refuses: they report on the loopback
 	// house ingest. At least one is required.
 	HouseOperators []common.Address `json:"houseOperators"`
@@ -53,6 +74,8 @@ const (
 	defaultBYOGlobalPerMinute = 300
 	defaultBYOGlobalBurst     = 60
 	maxBYOHouseOperators      = 64
+	defaultBYOVaultBytes      = 16 << 20
+	defaultBYOOperatorBytes   = 8 << 20
 )
 
 func (b *BYOIngest) applyDefaults() {
@@ -92,6 +115,33 @@ func (b *BYOIngest) applyDefaults() {
 	if b.MaxSigners == 0 {
 		b.MaxSigners = ingest.MinBYOSigners(b.SignerPerMinute, b.SignerBurst, b.GlobalPerMinute, b.GlobalBurst)
 	}
+	if b.RoutePerMinute == 0 {
+		b.RoutePerMinute = ingest.DefaultBYORoutePerMinute
+	}
+	if b.RouteBurst == 0 {
+		b.RouteBurst = ingest.DefaultBYORouteBurst
+	}
+	if b.SourcePerMinute == 0 {
+		b.SourcePerMinute = ingest.DefaultBYOSourcePerMinute
+	}
+	if b.SourceBurst == 0 {
+		b.SourceBurst = ingest.DefaultBYOSourceBurst
+	}
+	if b.MaxSources == 0 {
+		b.MaxSources = ingest.DefaultBYOMaxSources
+	}
+	if b.VerifyConcurrency == 0 {
+		b.VerifyConcurrency = ingest.DefaultVerifyConcurrency
+	}
+	if b.RPCConcurrency == 0 {
+		b.RPCConcurrency = ingest.DefaultRPCConcurrency
+	}
+	if b.VaultBytesPerDay == 0 {
+		b.VaultBytesPerDay = defaultBYOVaultBytes
+	}
+	if b.OperatorBytesPerDay == 0 {
+		b.OperatorBytesPerDay = defaultBYOOperatorBytes
+	}
 }
 
 // validateBYO checks the byoIngest section against the rest of the file. Without the section it accepts anything.
@@ -126,6 +176,21 @@ func (f File) validateBYO() error {
 	if b.ProposalPerMinute < 1 || b.ProposalPerMinute >= b.GlobalPerMinute || b.ProposalBurst < 1 ||
 		b.ProposalBurst >= b.GlobalBurst {
 		return errors.New("byoIngest proposalPerMinute and proposalBurst must be positive and below the global limits")
+	}
+	if b.RoutePerMinute < 1 || b.RoutePerMinute > 60_000 || b.RouteBurst < 1 || b.RouteBurst > 10_000 ||
+		b.SourcePerMinute < 1 || b.SourcePerMinute > 6000 || b.SourceBurst < 1 || b.SourceBurst > 1000 ||
+		b.MaxSources < 1 || b.MaxSources > 1_000_000 {
+		return errors.New("byoIngest route and source limits are out of range")
+	}
+	if b.ClientIPHeader != "" && !slices.Contains(ClientIPHeaders, b.ClientIPHeader) {
+		return fmt.Errorf("byoIngest.clientIpHeader must be empty or one of %v", ClientIPHeaders)
+	}
+	if b.VerifyConcurrency < 1 || b.VerifyConcurrency > 256 || b.RPCConcurrency < 1 || b.RPCConcurrency > 64 {
+		return errors.New("byoIngest.verifyConcurrency must be within [1, 256] and rpcConcurrency within [1, 64]")
+	}
+	if b.VaultBytesPerDay < 64<<10 || b.VaultBytesPerDay > 1<<34 || b.OperatorBytesPerDay < 64<<10 ||
+		b.OperatorBytesPerDay > b.VaultBytesPerDay*1024 {
+		return errors.New("byoIngest byte quotas are out of range: at least 65536 bytes, vaultBytesPerDay at most 16 GiB")
 	}
 	if len(b.HouseOperators) == 0 || len(b.HouseOperators) > maxBYOHouseOperators {
 		return errors.New("byoIngest.houseOperators must list 1 to 64 addresses")
@@ -183,5 +248,14 @@ func (f File) BYOConfig() (ingest.BYOConfig, bool) {
 		ProposalGrantGrace: time.Duration(b.ProposalGrantGraceDays) * 24 * time.Hour,
 		ProposalPerMinute:  b.ProposalPerMinute,
 		ProposalBurst:      b.ProposalBurst,
+		RoutePerMinute:     b.RoutePerMinute,
+		RouteBurst:         b.RouteBurst,
+		SourceHeader:       b.ClientIPHeader,
+		SourcePerMinute:    b.SourcePerMinute,
+		SourceBurst:        b.SourceBurst,
+		MaxSources:         b.MaxSources,
+		VerifyConcurrency:  b.VerifyConcurrency,
+		RPCConcurrency:     b.RPCConcurrency,
+		Quota:              store.AgentQuota{VaultBytesPerDay: b.VaultBytesPerDay, OperatorBytesPerDay: b.OperatorBytesPerDay},
 	}, true
 }

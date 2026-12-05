@@ -4,7 +4,7 @@ import { getHireRegistry, sameToken, type HireRegistry } from "@/config/hireRegi
 import { buildBasketFromIntent, type BasketAdjust, type BasketPermit, type BasketPermitOptions } from "@/farmhands/settings/basket";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { ceilDivide } from "@/farmhands/costbasis/costbasis";
-import type { TrenchDiggerV2Settings } from "@/farmhands/settings/generated";
+import type { TrenchDiggerV2Settings, WeathervaneV3Settings } from "@/farmhands/settings/generated";
 import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import { buildSettingsTransaction, type SettingsTransaction } from "@/farmhands/settings/transaction";
 import {
@@ -85,7 +85,7 @@ export interface TrenchDiggerSettingsV1 {
 }
 
 export type FarmhandSettingsPayload =
-  | WeathervaneSettingsV2
+  | WeathervaneV3Settings
   | TrenchDiggerV2Settings;
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
@@ -139,13 +139,14 @@ export interface HireSettingsDraft {
   totalPerTradeUsd: number;
   totalBudgetUsd: number;
   basket: HireBasketRow[];
-  // Weathervane v2 trend & safeguards
+  // Weathervane v3 trend & safeguards
   maDays: number;
   hysteresisPct: number;
   riskOnSharePct: number;
   rebalanceBandPct: number;
   lossParkPct: number;
   onPark: OnParkMode;
+  exitBeforeExpiry?: boolean;
   resumeNonce: number;
   fillCostAlertBps?: number;
   decisionModel: DecisionModelMode;
@@ -194,7 +195,7 @@ export interface HireBasketTotals {
 }
 
 export interface CanonicalSettingsBundle {
-  schemaId: "weathervane.v2" | "trench-digger.v2";
+  schemaId: "weathervane.v3" | "trench-digger.v2";
   payload: FarmhandSettingsPayload;
   canonicalJson: string;
   hash: Hex;
@@ -372,6 +373,7 @@ export function createInitialHireDraft(input: {
     rebalanceBandPct: 10,
     lossParkPct: trend.lossParkPct,
     onPark: "hold",
+    exitBeforeExpiry: false,
     resumeNonce: 0,
     fillCostAlertBps: undefined,
     decisionModel: "off",
@@ -440,8 +442,8 @@ export function buildCanonicalSettings(
   const stable = draft.stableAddress.toLowerCase();
 
   if (draft.farmhand === "weathervane") {
-    const payload: WeathervaneSettingsV2 = {
-      schemaVersion: "2",
+    const payload: WeathervaneV3Settings = {
+      schemaVersion: "3",
       farmhand: "weathervane",
       rulebook: "regime-switch-2.0.0",
       chainId,
@@ -457,11 +459,12 @@ export function buildCanonicalSettings(
       ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: draft.fillCostAlertBps } : {}),
       decisionModel: draft.decisionModel,
       newsGate: draft.newsGate,
+      ...(draft.exitBeforeExpiry ? { exitBeforeExpiry: true as const } : {}),
       ...(draft.maxSlippageBps !== undefined && Number.isFinite(draft.maxSlippageBps)
         ? { maxSlippageBps: draft.maxSlippageBps }
         : {}),
     };
-    return encodeBundle("weathervane.v2", payload);
+    return encodeBundle("weathervane.v3", payload);
   }
 
   const payload: TrenchDiggerV2Settings = {
@@ -1417,8 +1420,11 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
   const gateText = draft.newsGate === "on"
     ? "News Gate pauses new buys around Fed and CPI news, USDC depegs, and major shocks."
     : "News Gate is off.";
+  const finalDayText = draft.exitBeforeExpiry
+    ? ` Sells back to ${draft.stableSymbol} 24 hours before the plan ends.`
+    : "";
   const modelText = draft.decisionModel === "shadow"
     ? "Decision model shadow check enabled before buys."
     : "Fixed rules only, decision model off.";
-  return `Hold ${draft.riskOnSharePct}% in ${asset} more than ${draft.hysteresisPct}% above its ${draft.maDays}-day average, move to ${draft.stableSymbol} more than ${draft.hysteresisPct}% below, and hold steady in between. ${gateText} ${modelText}`;
+  return `Hold ${draft.riskOnSharePct}% in ${asset} more than ${draft.hysteresisPct}% above its ${draft.maDays}-day average, move to ${draft.stableSymbol} more than ${draft.hysteresisPct}% below, and hold steady in between.${finalDayText} ${gateText} ${modelText}`;
 }

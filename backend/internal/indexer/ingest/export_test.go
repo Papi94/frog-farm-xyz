@@ -6,3 +6,6 @@ func (b *BYO) SignerKeys() int {
 	defer b.signers.mu.Unlock()
 	return len(b.signers.buckets)
 }
+
+// SetBeforeProposalCommit sets a hook that runs after a proposal's checks and before its commit, for tests.
+func (b *BYO) SetBeforeProposalCommit(fn func()) { b.beforeProposalCommit = fn }

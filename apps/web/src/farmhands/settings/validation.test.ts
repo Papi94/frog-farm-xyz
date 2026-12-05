@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 import snapshot from "../../../../../schemas/farmhands/settings-snapshot.json";
 import {
   DEFAULT_MAX_SLIPPAGE_BPS, effectiveMaxSlippageBps, hireCadenceIssue, MAX_SLIPPAGE_BPS, readFarmhandSettings, sanitizeFarmhandNotes,
-  settingsBasket, TRENCH_DIGGER_DEFAULTS, withMaxSlippageBps, type FarmhandSettings, type SettingsPermitContext,
+  settingsBasket, settingsForNewHire, TRENCH_DIGGER_DEFAULTS, withMaxSlippageBps, type FarmhandSettings, type SettingsPermitContext,
 } from "./validation";
 
 const root = new URL("../../../../../", import.meta.url);
 const families = ["trench-digger", "balancer", "weathervane"] as const;
-const fixtureVersions = [...families.map((family) => `${family}.v1`), "trench-digger.v2"];
+const fixtureVersions = [...families.map((family) => `${family}.v1`), "trench-digger.v2", "weathervane.v3"];
 
 function jsonFilesIn(dir: URL) {
   if (!existsSync(dir)) return [];
@@ -29,9 +29,9 @@ it("keeps every shared settings file byte-identical to the committed upstream bl
   }
 });
 
-it("uses exactly the Trench Digger v2 schema embedded by Go", () => {
-  expect(readFileSync(new URL("schemas/farmhands/trench-digger.v2.schema.json", root)))
-    .toEqual(readFileSync(new URL("backend/internal/settings/schemas/trench-digger.v2.schema.json", root)));
+it.each(["trench-digger.v2", "weathervane.v3"])("uses exactly the %s schema embedded by Go", (id) => {
+  expect(readFileSync(new URL(`schemas/farmhands/${id}.schema.json`, root)))
+    .toEqual(readFileSync(new URL(`backend/internal/settings/schemas/${id}.schema.json`, root)));
 });
 
 it("keeps the committed TS generated from the shared schemas", () => {
@@ -194,5 +194,18 @@ describe("price check optional", () => {
     expect(effectiveMaxSlippageBps(v1)).toBe(DEFAULT_MAX_SLIPPAGE_BPS);
     expect(() => withMaxSlippageBps(v1, 100)).toThrow();
     expect(readFarmhandSettings({ ...v1, maxSlippageBps: 100 })).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
+  });
+
+  it("upgrades weathervane.v2 to weathervane.v3 on new hires and preserves v3 exitBeforeExpiry", () => {
+    const v2 = fixtureFiles("weathervane.v2", "valid")[0].json as FarmhandSettings;
+    const upgraded = settingsForNewHire(v2);
+    expect(upgraded).toMatchObject({ farmhand: "weathervane", schemaVersion: "3" });
+    expect("exitBeforeExpiry" in upgraded).toBe(false);
+    expect(readFarmhandSettings(upgraded)).toMatchObject({ ok: true });
+
+    const v3Exit = fixtureFiles("weathervane.v3", "valid").find((f) => f.file === "exit-before-expiry.json")!.json as FarmhandSettings;
+    const kept = settingsForNewHire(v3Exit);
+    expect(kept).toMatchObject({ farmhand: "weathervane", schemaVersion: "3", exitBeforeExpiry: true });
+    expect(readFarmhandSettings(kept)).toMatchObject({ ok: true });
   });
 });

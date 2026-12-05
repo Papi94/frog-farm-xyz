@@ -1,9 +1,8 @@
 // Command catalog generates the one copy catalog from the Go journal templates (package internal/catalog). Run it
 // from backend/:
 //
-//	go run ./cmd/catalog          # write ../schemas/reports/catalog.json, internal/report/catalog.json, and the
-//	                              # want of every case in ../schemas/reports/render-vectors.json
-//	go run ./cmd/catalog -check   # fail if any of the three differs from what the templates make
+//	go run ./cmd/catalog          # write the shared and embedded catalogs and fill render-vectors.json
+//	go run ./cmd/catalog -check   # fail if any generated file differs from what the templates make
 package main
 
 import (

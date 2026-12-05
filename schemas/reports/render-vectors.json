@@ -457,6 +457,100 @@
         ]
       },
       "want": "tUSDC has no price feed, so its value is not priced."
+    },
+    {
+      "name": "wv-expiry-exit",
+      "description": "The final-day sell reason includes the sell permit expiry.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "expiry-exit",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "stable",
+            "kind": "symbol",
+            "value": "tUSDC"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": "Moving tWBTC to tUSDC before the sell permit expires at Dec 8 16:00 UTC."
+    },
+    {
+      "name": "wv-expiry-cash",
+      "description": "A flat position with a known sell permit expiry.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "expiry-cash",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol",
+            "value": "tUSDC"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": "Holding tUSDC. The sell permit expiry is Dec 8 16:00 UTC."
+    },
+    {
+      "name": "wv-expiry-cash-no-date",
+      "description": "A flat position without a sell permit expiry to show.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "expiry-cash-no-date",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol",
+            "value": "tUSDC"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          }
+        ]
+      },
+      "want": "Holding tUSDC. There is no tWBTC left to sell."
+    },
+    {
+      "name": "wv-expiry-exit-cutoff",
+      "description": "A sell held in the final three minutes of the permit.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "expiry-exit-cutoff",
+        "fields": [
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": "Held. The sell permit is too close to expiry at Dec 8 16:00 UTC."
+    },
+    {
+      "name": "deadline-exceeds-permit",
+      "description": "A live grant cannot cover the proposed swap deadline.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "deadline-exceeds-permit",
+        "fields": []
+      },
+      "want": "Held. The swap deadline is later than the permit expiry."
     }
   ]
 }

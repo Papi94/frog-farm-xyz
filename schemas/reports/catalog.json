@@ -181,6 +181,11 @@
         }
       ]
     },
+    "deadline-exceeds-permit": {
+      "group": "reason",
+      "template": "Held. The swap deadline is later than the permit expiry.",
+      "fields": []
+    },
     "feed-decimals-unsupported": {
       "group": "reason",
       "template": "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports.",
@@ -1052,6 +1057,82 @@
           {
             "key": "days",
             "kind": "count"
+          }
+        ]
+      },
+      "expiry-cash": {
+        "group": "reason",
+        "template": "Holding {stable}. The sell permit expiry is {at}.",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "at",
+            "kind": "time"
+          }
+        ]
+      },
+      "expiry-cash-no-date": {
+        "group": "reason",
+        "template": "Holding {stable}. There is no {asset} left to sell.",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "expiry-exit": {
+        "group": "reason",
+        "template": "Moving {asset} to {stable} before the sell permit expires at {at}.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "at",
+            "kind": "time"
+          }
+        ]
+      },
+      "expiry-exit-cutoff": {
+        "group": "reason",
+        "template": "Held. The sell permit is too close to expiry at {at}.",
+        "fields": [
+          {
+            "key": "at",
+            "kind": "time"
+          }
+        ]
+      },
+      "expiry-exit-pending": {
+        "group": "reason",
+        "template": "Waiting for an earlier {asset} trade to settle before selling again.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "expiry-no-sell-permit": {
+        "group": "reason",
+        "template": "Held. The final-day exit needs an active {asset} sell permit.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
           }
         ]
       },

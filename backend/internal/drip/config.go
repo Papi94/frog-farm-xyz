@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -66,8 +68,8 @@ type Config struct {
 	Refuse []string `json:"refuse,omitempty"`
 
 	CORSOrigins []string `json:"corsOrigins"`
-	// TrustCloudflareIP takes the client IP from CF-Connecting-IP. Set it only when the listener is reachable solely
-	// through Cloudflare (a loopback listener behind a Cloudflare Tunnel).
+	// TrustCloudflareIP takes the client IP from CF-Connecting-IP. It requires a loopback listen address (127.0.0.0/8,
+	// ::1 or localhost) behind a Cloudflare Tunnel on the same host; config refuses it on any other listener.
 	TrustCloudflareIP bool            `json:"trustCloudflareIP,omitempty"`
 	Turnstile         TurnstileConfig `json:"turnstile"`
 
@@ -140,6 +142,9 @@ type Settings struct {
 	PollInterval    time.Duration
 	// ResumeEvery is how often the worker retries pending drips, such as those held while paused.
 	ResumeEvery time.Duration
+	// Request limits per client IP and in total, checked before any chain read or Turnstile call. Not config keys:
+	// the defaults (DefaultStatusPerIP and the rest) apply; a zero PerMinute turns one off (tests only).
+	StatusPerIP, StatusGlobal, DripPerIP, DripGlobal RateLimit
 }
 
 // Token is a demo token with its per-drip amount in raw units. A nil Amount is filled from the faucet at startup.
@@ -182,12 +187,16 @@ func (c Config) Settings() (Settings, error) {
 		PauseFile: c.PauseFile, NativeSymbol: or(c.NativeSymbol, "HBAR"), CORSOrigins: c.CORSOrigins,
 		TrustCFIP: c.TrustCloudflareIP, Turnstile: c.Turnstile, Refuse: map[common.Address]bool{},
 		ExplorerTxURL: c.ExplorerTxURL, PollInterval: 2 * time.Second, ResumeEvery: 15 * time.Second,
+		StatusPerIP: DefaultStatusPerIP, StatusGlobal: DefaultStatusGlobal, DripPerIP: DefaultDripPerIP, DripGlobal: DefaultDripGlobal,
 	}
 	if !testnets[c.ChainID] {
 		return s, fmt.Errorf("chainId %d is not a supported testnet; the drip is testnet only", c.ChainID)
 	}
 	if c.RPCURL == "" || c.Listen == "" || c.StateDir == "" {
 		return s, errors.New("rpcUrl, listen and stateDir are required")
+	}
+	if c.TrustCloudflareIP && !loopbackListen(c.Listen) {
+		return s, errors.New("trustCloudflareIP needs listen on a loopback address (127.0.0.0/8, ::1 or localhost) behind the Cloudflare Tunnel; anyone else who can reach the listener, on a public, private or tailnet address, can forge CF-Connecting-IP")
 	}
 	var err error
 	if s.NativeAmount, err = units.Parse(or(c.NativeAmount, "20"), nativeDecimals); err != nil {
@@ -284,6 +293,26 @@ func (c Config) Settings() (Settings, error) {
 		s.MaxQueue = 20
 	}
 	return s, nil
+}
+
+// loopbackListen reports whether a listen address is reachable only from this host: a loopback IP (127.0.0.0/8 or ::1)
+// or "localhost". Only such a listener can trust CF-Connecting-IP, because the only client that can reach it is the
+// local Cloudflare Tunnel connector. A private (10/8, 172.16/12, 192.168/16) or tailnet (100.64/10) address is not
+// enough: any other host on that LAN or tailnet could connect directly and forge the header. A wildcard, a public IP,
+// or another hostname is refused too.
+func loopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return ip.Unmap().IsLoopback()
 }
 
 func or(v, d string) string {

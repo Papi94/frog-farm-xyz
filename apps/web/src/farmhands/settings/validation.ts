@@ -5,12 +5,12 @@ import { DEFAULT_MAX_SLIPPAGE_BPS, isMainnet, MAX_SLIPPAGE_BPS, priceBound, UNBO
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
 import {
-  validateBalancerShape, validateTrenchDiggerShape, validateTrenchDiggerV2Shape, validateWeathervaneShape, validateWeathervaneV2Shape,
-  type BalancerSettings, type TrenchDiggerSettings, type TrenchDiggerV2Settings, type WeathervaneSettings, type WeathervaneV2Settings,
+  validateBalancerShape, validateTrenchDiggerShape, validateTrenchDiggerV2Shape, validateWeathervaneShape, validateWeathervaneV2Shape, validateWeathervaneV3Shape,
+  type BalancerSettings, type TrenchDiggerSettings, type TrenchDiggerV2Settings, type WeathervaneSettings, type WeathervaneV2Settings, type WeathervaneV3Settings,
 } from "./generated";
 import type { SettingsIssue } from "./schemaRules";
 
-export type FarmhandSettings = TrenchDiggerSettings | TrenchDiggerV2Settings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings;
+export type FarmhandSettings = TrenchDiggerSettings | TrenchDiggerV2Settings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings | WeathervaneV3Settings;
 export type TrenchDiggerExit = NonNullable<TrenchDiggerV2Settings["exit"]>;
 export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
@@ -73,11 +73,16 @@ export function withMaxSlippageBps<T extends FarmhandSettings>(settings: T, bps:
 }
 export const TRENCH_DIGGER_DEFAULT_EXIT = { mode: "hold" } as const satisfies TrenchDiggerExit;
 
-/** New permits use v2. Existing v1 settings still decode and validate as written. */
+/** New permits use v2 for Trench Digger and v3 for Weathervane. Existing older settings still decode and validate as written. */
 export function settingsForNewHire(settings: FarmhandSettings): FarmhandSettings {
-  if (settings.farmhand !== "trench-digger") return settings;
-  const exit = settings.schemaVersion === "2" ? settings.exit : undefined;
-  return { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: exit ?? TRENCH_DIGGER_DEFAULT_EXIT };
+  if (settings.farmhand === "trench-digger") {
+    const exit = settings.schemaVersion === "2" ? settings.exit : undefined;
+    return { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: exit ?? TRENCH_DIGGER_DEFAULT_EXIT };
+  }
+  if (settings.farmhand === "weathervane" && settings.schemaVersion === "2") {
+    return { ...settings, schemaVersion: "3" };
+  }
+  return settings;
 }
 
 function trenchDiggerTakesProfit(settings: TrenchDiggerSettings | TrenchDiggerV2Settings): boolean {
@@ -97,6 +102,7 @@ function shapeIssues(input: Record<string, unknown>): SettingsIssue[] | undefine
   }
   if (input.farmhand === "balancer") return validateBalancerShape(input);
   if (input.farmhand === "weathervane") {
+    if (input.schemaVersion === "3") return validateWeathervaneV3Shape(input);
     return input.schemaVersion === "2" ? validateWeathervaneV2Shape(input) : validateWeathervaneShape(input);
   }
   return undefined;
@@ -173,7 +179,7 @@ function permitTokenIssues(
 function settingsAssets(settings: FarmhandSettings): { token: string; path: string }[] {
   return settings.farmhand === "trench-digger"
     ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
-    : settings.farmhand === "weathervane" && settings.schemaVersion === "2"
+    : settings.farmhand === "weathervane" && settings.schemaVersion !== "1"
       ? [{ token: settings.asset, path: "/asset" }]
       : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
 }
@@ -370,7 +376,7 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
       sellBudgetFromBuy: takeProfit,
     }));
   }
-  if (settings.farmhand === "weathervane" && settings.schemaVersion === "2") {
+  if (settings.farmhand === "weathervane" && settings.schemaVersion !== "1") {
     return [{ token: settings.asset, weight: settings.riskOnSharePct, sides: ["buy", "sell"] }];
   }
   return settings.basket.map(({ asset, targetPct }) => ({
