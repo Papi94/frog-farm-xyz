@@ -744,7 +744,7 @@ describe("PlanResults", () => {
     const invalidText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: invalid })));
     expect(invalidText).toContain("Hosted plan");
     expect(invalidText).toContain("This plan's settings didn't pass checks, so its Farmhand holds.");
-    expect(invalidText).toContain("The permit has no live grant to buy an asset in the settings.");
+    expect(invalidText).toContain("No live permission lets it buy an asset in the settings.");
     expect(invalidText).toContain("buy-not-granted");
     expect(invalidText).not.toContain("Trench Digger");
     expect(invalidText).not.toContain("Weathervane");

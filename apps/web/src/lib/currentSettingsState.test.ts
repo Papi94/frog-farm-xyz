@@ -129,8 +129,8 @@ describe("currentSettingsState and retry rendering", () => {
     const hireHtml = renderToStaticMarkup(
       createElement(CurrentSettingsNotice, { state, context: "hire" }),
     );
-    expect(hireHtml).toContain("Weathervane");
-    expect(hireHtml).toContain("regime-switch-2.0.0");
+    // The hire form keeps rulebook codes out of the form; the verified settings show in Read the fine print.
+    expect(hireHtml).toBe("");
 
     const finePrintHtml = renderToStaticMarkup(
       createElement(CurrentSettingsNotice, { state, context: "fine-print" }),

@@ -63,7 +63,7 @@ export function WalletSignInTriggerView({
       title={
         isSignedIn
           ? `Signed in on ${config.name} as ${shortAddress(state.address)}`
-          : "Sign a message to unlock your private agent details"
+          : "Sign a message to see your private agent details"
       }
     >
       {isSignedIn ? (

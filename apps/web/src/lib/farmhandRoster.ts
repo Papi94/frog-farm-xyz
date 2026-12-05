@@ -32,29 +32,29 @@ export interface StrategyProfile {
 export const WEATHERVANE_STEPS = [
   {
     step: "1",
-    title: "Fixed rules lead",
-    body: "Hard rules decide which pairs, sizes, and windows are allowed before any signal is checked.",
+    title: "Your limits come first",
+    body: "Pair, size and timing are set by what you sign.",
   },
   {
     step: "2",
     title: "50-day trend and News Gate",
-    body: "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. News Gate pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks.",
+    body: "Price more than 3% above the 50-day average: your target share in Bitcoin, 60% on Standard. Price more than 3% below: all cash. In between: no change. The News Gate pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack.",
   },
   {
     step: "3",
-    title: "Decision model double-check",
-    body: "A decision model can veto a proposed buy; it never starts a trade or reviews a sell.",
+    title: "Optional decision model",
+    body: "A decision model can veto a buy. Off by default. It never starts a trade or blocks a sell.",
   },
   {
     step: "4",
-    title: "Safeguards and on-chain floor",
-    body: "Safeguards can park the Farmhand until you approve. Every swap must pass your vault limits and Chainlink price floor.",
+    title: "Loss stop and price check",
+    body: "If your loss stop trips, it pauses until you restart it. Every trade must pass your limits and the price check.",
   },
 ] as const;
 
 /** Shared roster and docs copy for the hosted Farmhands, true on both testnets where the hosted runner is live. */
 export const HOSTED_FARMHAND_AVAILABILITY =
-  "Live on Hedera testnet and Base Sepolia. The hosted runner checks each hired vault every 5 minutes.";
+  "Live on Hedera testnet and Base Sepolia. Frog Farm checks each hired vault every 5 minutes.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY =
   "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.";
@@ -89,7 +89,7 @@ export function byoChainAvailability(chainId: number, chainName?: string): ByoCh
       ctaLabel: "Connect your agent",
       badgeLabel: `Live on ${label}`,
       badgeKind: "success",
-      detail: `Pairing, trading, and signed check-ins are live on ${label}.`,
+      detail: `Pairing, trading and signed reports are live on ${label}.`,
     };
   }
   if (entry?.status === "live-limited") {
@@ -132,14 +132,14 @@ export function hostedAvailabilityForChain(
   if (blocked) return blocked;
   if (config.hostedRunnerLive) return hostedRunnerLiveSentence(config.name);
   if (config.testnet) {
-    return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
+    return `Permissions work on ${config.name}. Farmhands start trading once Frog Farm runs them here.`;
   }
   return "";
 }
 
 /** Availability copy for a chain whose hosted Farmhand fleet is running. */
 export function hostedRunnerLiveSentence(chainName: string): string {
-  return `Permissions are live on ${chainName}. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.`;
+  return `Farmhands are live on ${chainName}. Frog Farm checks each hired vault every 5 minutes.`;
 }
 
 export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
@@ -207,9 +207,9 @@ export function farmhandAvailabilityStatus(
   }
   if (registryAvailability === "available") {
     return {
-      stageLabel: `Permissions ready on ${chainName}`,
+      stageLabel: `Live on ${chainName}`,
       shortLabel: `Ready on ${chainName}`,
-      ctaLabel: `Permissions ready on ${chainName}`,
+      ctaLabel: `Live on ${chainName}`,
       badgeLabel: profile.badge,
       kind: "success",
       hireable: true,
@@ -241,10 +241,10 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "weathervane.v3",
     name: "Weathervane",
     badge: "50-day trend",
-    tagline: "Rides the 50-day trend. In the market when the trend is up, in cash when it breaks.",
-    howItDecides: "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. Pauses new buys at the News Gate around Fed and CPI announcements, USDC depegs, and for 72 hours after major crypto shocks.",
+    tagline: "Follows the 50-day trend. Holds Bitcoin in uptrends, cash in downtrends.",
+    howItDecides: "Price more than 3% above the 50-day average: your target share in Bitcoin, 60% on Standard. Price more than 3% below: all cash. In between: no change. Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack.",
     riskLine: "Can get whipsawed in choppy sideways markets, and sitting in cash during a sudden bounce can trail simply holding.",
-    markets: "Hedera testnet and Base Sepolia: tWBTC. Mainnet BTC and ETH later.",
+    markets: "Today: test Bitcoin on Hedera testnet and Base Sepolia.",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.weathervane,
     restingArt: art.weathervaneResting,
@@ -254,10 +254,10 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "trench-digger.v1",
     name: "Trench Digger",
     badge: "Dip buyer",
-    tagline: "Buys dips in chunks. Hold, or take profit on your target.",
+    tagline: "Buys dips in small steps. Optional take profit.",
     howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Holds what it buys by default, or takes profit at a gain target you choose. Pauses new buys around major news or shocks.",
     riskLine: "Keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market, and take profit only runs if your bought position reaches your target.",
-    markets: "Works on any whitelisted pair your vault permits.",
+    markets: "Today: test Bitcoin on Hedera testnet and Base Sepolia.",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.trenchDigger,
     restingArt: art.trenchDigger,
@@ -266,10 +266,10 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     id: "blue-chip",
     name: "Blue Chip",
     badge: "Tokenized stocks",
-    tagline: "Tokenized stocks specialist on Base mainnet, coming later.",
-    howItDecides: "Planned for tokenized stocks on Base mainnet with market-hours awareness and an on-chain Chainlink price check on every swap.",
+    tagline: "Tokenized stocks. Not built yet, planned for Base mainnet.",
+    howItDecides: "Not built yet. Planned for tokenized stocks on Base mainnet, with the price check on every trade.",
     riskLine: "Stock prices can gap overnight when markets are closed, and tokenized stock liquidity can thin out during sharp moves.",
-    markets: "Tokenized stocks on Base mainnet, coming later.",
+    markets: "Tokenized stocks on Base mainnet. Not built yet.",
     availability: BLUE_CHIP_AVAILABILITY,
     activeArt: art.blueChipPepe,
     restingArt: art.blueChipPepe,
@@ -280,7 +280,7 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     name: "Bring your own agent",
     badge: "Your own agent",
     tagline: "Pair OpenCode, Claude Code, or your own custom runner with on-chain limits.",
-    howItDecides: "Connect your own agent through the hosted skill and local MCP server, or enter its operator wallet address directly. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
+    howItDecides: "Connect your own agent through the hosted skill and local MCP server, or enter your agent's wallet address directly. Your vault enforces every cap, rate limit, end date and price check on-chain.",
     riskLine: "Not operated or audited by Frog Farm. Bugs in your own bot can spend up to the full permission budget you sign.",
     markets: "Any whitelisted pair and enabled swap adapter on your vault.",
     availability: BYO_AVAILABILITY,
@@ -322,7 +322,7 @@ export function deriveFarmhandStatus(input: {
       code: "unhired",
       label: "Available to hire",
       kind: "neutral",
-      sentence: "No Farmhand has a permit on this vault yet.",
+      sentence: "No Farmhand has a permission on this vault yet.",
       pose: "resting",
     };
   }
@@ -398,7 +398,7 @@ export function deriveFarmhandStatus(input: {
       code: "not-running",
       label: "Waiting to start",
       kind: "info",
-      sentence: "Permissions are set on-chain. Hosted Farmhands start trading once the runner is live.",
+      sentence: "Permissions are set on-chain. Farmhands start trading once Frog Farm runs them here.",
       pose: "resting",
     };
   }
@@ -407,7 +407,7 @@ export function deriveFarmhandStatus(input: {
       code: "working",
       label: "Working",
       kind: "success",
-      sentence: `Active on-chain with ${activeGrants.length} open ${activeGrants.length === 1 ? "permit" : "permits"} and ${swaps.length} recorded ${swaps.length === 1 ? "trade" : "trades"}.`,
+      sentence: `Active on-chain with ${activeGrants.length} open ${activeGrants.length === 1 ? "permission" : "permissions"} and ${swaps.length} recorded ${swaps.length === 1 ? "trade" : "trades"}.`,
       pose: "active",
     };
   }

@@ -48,7 +48,7 @@ export function ChainLabel({ name, future = false, testnet = false }: { name: st
         {base ? "−" : name.slice(0, 1)}
       </span>
       <span>{name}</span>
-      {future && <small>Coming soon</small>}
+      {future && <small>Not deployed</small>}
       {testnet && !future && <small>Testnet</small>}
     </span>
   );
@@ -546,8 +546,7 @@ export function OwnerNote() {
     <div className="ws-owner-note">
       <Icon name="lock" />
       <div>
-        <strong>Owner powers stay with you.</strong>
-        <p>Withdraw funds, enable adapters, issue grants, and revoke access. The operator has no access to owner functions.</p>
+        <p>Only your wallet can withdraw, change limits or stop an agent.</p>
       </div>
     </div>
   );

@@ -39,14 +39,14 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       id: "news-gate",
       step: 2,
       shortLabel: "News Gate",
-      title: "News Gate checks for scheduled or shock events",
+      title: "News Gate checks for scheduled events and hacks",
       zone: "agent",
       zoneLabel: "Farmhand check · Off-chain",
       x: 192,
       y: 108,
       summary:
-        "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
-      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Clear to continue.",
+        "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack. Never forces a trade.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour hack pause is active. Clear to continue.",
       failDetail: "Paused off-chain. A CPI announcement window is open, so the Farmhand skips the buy and sends no transaction.",
     },
     {
@@ -58,8 +58,8 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       zoneLabel: "Farmhand check · Off-chain",
       x: 316,
       y: 128,
-      summary: "Before touching the chain, the runner checks the quote, simulates the call, and prepares a signed decision note.",
-      passDetail: "Simulation succeeds. The runner submits the trade to your vault contract.",
+      summary: "Before touching the chain, the Farmhand checks the quote, simulates the transaction, and prepares a signed report.",
+      passDetail: "Simulation succeeds. The Farmhand sends the trade to your vault contract.",
     },
     {
       id: "permissions",
@@ -78,13 +78,13 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       id: "price",
       step: 5,
       shortLabel: "Price check",
-      title: "The price check enforces the Chainlink floor",
+      title: "The price check compares the fill with Chainlink",
       zone: "vault",
       zoneLabel: "Vault limit · On-chain",
       x: 578,
       y: 128,
       summary: "A rule built into your vault checks that swap output is no worse than Chainlink minus your allowed spread.",
-      passDetail: "Quoted fill sits inside your allowed 2.0% gap below Chainlink.",
+      passDetail: "The quoted fill is within 2% below Chainlink for the pair, the default spread.",
       failDetail: "Blocked on-chain. The pool quote lands $30.00 below your minimum allowed price.",
     },
     {
@@ -119,15 +119,15 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       id: "news-gate",
       step: 2,
       shortLabel: "News Gate",
-      title: "News Gate checks for scheduled or shock events",
+      title: "News Gate checks for scheduled events and hacks",
       zone: "agent",
       zoneLabel: "Farmhand check · Off-chain",
       x: 192,
       y: 108,
       summary:
-        "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
-      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Clear to continue.",
-      failDetail: "Paused off-chain. A major crypto shock occurred inside the last 72 hours, so Trench Digger holds back.",
+        "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack. Never forces a trade.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour hack pause is active. Clear to continue.",
+      failDetail: "Paused off-chain. A large exchange hack happened inside the last 72 hours, so Trench Digger holds back.",
     },
     {
       id: "simulate",
@@ -138,8 +138,8 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       zoneLabel: "Farmhand check · Off-chain",
       x: 316,
       y: 128,
-      summary: "Before touching the chain, the runner checks the quote, simulates the call, and prepares a signed decision note.",
-      passDetail: "Simulation succeeds. The runner submits the buy to your vault contract.",
+      summary: "Before touching the chain, the Farmhand checks the quote, simulates the transaction, and prepares a signed report.",
+      passDetail: "Simulation succeeds. The Farmhand sends the buy to your vault contract.",
     },
     {
       id: "permissions",
@@ -158,13 +158,13 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       id: "price",
       step: 5,
       shortLabel: "Price check",
-      title: "The price check enforces the Chainlink floor",
+      title: "The price check compares the fill with Chainlink",
       zone: "vault",
       zoneLabel: "Vault limit · On-chain",
       x: 578,
       y: 128,
       summary: "A rule built into your vault checks that swap output stays within your allowed spread below Chainlink.",
-      passDetail: "Quoted fill sits inside your allowed 2.0% gap below Chainlink.",
+      passDetail: "The quoted fill is within 2% below Chainlink for the pair, the default spread.",
       failDetail: "Blocked on-chain. The pool quote lands $30.00 below your minimum allowed price.",
     },
     {
@@ -197,7 +197,7 @@ const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
   pass: {
     id: "pass",
     label: "Passing trade",
-    tradeExample: "Example: 100 USDC swap inside a 100 USDC cap and 2.0% allowed gap",
+    tradeExample: "Example: 100 USDC swap inside a 100 USDC cap and the default 2% spread",
     stopIndex: 5,
     blocked: false,
     verdictTitle: "Trade executed inside your vault",
@@ -206,7 +206,7 @@ const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
   "paused-news": {
     id: "paused-news",
     label: "Paused by News Gate",
-    tradeExample: "Example: buy signal fires during a CPI window or within 72 hours of a major shock",
+    tradeExample: "Example: buy signal fires during a CPI window or within 72 hours of a large exchange hack",
     stopIndex: 1,
     blocked: true,
     verdictTitle: "Paused at Step 2 · News Gate",
@@ -298,6 +298,9 @@ export function TradeJourneyViz() {
   };
 
   const activeState = stepState(activeIndex);
+  const showFinal = activeIndex === scenario.stopIndex && !playing;
+  // A passing trade states its outcome once, in the final box, not in the step text as well.
+  const passedFinal = showFinal && !scenario.blocked;
   const activeIsBlocked = activeState === "blocked";
   const puckStep = steps[Math.min(activeIndex, scenario.stopIndex)] ?? steps[0];
 
@@ -611,13 +614,17 @@ export function TradeJourneyViz() {
         <h4 className="docs-viz-inspector-title">
           Step {activeStep.step}: {activeStep.title}
         </h4>
-        <p className="docs-viz-inspector-copy">{activeStep.summary}</p>
-        <p className={`docs-viz-verdict ${activeIsBlocked ? "is-blocked" : "is-pass"}`}>
-          <Icon name={activeIsBlocked ? "alert" : "shield"} />
-          <span>{activeIsBlocked ? activeStep.failDetail : activeStep.passDetail}</span>
-        </p>
+        {!passedFinal && (
+          <>
+            <p className="docs-viz-inspector-copy">{activeStep.summary}</p>
+            <p className={`docs-viz-verdict ${activeIsBlocked ? "is-blocked" : "is-pass"}`}>
+              <Icon name={activeIsBlocked ? "alert" : "shield"} />
+              <span>{activeIsBlocked ? activeStep.failDetail : activeStep.passDetail}</span>
+            </p>
+          </>
+        )}
 
-        {activeIndex === scenario.stopIndex && !playing && (
+        {showFinal && (
           <div className={`docs-viz-final ${scenario.blocked ? "is-blocked" : "is-pass"}`}>
             <strong>{scenario.verdictTitle}.</strong> {scenario.verdictCopy}
           </div>

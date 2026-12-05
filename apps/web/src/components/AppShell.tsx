@@ -69,7 +69,7 @@ export interface PrimaryNavItem {
   readonly always: boolean;
 }
 
-/** Builds the primary navigation bar items with Agents first across every network state. */
+/** Builds the primary navigation bar items in story order: Home, Vault, Agents, Hire, Docs. */
 export function buildPrimaryNavItems(
   route: string,
   hasFactory: boolean,
@@ -85,17 +85,9 @@ export function buildPrimaryNavItems(
 
   const items: PrimaryNavItem[] = [
     {
-      href: vaultHref("/agents", activeVault),
-      label: "Agents",
-      title: "Bring your own agent, starter templates, pairing, agent requests, and ready-made agents.",
-      icon: "farmer",
-      active: isAgentsRoute,
-      always: true,
-    },
-    {
       href: "/",
       label: "Home",
-      title: "Bring your own agent home, vaults, and balances. Each vault is your own smart contract.",
+      title: "Your vaults and balances. Each vault is your own smart contract.",
       icon: "field",
       active: route === "/" || route === "/farm",
       always: true,
@@ -109,9 +101,17 @@ export function buildPrimaryNavItems(
       always: false,
     },
     {
+      href: vaultHref("/agents", activeVault),
+      label: "Agents",
+      title: "Bring your own agent, starter templates, pairing, agent requests and Farmhands.",
+      icon: "farmer",
+      active: isAgentsRoute,
+      always: true,
+    },
+    {
       href: vaultHref("/permissions", activeVault),
-      label: "Permissions",
-      title: "Set per-trade caps, budgets, rate limits, and expiry for your agent.",
+      label: "Hire",
+      title: "Hire a Farmhand and sign its limits: how much, how often and until when.",
       icon: "permit",
       active: route === "/permissions" || route === "/revoke",
       always: false,

@@ -1617,7 +1617,7 @@
   "plan": {
     "amount-above-cap": {
       "group": "plan",
-      "template": "A buy size in the settings is above the permit's cap for one trade.",
+      "template": "A buy size in the settings is above the permission's cap for one trade.",
       "fields": []
     },
     "amount-precision": {
@@ -1662,7 +1662,7 @@
     },
     "buy-not-granted": {
       "group": "plan",
-      "template": "The permit has no live grant to buy an asset in the settings.",
+      "template": "No live permission lets it buy an asset in the settings.",
       "fields": []
     },
     "calldata-malformed": {
@@ -1672,7 +1672,7 @@
     },
     "chain-mismatch": {
       "group": "plan",
-      "template": "The settings name a different chain than the permit.",
+      "template": "The settings name a different chain than the permission.",
       "fields": []
     },
     "chain-no-trading": {
@@ -1742,7 +1742,7 @@
     },
     "max-buys-above-rate": {
       "group": "plan",
-      "template": "The daily buy limit in the settings is above what the permit window allows.",
+      "template": "The daily buy limit in the settings is above what the permission's trade window allows.",
       "fields": []
     },
     "no-owner-event": {
@@ -1827,7 +1827,7 @@
     },
     "plan-exit-on-park-cash": {
       "group": "plan",
-      "template": "If {farmhand} parks at your loss stop, it sells your {asset} for {stable}, then stops trading.",
+      "template": "If your loss stop trips, {farmhand} sells your {asset} for {stable}, then stops trading.",
       "fields": [
         {
           "key": "farmhand",
@@ -1845,7 +1845,7 @@
     },
     "plan-exit-on-park-hold": {
       "group": "plan",
-      "template": "If {farmhand} parks at your loss stop, it stops trading and your {asset} stays in your vault.",
+      "template": "If your loss stop trips, {farmhand} stops trading. Your {asset} stays in your vault.",
       "fields": [
         {
           "key": "farmhand",
@@ -1984,7 +1984,7 @@
     },
     "plan-starting": {
       "group": "plan",
-      "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed check.",
+      "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed report.",
       "fields": []
     },
     "schema-invalid": {
@@ -1994,7 +1994,7 @@
     },
     "sell-not-granted": {
       "group": "plan",
-      "template": "The permit has no live grant to sell an asset in the settings.",
+      "template": "No live permission lets it sell an asset in the settings.",
       "fields": []
     },
     "settings-invalid": {

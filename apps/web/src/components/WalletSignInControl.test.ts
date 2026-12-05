@@ -247,7 +247,7 @@ describe("WalletSignInControlView and WithheldDetailsNotice (PR #78 UI)", () => 
     expect(text).toContain("Sign in");
     expect(text).toContain("Sign in with your wallet");
     expect(text).toContain(SIGN_IN_PLAIN_COPY);
-    expect(text).toContain("Sign this message to unlock your private agent details. It is not a transaction and moves no funds.");
+    expect(text).toContain("Sign this message to see your private agent details. It is not a transaction and moves no funds.");
     expect(text).toContain("Free · no gas, no on-chain transaction");
 
     // Modal accessibility contract: role="dialog", aria-modal="true", aria-labelledby matching heading id, Close button label.

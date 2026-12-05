@@ -56,7 +56,7 @@ export function PermitSideEditor({
                 <span>{from}</span>
               </div>
               <FieldError id={`${windowId}-budget`} message={budgetError} />
-              <small>{allowDisable ? `Total the operator can spend. Standard: ${standard[1]} ${from}.` : "Maximum input across the new grant."}</small>
+              <small>{allowDisable ? `Total your agent can spend. Standard: ${standard[1]} ${from}.` : "Maximum input across the new permission."}</small>
             </label>
           </div>
           <fieldset className="ff-rate">

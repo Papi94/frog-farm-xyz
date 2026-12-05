@@ -276,8 +276,25 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(text).toContain("1 buy-only permission");
     expect(text).toContain(expectedBuyCap);
     expect(text).toContain(expectedBuyBudget);
-    expect(text).toContain("Trench Digger's plan rule: at most 2 buys a day.");
-    expect(text).toContain("Exact permit caps and vault 6-hour ceiling are in Read the fine print.");
+    // One pace, split into the Farmhand's own rule and the vault's signed limit, both from the signed plan.
+    expect(text).toContain("Trench Digger's rule: at most 2 buys a day, 12 hours apart.");
+    expect(text).toContain(
+      `Your vault's hard limit: ${plan.grants[0].params.maxExecutionsPerWindow} buys in each ${plan.grants[0].params.windowSeconds / 3600}-hour window.`,
+    );
+    expect(text).toContain(`Vault limit ${plan.grants[0].params.maxExecutionsPerWindow} buys / ${plan.grants[0].params.windowSeconds / 3600}h`);
+    expect(text).not.toContain("Waits 12h between buys");
+    // The price check is stated as the pair total with the per-token detail.
+    const stableSpread = plan.tokenSettings[0].config.maxSpreadBps;
+    const assetSpread = plan.tokenSettings[1].config.maxSpreadBps;
+    expect(text).toContain(
+      `Price check: up to ${(stableSpread + assetSpread) / 100}% below Chainlink for the pair. That is ${stableSpread / 100}% per token.`,
+    );
+    expect(text).not.toMatch(/within \d+\.\d+% spread/);
+    expect(text).not.toMatch(/HONEST RISK|Zero sell|sell permit\b/);
+    // Above the raw calldata, one plain sentence decoded from the exact signed calls.
+    expect(text).toContain(
+      "One call to your own vault: enable the swap adapter, set 2 tokens and their price checks and create 1 permission with caps, budget, rate limit and end date. It also records the Farmhand settings. No token approval. No ownership change. No value sent.",
+    );
     // Vault 6-hour hard ceiling lives in Read the fine print, not mixed into the plain Exact agreement box.
     const tdHoldAgreement = stripTags(
       html.match(/aria-label="Exact agreement"[\s\S]*?<div class="permit-simple-controls"/)![0],
@@ -327,7 +344,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
 
     expect(stopText).toContain("Sells 50% of its tWBTC once it is up 10% on cost, then stops buying tWBTC.");
     expect(stopText).toContain("2 permissions");
-    expect(stopText).toContain("Trench Digger's plan rule: at most 2 buys a day.");
+    expect(stopText).toContain("Trench Digger's rule: at most 2 buys a day, 12 hours apart.");
     // Exact unrounded USD figure, 8-decimal sell caps, and vault 6-hour ceiling stay in Read the fine print.
     const agreementMatch = stopHtml.match(/aria-label="Exact agreement"[\s\S]*?<div class="permit-simple-controls"/);
     expect(agreementMatch).not.toBeNull();
@@ -408,7 +425,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(wvCarefulGroup).not.toBeNull();
     expect(stripTags(wvCarefulGroup![0])).not.toMatch(/\b(?:14|30|60) days\b/);
     expect(holdText).toContain(
-      "Weathervane's plan rule: only trades when the 50-day trend crosses your 3% band.",
+      "Weathervane's rule: only trades when the 50-day trend crosses your 3% band.",
     );
     expect(holdText).toContain(
       "At most 16 trades every 6 hours, about $100.00 per trade at today's prices.",
@@ -416,7 +433,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(holdText).toContain("Default");
     expect(holdText).not.toContain("Recommended");
     expect(holdText).toContain(
-      "If Weathervane parks at your loss stop, it stops trading and your tWBTC stays in your vault.",
+      "If your loss stop trips, Weathervane stops trading. Your tWBTC stays in your vault.",
     );
     expect(holdText).toContain(
       formatTokenAmount(buyGrant.params.maxAmountPerTrade, stable.decimals, stable.symbol),
@@ -444,7 +461,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       ),
     );
     expect(cashText).toContain(
-      "If Weathervane parks at your loss stop, it sells your tWBTC for tUSDC, then stops trading.",
+      "If your loss stop trips, Weathervane sells your tWBTC for tUSDC, then stops trading.",
     );
     expect(cashText).toContain(cashPlan.transaction.settingsHash);
   });
@@ -484,7 +501,10 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
 
     expect(text).toContain("Replace Weathervane with Trench Digger");
     expect(text).toContain("Replaces Weathervane's 2 active permissions in the same transaction");
-    expect(text).toContain("Replaces Weathervane's 2 permissions");
+    expect(text).toContain("One Farmhand works per vault. Signing replaces Weathervane's 2 permissions");
+    // The banner no longer repeats the card body.
+    expect(text).toContain("Weathervane is working on this vault now.");
+    expect(text).not.toContain("Signing below replaces");
     expect(text).toContain("One-signature replace");
     expect(text).toContain("Stop Weathervane");
   });
@@ -726,7 +746,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     );
     expect(text).not.toContain(bogusCrossSum);
 
-    // Per-token spread: when tokenSettings carry distinct maxSpreadBps, exact agreement names each token's spread.
+    // Per-token spread: when tokenSettings carry distinct maxSpreadBps, the price check names each pair total and each token.
     const spreadPlan: SignedHirePlan = {
       ...multiPlan,
       tokenSettings: multiPlan.tokenSettings.map((setting) =>
@@ -750,10 +770,11 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
         ),
       ),
     );
-    expect(spreadText).toContain("within each token's spread:");
-    expect(spreadText).toContain("tWBTC 0.50%");
-    expect(spreadText).toContain("tWETH 1.25%");
-    expect(spreadText).not.toContain("within 0.50% spread.");
+    expect(spreadText).toContain(
+      "Price check: up to 1% below Chainlink for tUSDC and tWBTC, 1.75% below Chainlink for tUSDC and tWETH.",
+    );
+    expect(spreadText).toContain("Per token: 0.5% per token, 0.5% for tUSDC and 1.25% for tWETH.");
+    expect(spreadView!.pairSpreads.map((pair) => pair.pairBps)).toEqual([100, 175]);
   });
 
   it("restricts Weathervane to one market coin and matches real buildSignedHirePlan sell caps across 8-decimal and 18-decimal assets", () => {
@@ -2251,7 +2272,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
         kind: "unconfirmed",
         hash,
         expectedFirstId: 7n,
-        operatorName: "Your operator",
+        operatorName: "Your agent",
         isKnownFarmhand: false,
         error: "Timed out waiting for receipt",
       },
@@ -2344,7 +2365,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(onToggleMatch![0]).toContain("checked");
     expect(onText).toContain("30 days · 12% loss stop · Final-day exit");
     expect(onText).toContain(
-      "Hold up to 60% tWBTC when the 50-day trend is up, and 100% tUSDC cash when it breaks. If Weathervane parks at your loss stop, it stops trading and your tWBTC stays in your vault. Sells back to tUSDC 24 hours before the plan ends.",
+      "Hold up to 60% tWBTC when the 50-day trend is up, and 100% tUSDC cash when it breaks. If your loss stop trips, Weathervane stops trading. Your tWBTC stays in your vault. Sells back to tUSDC 24 hours before the plan ends.",
     );
     expect(onText).toContain("Final day rule");
     expect(onText).toContain("24h before end");

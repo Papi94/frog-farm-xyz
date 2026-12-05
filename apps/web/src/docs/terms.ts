@@ -23,11 +23,11 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Farmhand",
     whereInApp: "Ready-made agents",
-    meaning: "A ready-made agent that Frog Farm runs inside your vault's on-chain limits.",
+    meaning: "Farmhands are ready-made, automated trading agents we run for you. They trade only inside your vault's on-chain limits.",
   },
   {
     term: "Permissions",
-    whereInApp: "Permissions, Set trading permissions",
+    whereInApp: "Hire, Set up your plan",
     meaning: "Your signed on-chain limits for an agent: token pair, route, per-trade cap, total budget, trades per window, and expiry.",
   },
   {
@@ -43,7 +43,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "The price check",
     whereInApp: "Vault, Protections tab",
-    meaning: "A vault rule that blocks any swap filling worse than Chainlink less your allowed spread. On by default for each token.",
+    meaning: "A vault rule that blocks any swap filling worse than Chainlink less your allowed spread. By default that is up to 2% below Chainlink for the pair, 1% per token. On by default for each token.",
   },
   {
     term: "Protections",
@@ -58,7 +58,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "News Gate",
     whereInApp: "Weathervane and Trench Digger",
-    meaning: "Off-chain pause on new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
+    meaning: "Off-chain pause on new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack. Never forces a trade.",
   },
   {
     term: "Keep the same total",
@@ -67,7 +67,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   },
   {
     term: "Revoke permissions",
-    whereInApp: "Permissions, Revoke permissions",
+    whereInApp: "Hire, Stop permissions",
     meaning: "Permanently cancel an agent's active permissions on-chain so no further trades can run.",
   },
   {

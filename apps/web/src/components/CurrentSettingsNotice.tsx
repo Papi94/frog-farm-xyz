@@ -53,11 +53,13 @@ export function CurrentSettingsNotice({
     );
   }
 
+  // On the hire form the verified settings sit in Read the fine print, so the form itself stays free of rulebook codes.
+  if (context === "hire") return null;
+
   return (
     <Notice kind="info">
       <strong>Current on-chain strategy settings:</strong> {state.farmhandName} ·{" "}
-      <span className="mono">{state.rulebook}</span>
-      {context === "hire" ? ". Signing a new hire records updated settings on-chain." : "."}
+      <span className="mono">{state.rulebook}</span>.
     </Notice>
   );
 }

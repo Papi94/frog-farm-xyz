@@ -21,7 +21,7 @@ export function Landing() {
         <nav className="public-nav" aria-label="Main navigation">
           <Link href="/agents">Agents</Link>
           <Link href="/agents/templates">Templates</Link>
-          <Link href="/farmhands">Ready-made agents</Link>
+          <Link href="/farmhands">Farmhands</Link>
           <Link className="btn btn-secondary" href="/connect">Connect wallet</Link>
         </nav>
       </header>
@@ -34,7 +34,7 @@ export function Landing() {
                 <span>Keep your vault.</span>
               </h1>
               <p className="hero-subhead">Your money stays in your vault. Your agent gets limited, revocable permissions enforced on-chain.</p>
-              <p>Connect OpenCode, Claude Code, or your own custom runner on testnet, or try a ready-made agent.</p>
+              <p>Connect OpenCode, Claude Code, or your own custom runner on testnet, or hire a Farmhand.</p>
               <div className="actions">
                 <Link className="btn btn-primary" href="/agents/pair">
                   Connect your agent on testnet <Icon name="arrow" />
@@ -52,7 +52,7 @@ export function Landing() {
           <div className="home-panel">
             <TrustStrip compact />
             <section className="home-crew" id="crew" aria-labelledby="crew-title">
-              <h2 id="crew-title">Your own agent, or ready-made examples.</h2>
+              <h2 id="crew-title">Your own agent, or a Farmhand.</h2>
               <ul className="home-crew-list">
                 <li>
                   <Link className="home-crew-link" href="/agents/templates">
@@ -64,14 +64,14 @@ export function Landing() {
                 <li>
                   <Link className="home-crew-link" href="/farmhands?farmhand=weathervane">
                     <SpotArt asset={art.weathervane} className="home-crew-portrait" />
-                    <span><strong>Weathervane</strong><small>Ready-made agent · 50-day trend</small></span>
+                    <span><strong>Weathervane</strong><small>Farmhand · 50-day trend</small></span>
                     <Icon name="arrow" className="home-crew-arrow" />
                   </Link>
                 </li>
                 <li>
                   <Link className="home-crew-link" href="/farmhands?farmhand=trench-digger">
                     <SpotArt asset={art.trenchDigger} className="home-crew-portrait" />
-                    <span><strong>Trench Digger</strong><small>Ready-made agent · Dip buyer</small></span>
+                    <span><strong>Trench Digger</strong><small>Farmhand · Dip buyer</small></span>
                     <Icon name="arrow" className="home-crew-arrow" />
                   </Link>
                 </li>
@@ -95,7 +95,7 @@ export function Landing() {
             <article className="how-step">
               <span className="home-step-icon"><Icon name="book" /></span>
               <h3>Watch it trade with signed reports</h3>
-              <p>Every check-in report is signed and verified in your browser alongside on-chain swaps.</p>
+              <p>Every report is signed. Your browser checks the signature.</p>
             </article>
             <article className="how-step">
               <span className="home-step-icon"><Icon name="lock" /></span>

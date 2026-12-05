@@ -95,7 +95,7 @@ export function SettingsScreen() {
               </p>
             )}
             <p className="small muted">
-              Browser notification permission is requested only when you turn this switch on. Alerts fire only for factory-verified vaults owned by your connected wallet after on-chain receipt verification.
+              Your browser asks for permission only when you turn this on. Alerts only for your own vaults, after the trade is confirmed.
             </p>
             <p className="small muted">Your system&apos;s reduced-motion preference is also respected.</p>
           </div>
@@ -135,7 +135,7 @@ export function SettingsScreen() {
 }
 
 function ChainCard({ config, active, onSwitch }: { config: ChainConfig; active: boolean; onSwitch: () => void }) {
-  const addr = (a: string | undefined | null): ReactNode => (a ? <AddressText config={config} address={a} /> : "Not deployed yet");
+  const addr = (a: string | undefined | null): ReactNode => (a ? <AddressText config={config} address={a} /> : "Not deployed");
   return (
     <section className="vault-ledger ledger-form">
       <header className="vault-ledger-rail">
@@ -149,20 +149,27 @@ function ChainCard({ config, active, onSwitch }: { config: ChainConfig; active: 
         <Kv
           rows={[
             ["Chain ID", String(config.id)],
-            ["Public read RPC", <span key="r" className="mono break">{config.rpcUrl}</span>],
             ["Factory", addr(config.factory)],
-            ["Factory deploy block", config.factoryDeployBlock?.toString() ?? "Not set"],
-            ["Sequencer uptime feed", addr(config.sequencerUptimeFeed)],
+            ["Sequencer uptime feed", config.testnet && !config.sequencerUptimeFeed ? "Not used on testnet" : addr(config.sequencerUptimeFeed)],
             ["Adapters", config.adapters.length ? config.adapters.map((a) => a.label).join(", ") : "None configured"],
             ["Tokens", config.tokens.length ? config.tokens.map((t) => t.symbol).join(", ") : "None configured"],
             ["Native fee token", config.nativeSymbol],
-            ["Log scan", `${config.logChunkBlocks} blocks per request`],
-            ["Vault search", `Up to ${config.factoryScanLimits.discoveryChunks} log requests back from the newest block`],
-            ["Origin check", `Up to ${config.factoryScanLimits.originChunks} log requests back from the newest block`],
-            ["Scan request limit", `${config.factoryScanLimits.rpcRequests} requests per factory scan, retries included`],
           ]}
         />
-        {!active && (
+        <details className="read-permit-details">
+          <summary>Technical details</summary>
+          <Kv
+            rows={[
+              ["Public read RPC", <span key="r" className="mono break">{config.rpcUrl}</span>],
+              ["Factory deploy block", config.factoryDeployBlock?.toString() ?? "Not set"],
+              ["Log scan", `${config.logChunkBlocks} blocks per request`],
+              ["Vault search", `Up to ${config.factoryScanLimits.discoveryChunks} log requests back from the newest block`],
+              ["Origin check", `Up to ${config.factoryScanLimits.originChunks} log requests back from the newest block`],
+              ["Scan request limit", `${config.factoryScanLimits.rpcRequests} requests per factory scan, retries included`],
+            ]}
+          />
+        </details>
+        {!active && config.factory && (
           <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onSwitch}>
             Use {config.name}
           </button>

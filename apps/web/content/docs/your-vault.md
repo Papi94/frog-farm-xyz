@@ -16,7 +16,7 @@ When you click **Create vault**, Frog Farm deploys a dedicated smart contract ow
 Your tokens sit in your own vault contract. They are never pooled with other users or sent to a hosted account.
 
 :::callout rule | Only your wallet can withdraw
-No agent, operator, or backend service can withdraw. Every approved swap returns its output tokens directly to your vault.
+No agent or backend service can withdraw. Every approved swap returns its output tokens directly to your vault.
 :::
 
 ## What you can do as the owner
@@ -26,9 +26,9 @@ No agent, operator, or backend service can withdraw. Every approved swap returns
 | **Create vault** | Create vault | Your owner wallet |
 | **Deposit** | Vault, Balances tab | Your owner wallet |
 | **Set protections** | Vault, Protections tab | Your owner wallet |
-| **Set trading permissions** | Permissions, or a pairing link from your agent | Your owner wallet |
+| **Set trading permissions** | Hire, or a pairing link from your agent | Your owner wallet |
 | **Approve agent requests** | Agent requests | Your owner wallet |
-| **Revoke permissions** | Permissions, Revoke permissions | Your owner wallet |
+| **Revoke permissions** | Hire, Stop permissions, or the Vault Permissions tab | Your owner wallet |
 | **Withdraw funds** | Owner controls, Withdraw | Your owner wallet |
 | **Owner-only transactions** | Withdraw, advanced owner calls | Your owner wallet |
 
@@ -42,7 +42,7 @@ No agent, operator, or backend service can withdraw. Every approved swap returns
 
 The **Protections** tab shows the price checks on every swap. You can choose how strict the Chainlink price check is and, on testnets, turn it on or off for each token. The tab lists five rules that are always on and cannot be edited:
 
-- Your agent can only make the price limit stricter, never looser. It can ask for more than your vault's price floor, never less.
+- Your agent can only make the price limit stricter, never looser. It can ask for a higher minimum output than your vault's price check, never a lower one.
 - Trade proceeds always return to your vault.
 - Only routes you approved.
 - Only you can withdraw.
@@ -55,6 +55,18 @@ Read [Protections and the price check](/docs/safety-and-price-check) for the det
 Your vault supports custom owner-only calls from your wallet for advanced recovery or token actions.
 
 Agents never hold owner keys and can never call owner execution. An agent can only send a request, and nothing changes until you review it and sign with your own wallet.
+
+## For developers
+
+Each user gets their own `FrogVault` contract from `FrogVaultFactory`. An agent acts only through a grant that the owner creates with `grant`.
+
+A grant names one operator address, one adapter and one directed token pair, `tokenIn` to `tokenOut`. It also holds an allowlist of route hashes, a per-trade cap `maxAmountPerTrade`, a lifetime budget `totalBudget`, a fixed-window rate limit of `maxExecutionsPerWindow` per `windowSeconds`, and an `expiry`.
+
+`execute` checks all of it on every call. It reverts if the caller is not the operator, the grant is revoked or expired, the adapter is disabled, the amount is over the cap or the budget, the window is full, or the route hash is not allowed.
+
+It then sets the minimum output to the larger of the operator's `minAmountOut` and a Chainlink floor. The floor is the oracle value less the sum of both tokens' `maxSpreadBps`. Where the price check is off for a token, which only testnets allow, the operator must pass a nonzero `minAmountOut`. The vault measures its own balances before and after the swap and reverts if less than the minimum arrives.
+
+Source: `contracts/src/FrogVault.sol`.
 
 ## Live networks
 
