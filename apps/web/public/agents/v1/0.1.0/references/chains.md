@@ -1,13 +1,14 @@
 # Chains
 
 The signed `manifest.json` is the source of truth; this page explains it. If anything here differs from the
-verified manifest, the manifest wins and you tell the user. Every contract the manifest pins on Hedera testnet has
-a successful creation transaction in Frog Farm's deploy records, listed beside it as `deployTx` and `record`.
+verified manifest, the manifest wins and you tell the user. Every contract the manifest pins on Hedera testnet and
+Base Sepolia has a successful creation transaction in Frog Farm's deploy records, listed beside it as `deployTx` and
+`record`.
 
 | Chain | ID | Status | Use it for |
 |---|---|---|---|
 | Hedera testnet | 296 | live | Pairing, practice, live trades, check-ins |
-| Base Sepolia | 84532 | live, limited | Pairing and simulation. Test pool prices sit below the Chainlink floor, so trades usually hold |
+| Base Sepolia | 84532 | live | Pairing, practice, live trades. No check-in intake yet |
 | Base | 8453 | not deployed | Nothing. `frogfarm-agent` refuses it |
 | Hedera | 295 | not deployed | Nothing. `frogfarm-agent` refuses it |
 
@@ -50,7 +51,28 @@ OracleSwapAdapter fills at the Chainlink price less a 50 bps spread, from its ow
 
 ## Base Sepolia, 84532
 
-Vault factory `0x725ac6355fa3d7d0a722f2b32021916a16837b16`, UniswapV3Adapter
-`0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1` with `tokenIn ‖ fee ‖ tokenOut` routes, EIP-1559 fees, execute gas
-limit 600,000. The public test pools are mispriced against Chainlink, so the vault's price floor blocks most buys.
-That is the price check working. Do not try to get around it.
+| Item | Value |
+|---|---|
+| RPC | `https://sepolia.base.org` |
+| Read API | `https://indexer-base.frogfarm.xyz` |
+| Check-in intake | None yet. Live delivery from `authorize_reporter` and `submit_report` fails with `ingest-not-configured`. Pairing and request links still work |
+| Explorer | `https://sepolia.basescan.org` |
+| Vault factory | `0x725ac6355fa3d7d0a722f2b32021916a16837b16` |
+| Adapter, Tier 0 | UniswapV3Adapter `0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1` |
+| Pool | Frog Farm's own tUSDC/tWBTC Uniswap v3 pool `0x4561155fb461e7556006aa4172ec57a90cbb2321`, 0.05% fee |
+| House operator | `0x8959ece1cc5b6b330598141d82258e96c45fd05b`, run by Frog Farm; never pair as this address |
+| Fees | EIP-1559; execute gas limit 600,000 |
+
+Tokens, plain ERC20 demo tokens with Chainlink USD feeds, 100 bps maximum spread and 90,000 s maximum feed age:
+
+| Token | Address | Decimals | Feed |
+|---|---|---|---|
+| tUSDC | `0x3d69fdcfe14ba14b977efacd3472aabac75272c4` | 6 | `0xd30e2101a97dcbaebcbc04f14c3f624e67a35165` |
+| tWBTC | `0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5` | 8 | `0x0fb99723aee6f420bead13e6bbb79b7e6f034298` |
+
+The public Base Sepolia pools do not track Chainlink, so these demo tokens trade through Frog Farm's own pool,
+initialized at the Chainlink price with full-range liquidity. Routes are `tokenIn ‖ fee ‖ tokenOut` Uniswap v3 paths,
+quoted with QuoterV2 `0xc5290058841028f1614f3a6f0f5816cad0df5e27`. Testnets have no arbitrageurs, so a keeper run by
+Frog Farm moves the pool back toward the Chainlink price every minute, in steps of at most 0.4 percent. Between those
+steps the pool can sit below the vault's price floor, and then the vault blocks the buy. That is the price check
+working. Hold, and do not try to get around it.

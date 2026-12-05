@@ -114,7 +114,7 @@ The server speaks MCP over stdio. Flags:
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--chain` | `296` | `296` Hedera testnet, or `84532` Base Sepolia, limited. Mainnet IDs exit with an error. |
+| `--chain` | `296` | `296` Hedera testnet, or `84532` Base Sepolia. Mainnet IDs exit with an error. |
 | `--vault` | required | The vault this server works on. Tool arguments cannot change it. |
 | `--practice` | on | Dry-runs every tool that would change state. |
 | `--live` | off | Sends real transactions. Replaces `--practice`; passing both is an error. |

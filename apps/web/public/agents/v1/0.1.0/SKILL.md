@@ -1,7 +1,7 @@
 ---
 name: frogfarm-agent
 description: Run the user's own trading agent on a Frog Farm vault inside permissions the vault owner signs on chain. Builds the frogfarm-agent binary from a pinned commit, registers it as a local stdio MCP server, and uses its tools to pair, check, trade, report and request changes, with the frogfarm-agent CLI as a fallback. Use when the user asks to set up, pair, run, check on, or stop their own agent for a Frog Farm vault.
-compatibility: Needs a shell with git, Go, jq and ssh-keygen. Testnet only in 0.1.0, live on Hedera testnet 296 and limited on Base Sepolia 84532.
+compatibility: Needs a shell with git, Go, jq and ssh-keygen. Testnet only in 0.1.0, live on Hedera testnet 296 and Base Sepolia 84532.
 metadata:
   version: "0.1.0"
   manifest: "/agents/v1/manifest.json"
