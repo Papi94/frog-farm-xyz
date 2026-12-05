@@ -22,8 +22,8 @@ import (
 // Transfer logs and Withdrawn events reach the store in two ways: in chain batches, which say which tokens they cover
 // (ChainBatch.CoversTokens and CoversWithdrawn), and in transfer backfill records for ranges indexed before a token
 // was tracked (or before this code existed). Coverage records, per token and for Withdrawn, the first block not yet
-// covered, contiguously from the start block; a summary of a vault whose tokens are not covered up to the cursor is
-// marked partial with history-incomplete. Facts are deduplicated by (block, log index), so a backfill may overlap.
+// covered, contiguously from the first vault's creation block (moneyBase); a summary of a vault whose tokens are not
+// covered up to the cursor is marked partial with history-incomplete. Facts are deduplicated by (block, log index), so a backfill may overlap.
 //
 // Two more records cache chain reads that are not logs: tokenMeta (a token's symbol and decimals, read once) and
 // round (Chainlink rounds of a feed, walked once by follow.RoundWalker).
@@ -122,14 +122,28 @@ func (m *moneyState) init() {
 	}
 }
 
+// moneyBase is where the coverage of a key without any starts: the creation block of the first vault, or the start
+// block before any vault exists. applyMoneyLog drops every log below its vault's creation block, so the blocks below
+// the first vault hold no money facts and need no backfill. Vaults are added in chain order, so the first one in
+// vaultOrder was created first, and its block never changes once it exists; a replay sees the same base at every
+// record as live indexing did.
+func (st *state) moneyBase() uint64 {
+	base := st.money.start
+	if len(st.vaultOrder) > 0 {
+		base = max(base, st.vaults[st.vaultOrder[0]].CreatedBlock)
+	}
+	return base
+}
+
 // cover extends coverage by a range [from, to] that includes tokens' transfers and, with withdrawn, Withdrawn events.
 // Coverage grows only contiguously: a range that starts after the first uncovered block leaves it unchanged.
 func (st *state) cover(from, to uint64, tokens []common.Address, withdrawn bool) {
 	m := &st.money
 	m.init()
+	base := st.moneyBase()
 	extend := func(next uint64, has bool) (uint64, bool) {
 		if !has {
-			next = m.start
+			next = base
 		}
 		if next >= from && next <= to {
 			return to + 1, true
@@ -415,7 +429,7 @@ func (s *Store) TokenMeta(token common.Address) (TokenMeta, bool) {
 }
 
 // Coverage returns the first block not yet covered for a token's transfers, or for the Withdrawn events with the
-// zero address. Without coverage it returns the start block.
+// zero address. Without coverage it returns the first vault's creation block (the start block before any vault).
 func (s *Store) Coverage(token common.Address) uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -428,12 +442,12 @@ func (s *Store) coverageLocked(token common.Address) uint64 {
 		if m.hasWithdrawn {
 			return m.withdrawnNext
 		}
-		return s.meta.StartBlock
+		return s.st.moneyBase()
 	}
 	if n, ok := m.next[token]; ok {
 		return n
 	}
-	return s.meta.StartBlock
+	return s.st.moneyBase()
 }
 
 // TrackedTokens returns every token named in a vault's TokenSet, a grant, or a Withdrawn event, in vault creation

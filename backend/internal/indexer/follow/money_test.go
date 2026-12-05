@@ -95,9 +95,11 @@ type chainFake struct {
 	known    []uint64
 	rejectOR bool
 	getLogs  int
-	calls    map[string]int
-	feeds    map[common.Address]map[string][3]*big.Int // roundId -> answer, updatedAt, id
-	latest   map[common.Address]*big.Int
+	// moneyFrom is the lowest fromBlock of any Transfer or Withdrawn query; 0 before the first.
+	moneyFrom uint64
+	calls     map[string]int
+	feeds     map[common.Address]map[string][3]*big.Int // roundId -> answer, updatedAt, id
+	latest    map[common.Address]*big.Int
 	// failRoundAt makes the getRoundData call with this number fail once with a transport error.
 	failRoundAt int
 	// failMeta makes symbol and decimals reads of these tokens fail with a transport error.
@@ -150,6 +152,10 @@ func (c *chainFake) FilterLogs(_ context.Context, q ethereum.FilterQuery) ([]typ
 	defer c.mu.Unlock()
 	c.getLogs++
 	from, to := q.FromBlock.Uint64(), q.ToBlock.Uint64()
+	if len(q.Topics) > 0 && len(q.Topics[0]) == 1 && (q.Topics[0][0] == store.TransferTopic || q.Topics[0][0] == store.WithdrawnTopic) &&
+		(c.moneyFrom == 0 || from < c.moneyFrom) {
+		c.moneyFrom = from
+	}
 	if len(q.Addresses) > 1 && to-from+1 > 1000 {
 		return nil, errors.New("Exceeded maximum block range: 1000")
 	}
@@ -813,3 +819,106 @@ func TestWithdrawnTokenIsTracked(t *testing.T) {
 }
 
 var abiUint, _ = abi.NewType("uint256", "", nil)
+
+// indexWithoutMoney indexes the fixture into a new store in dir without money (a store from before a token was
+// tracked) and reopens it.
+func indexWithoutMoney(t *testing.T, d *fixtureDoc, chain *chainFake, dir string) *store.Store {
+	t.Helper()
+	st := openFixtureStore(t, d, dir)
+	c := moneyConfig(d, chain)
+	c.Money = nil
+	f, err := follow.New(chain, st, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainAll(t, f)
+	st.Close()
+	return openFixtureStore(t, d, dir)
+}
+
+// TestBackfillStartsAtFirstVault: with the start block far below the first vault, the history of tokens tracked late
+// is read from the vault's creation block, not from the start block, and reaches the same facts as indexing with money
+// from the start.
+func TestBackfillStartsAtFirstVault(t *testing.T) {
+	d := loadFixture(t)
+	d.StartBlock -= 20_000
+	chain := newChainFake(d)
+
+	fresh := openFixtureStore(t, d, t.TempDir())
+	defer fresh.Close()
+	f, err := follow.New(chain, fresh, moneyConfig(d, chain), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainAll(t, f)
+
+	old := indexWithoutMoney(t, d, chain, t.TempDir())
+	defer old.Close()
+	v, ok := old.Vault(d.Vault)
+	if !ok || v.CreatedBlock <= d.StartBlock {
+		t.Fatalf("fixture vault created at %d, start %d", v.CreatedBlock, d.StartBlock)
+	}
+	for _, tk := range d.Tokens {
+		if got := old.Coverage(tk.Address); got != v.CreatedBlock {
+			t.Fatalf("%s: uncovered from %d, want the vault's creation block %d", tk.Symbol, got, v.CreatedBlock)
+		}
+	}
+	chain.moneyFrom = 0
+	f, err = follow.New(chain, old, moneyConfig(d, chain), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainAll(t, f)
+	if chain.moneyFrom != v.CreatedBlock {
+		t.Fatalf("money history read from block %d, want the vault's creation block %d", chain.moneyFrom, v.CreatedBlock)
+	}
+	if a, b := moneySnapshot(t, d, fresh), moneySnapshot(t, d, old); a != b {
+		t.Fatalf("backfill differs from fresh indexing\nfresh    %s\nbackfill %s", a, b)
+	}
+}
+
+// TestHeadAdvancesDuringBackfill: while a long backfill is pending, every step also follows the head, so new blocks
+// are indexed without waiting for the backfill to finish.
+func TestHeadAdvancesDuringBackfill(t *testing.T) {
+	d := loadFixture(t)
+	chain := newChainFake(d)
+	st := indexWithoutMoney(t, d, chain, t.TempDir())
+	defer st.Close()
+	c := moneyConfig(d, chain)
+	c.MaxBlockRange = 100
+	f, err := follow.New(chain, st, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := d.Tokens[0].Address
+	prev, _ := st.Cursor()
+	if st.Coverage(token) > prev.Block || prev.Block >= d.Head {
+		t.Fatalf("setup: coverage %d, cursor %d, head %d", st.Coverage(token), prev.Block, d.Head)
+	}
+	for i := 1; i <= 5; i++ {
+		before := st.Coverage(token)
+		more, err := f.Step(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur, _ := st.Cursor()
+		if cur.Block <= prev.Block {
+			t.Fatalf("step %d: the cursor stayed at %d during the backfill", i, cur.Block)
+		}
+		if after := st.Coverage(token); after <= before || after > prev.Block {
+			t.Fatalf("step %d: backfill moved from %d to %d below cursor %d", i, before, after, prev.Block)
+		}
+		if !more {
+			t.Fatalf("step %d: the pending work is not reported", i)
+		}
+		prev = cur
+	}
+	drainAll(t, f)
+	cur, _ := st.Cursor()
+	if st.Coverage(token) != cur.Block+1 {
+		t.Fatalf("coverage %d after the backfill, cursor %d", st.Coverage(token), cur.Block)
+	}
+	if in, _ := st.MoneyInput(d.Vault, store.MoneyParams{}); slices.Contains(in.ExtraPartialReasons, store.ReasonHistoryIncomplete) {
+		t.Fatalf("history still incomplete: %v", in.ExtraPartialReasons)
+	}
+}
