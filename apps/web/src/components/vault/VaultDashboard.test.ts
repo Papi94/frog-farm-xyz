@@ -1103,4 +1103,43 @@ describe("Live preview fixes L1, L2, L4, L5", () => {
     expect(countOccurrences(text, "Signed by your agent")).toBeGreaterThanOrEqual(2);
     expect(text).not.toContain("Signed by Your own agent");
   });
+
+  it("wires live tokenPricing not-priced state from VaultDashboard through PlanStory into TakeProfitBar", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const unpricedSummary: VaultSummary = {
+      ...summary,
+      plan: summary.plan
+        ? {
+            ...summary.plan,
+            assets: summary.plan.assets.map((asset) => ({
+              ...asset,
+              price: null,
+              book: asset.book ? { ...asset.book, valueE8: null, upBps: null } : null,
+            })),
+          }
+        : null,
+    };
+    const assetAddress = unpricedSummary.plan!.assets[0].asset.address.toLowerCase();
+    const assetSymbol = unpricedSummary.plan!.assets[0].asset.symbol;
+
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Test Vault",
+        nowSeconds: BigInt(unpricedSummary.asOf.time),
+        summary: { status: "ready", data: unpricedSummary, indexedBlock: unpricedSummary.asOf.block },
+        heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+        history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [] },
+        tokenPricing: new Map([[assetAddress, { kind: "not-priced" as const, reason: "no-feed" as const }]]),
+        hireHref: `/permissions?vault=${unpricedSummary.vault}`,
+      }),
+    );
+
+    const text = stripTags(html);
+    expect(text).toContain("Take-profit goal");
+    expect(text).toContain(`Not priced · ${assetSymbol}`);
+    expect(text).not.toContain("Price unavailable right now");
+  });
 });

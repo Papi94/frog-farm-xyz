@@ -47,27 +47,17 @@ describe("setup wizard", () => {
     ]);
   });
 
-  it("needs the explicit confirmation to turn the price check off, then accepts it", () => {
-    const unconfirmed = buildWizardSetup(
+  it("allows turning the price check off without double-confirmation friction", () => {
+    const off = buildWizardSetup(
       form((f) => {
         f.tokens[1].disableOracle = true;
-      }),
-      { nowSeconds: NOW },
-    );
-    expect(unconfirmed.input).toBeUndefined();
-    expect(unconfirmed.errors).toContain("NVDAc: tick the confirmation to disable the oracle check, or re-enable it.");
-
-    const confirmed = buildWizardSetup(
-      form((f) => {
-        f.tokens[1].disableOracle = true;
-        f.tokens[1].confirmDisable = true;
         f.tokens[1].feed = "";
       }),
       { nowSeconds: NOW },
     );
-    expect(confirmed.errors).toEqual([]);
-    expect(confirmed.input?.tokens[1].config).toMatchObject({ oracleCheckDisabled: true, feed: zeroAddress });
-    expect(confirmed.warnings[0]).toMatch(/NVDAc: price check off.*slippage limit/);
+    expect(off.errors).toEqual([]);
+    expect(off.input?.tokens[1].config).toMatchObject({ oracleCheckDisabled: true, feed: zeroAddress });
+    expect(off.warnings[0]).toMatch(/NVDAc: price check off.*slippage limit/);
   });
 
   it("requires a feed for an oracle-checked token without one in config", () => {

@@ -3,14 +3,20 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
 import {
+  AllowTokenReviewSummary,
   buildDepositPercentPresets,
   buildWatchAssetParams,
   DepositForm,
   requestWatchAsset,
   type DepositFormProps,
 } from "@/components/DepositForm";
-import { getChainConfig } from "@/config/chains";
+import { baseConfig, getChainConfig, hederaTestnetConfig } from "@/config/chains";
 import { buildDeposit } from "./deposit";
+import {
+  CHAINLINK_OFF_GUARDED_LINE,
+  CHAINLINK_OFF_PLAIN_MAINNET_LINE,
+  CHAINLINK_OFF_PLAIN_TESTNET_LINE,
+} from "./protections";
 import {
   buildDepositTokenOptions,
   decodeDepositCall,
@@ -417,5 +423,42 @@ describe("DepositForm component render and submit path", () => {
     expect(decodeDepositCall({ ...preview, amount: 1n })?.matchesReview).toBe(false);
     expect(decodeDepositCall({ ...preview, vault: OTHER })?.matchesReview).toBe(false);
     expect(decodeDepositCall({ ...preview, data: "0x" })).toBeUndefined();
+  });
+
+  it("renders probe-aware allow-with-price-check-off copy for guarded vs plain testnet vs plain mainnet vaults", () => {
+    const plainHedera = renderToStaticMarkup(
+      React.createElement(AllowTokenReviewSummary, {
+        symbol: "tWBTC",
+        vaultName: "Demo Barn",
+        config: hederaTestnetConfig,
+        priceCheckOff: true,
+        hasGuardedAdapter: false,
+      }),
+    );
+    expect(plainHedera).toContain(CHAINLINK_OFF_PLAIN_TESTNET_LINE.replace("'", "&#x27;"));
+    expect(plainHedera).not.toContain(CHAINLINK_OFF_GUARDED_LINE);
+
+    const plainMainnet = renderToStaticMarkup(
+      React.createElement(AllowTokenReviewSummary, {
+        symbol: "AAPLc",
+        vaultName: "Mainnet Barn",
+        config: baseConfig,
+        priceCheckOff: true,
+        hasGuardedAdapter: false,
+      }),
+    );
+    expect(plainMainnet).toContain(CHAINLINK_OFF_PLAIN_MAINNET_LINE.replace("'", "&#x27;"));
+    expect(plainMainnet).not.toContain(CHAINLINK_OFF_GUARDED_LINE);
+
+    const guardedBase = renderToStaticMarkup(
+      React.createElement(AllowTokenReviewSummary, {
+        symbol: "AAPLc",
+        vaultName: "Mainnet Barn",
+        config: baseConfig,
+        priceCheckOff: true,
+        hasGuardedAdapter: true,
+      }),
+    );
+    expect(guardedBase).toContain(CHAINLINK_OFF_GUARDED_LINE);
   });
 });

@@ -216,6 +216,9 @@ function ActivityRow({
         verifiedPayload && verifiedPayload.reasons.length > 0
           ? renderCatalogReason(verifiedPayload.reasons[0], verifiedPayload.strategy.name)
           : null;
+      const verifiedNotes = verifiedPayload
+        ? verifiedPayload.reasons.slice(1).map((reason) => renderCatalogReason(reason, verifiedPayload.strategy.name))
+        : [];
       const countText = item.count === "1" ? "1 check" : `${item.count} checks`;
       const rangeText =
         item.from === item.to
@@ -239,6 +242,11 @@ function ActivityRow({
             <span className="small muted mono">{rangeText}</span>
           </div>
           <p className="vault-feed-headline">{verifiedReason ?? fallbackHeadline}</p>
+          {verifiedNotes.map((note, idx) => (
+            <p key={`check-note-${idx}`} className="small muted">
+              {note}
+            </p>
+          ))}
           <div className="vault-feed-meta">
             {priorPlan?.isPriorPlan && <span className="badge">Previous plan</span>}
             {!isPriorUnverified && (
@@ -279,6 +287,9 @@ function ActivityRow({
         verifiedPayload && verifiedPayload.reasons.length > 0
           ? renderCatalogReason(verifiedPayload.reasons[0], verifiedPayload.strategy.name)
           : null;
+      const decisionNotes = verifiedPayload
+        ? verifiedPayload.reasons.slice(1).map((reason) => renderCatalogReason(reason, verifiedPayload.strategy.name))
+        : [];
       const fallbackProof = checkedRecords[0]?.result ?? null;
       const isPriorUnverifiedTrade = Boolean(priorPlan?.isPriorPlan && !verifiedDecision);
 
@@ -293,6 +304,11 @@ function ActivityRow({
           </div>
           <p className="vault-feed-headline">{headline}</p>
           {decisionLine && <p className="small muted">{decisionLine}</p>}
+          {decisionNotes.map((note, idx) => (
+            <p key={`decision-note-${idx}`} className="small muted">
+              {note}
+            </p>
+          ))}
           <p className="small muted mono">
             Floor {floor} · Block {item.block} · Tx{" "}
             <TxLink config={config} txHash={item.txHash} />

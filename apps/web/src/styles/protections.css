@@ -1,0 +1,498 @@
+/* ============================================================================
+   Vault Protections Panel (.ff-prot-*)
+   Built strictly from existing Frog Farm design tokens in base.css,
+   components.css, primitives.css, and game.css. Zero hardcoded colors.
+   ============================================================================ */
+
+.ff-prot {
+  display: grid;
+  gap: var(--pf-space-5);
+  min-width: 0;
+}
+
+.ff-prot-section-note {
+  margin: 0 0 var(--pf-space-4);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--ff-sage-ink);
+}
+
+/* --- Preset Selector Grid (Strict / Standard / Relaxed / Custom) --- */
+
+.ff-prot-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--pf-space-3);
+}
+
+.ff-prot-preset {
+  display: grid;
+  align-content: start;
+  gap: var(--pf-space-2);
+  padding: var(--pf-space-4);
+  text-align: left;
+  border: 2px solid var(--ff-linen-deep);
+  border-radius: 14px;
+  background: var(--ff-linen);
+  color: var(--ff-ink);
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+
+.ff-prot-preset:hover {
+  border-color: var(--ff-pine);
+  background: var(--surface);
+  transform: translateY(-1px);
+}
+
+.ff-prot-preset.is-selected {
+  border-color: var(--ff-ink);
+  background: var(--surface);
+  box-shadow: 0 4px 0 var(--ff-ink);
+}
+
+.ff-prot-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.ff-prot-preset-title {
+  font-family: var(--display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+.ff-prot-preset-tagline {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--ff-sage-ink);
+}
+
+.ff-prot-preset-specs {
+  margin: 0;
+  padding: var(--pf-space-2) 0 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--ff-linen-deep);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-prot-preset-specs li {
+  margin: 0;
+}
+
+/* --- Plain Switch Toggle (Per-token Chainlink & Pool safety checks) --- */
+
+.ff-prot-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pf-space-2);
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 999px;
+  background: var(--ff-parchment);
+  color: var(--ff-ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ff-prot-switch:hover {
+  border-color: var(--ff-ink);
+}
+
+.ff-prot-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--ff-linen-deep);
+  transition: background 140ms ease;
+  flex-shrink: 0;
+}
+
+.ff-prot-switch[aria-checked="true"] .ff-prot-switch-track {
+  background: var(--ff-moss);
+}
+
+.ff-prot-switch-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--surface);
+  transition: transform 140ms ease;
+}
+
+.ff-prot-switch[aria-checked="true"] .ff-prot-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* --- Per-Token Chainlink Price Check Rows --- */
+
+.ff-prot-token-list {
+  display: grid;
+  gap: var(--pf-space-3);
+}
+
+.ff-prot-token-row {
+  display: grid;
+  gap: var(--pf-space-3);
+  padding: var(--pf-space-4);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 14px;
+  background: var(--ff-parchment);
+  min-width: 0;
+}
+
+.ff-prot-token-row.is-off {
+  background: var(--surface);
+}
+
+.ff-prot-token-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2) var(--pf-space-3);
+}
+
+.ff-prot-token-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2);
+  min-width: 0;
+}
+
+.ff-prot-token-name {
+  font-size: 0.84rem;
+  color: var(--ff-sage-ink);
+}
+
+.ff-prot-rules-summary {
+  display: grid;
+  gap: var(--pf-space-1);
+  padding: var(--pf-space-3);
+  border: 1px solid var(--ff-linen-deep);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.ff-prot-rule-line {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--ff-ink);
+}
+
+.ff-prot-rule-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ff-sage-ink);
+}
+
+.ff-prot-feed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-1) var(--pf-space-3);
+  padding-top: var(--pf-space-2);
+  margin-top: var(--pf-space-1);
+  border-top: 1px solid var(--ff-linen-deep);
+  font-size: 0.82rem;
+  color: var(--ff-sage-ink);
+}
+
+.ff-prot-token-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pf-space-3);
+  align-items: start;
+}
+
+.ff-prot-off-line {
+  margin: 0;
+  padding: var(--pf-space-3);
+  border: 1px dashed var(--ff-linen-deep);
+  border-radius: 10px;
+  background: var(--ff-linen);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ff-ink);
+}
+
+.ff-prot-sequencer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2) var(--pf-space-3);
+  margin-bottom: var(--pf-space-4);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border: 1.5px solid var(--ff-pine);
+  border-radius: 12px;
+  background: var(--ff-linen);
+}
+
+.ff-prot-sequencer-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--pf-space-2);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+/* --- Max Slippage & Pool Safety (Guarded Uniswap vs Coming) --- */
+
+.ff-prot-slippage-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(220px, 0.7fr);
+  gap: var(--pf-space-4);
+  align-items: start;
+  padding: var(--pf-space-4);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 14px;
+  background: var(--ff-parchment);
+  margin-bottom: var(--pf-space-4);
+}
+
+.ff-prot-slippage-copy {
+  display: grid;
+  gap: var(--pf-space-2);
+}
+
+.ff-prot-slippage-copy h3 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+.ff-prot-slippage-copy p {
+  margin: 0;
+}
+
+.ff-prot-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+  margin-top: var(--pf-space-1);
+}
+
+.ff-prot-chip {
+  min-height: 36px;
+  padding: 5px 11px;
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ff-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-prot-chip:hover {
+  border-color: var(--ff-ink);
+}
+
+.ff-prot-chip.is-active {
+  border-color: var(--ff-ink);
+  background: var(--ff-gold);
+}
+
+.ff-prot-guard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pf-space-3);
+}
+
+.ff-prot-guard-card {
+  display: grid;
+  align-content: start;
+  gap: var(--pf-space-3);
+  padding: var(--pf-space-4);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.ff-prot-guard-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.ff-prot-coming-box {
+  display: grid;
+  gap: var(--pf-space-3);
+  padding: var(--pf-space-4);
+  border: 1.5px dashed var(--ff-linen-deep);
+  border-radius: 14px;
+  background: var(--ff-parchment);
+}
+
+.ff-prot-coming-box p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--ff-ink);
+}
+
+.ff-prot-coming-box .ff-prot-rule-sub {
+  color: var(--ff-sage-ink);
+}
+
+/* --- Always-On Invariants List --- */
+
+.ff-prot-invariants {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pf-space-2) var(--pf-space-4);
+}
+
+.ff-prot-invariants li {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pf-space-2);
+  padding: var(--pf-space-3);
+  border: 1px solid var(--ff-linen-deep);
+  border-radius: 10px;
+  background: var(--ff-parchment);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ff-ink);
+}
+
+.ff-prot-invariants li:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.ff-prot-invariants .icon {
+  margin-top: 2px;
+  color: var(--ff-pine);
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+/* --- Review & Sign Bar --- */
+
+.ff-prot-review {
+  display: grid;
+  gap: var(--pf-space-4);
+}
+
+.ff-prot-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-3);
+}
+
+.ff-prot-unit-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.ff-prot-unit-input input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 44px;
+  background: transparent;
+}
+
+.ff-prot-unit-input input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus {
+  outline: none;
+}
+
+.ff-prot-unit-input:focus-within {
+  outline: 3px solid var(--ff-pond);
+  outline-offset: 2px;
+}
+
+.ff-prot-unit-suffix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+  background: var(--ff-parchment);
+  border-left: 1px solid var(--ff-linen-deep);
+}
+
+/* --- Responsive Breakpoints (Tablet & 390px Mobile) --- */
+
+@media (max-width: 980px) {
+  .ff-prot-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ff-prot-slippage-hero,
+  .ff-prot-guard-grid,
+  .ff-prot-invariants {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .ff-prot-presets,
+  .ff-prot-token-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .ff-prot-token-row,
+  .ff-prot-slippage-hero,
+  .ff-prot-guard-card,
+  .ff-prot-coming-box {
+    padding: var(--pf-space-3);
+  }
+
+  .ff-prot-review-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ff-prot-review-actions .game-btn,
+  .ff-prot-review-actions .btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-prot-preset,
+  .ff-prot-switch-track,
+  .ff-prot-switch-thumb {
+    transition: none !important;
+    transform: none;
+  }
+}

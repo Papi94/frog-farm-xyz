@@ -33,6 +33,7 @@ import {
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
+  formatBpsPercent,
   normalizeDecimalAmount,
   splitHireBasketByTarget,
   summarizeHireTotals,
@@ -50,12 +51,14 @@ import {
 import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
+import { parsePercentToBps } from "@/lib/protections";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
 import type { TxState } from "@/lib/tx";
 import { ByoBadge } from "./byo/ByoBadge";
 import { ByoPanel } from "./byo/ByoPanel";
 import { CurrentSettingsNotice } from "./CurrentSettingsNotice";
+import { vaultHref } from "./FarmContext";
 import { Icon } from "./icons";
 import { PermitStamp } from "./PermitStamp";
 import {
@@ -174,6 +177,10 @@ export interface HireWorkspaceProps {
     onRetry: () => void;
   };
   hasOtherVault?: boolean;
+  /** True when the vault uses a GuardedUniswapV3Adapter that enforces its own per-vault slippage limit on-chain. */
+  hasGuardedAdapter?: boolean;
+  /** The guarded adapter's per-vault slippage limit in basis points, when active and known. */
+  guardedAdapterSlippageBps?: number;
   /** Review, simulation, and signing callbacks wired to the live vault multicall. */
   review: HireReviewSnapshot | null;
   reviewing: boolean;
@@ -642,6 +649,17 @@ export function applyBasketCoinToggle(
   return { ...prev, basket: split };
 }
 
+/** Parses the optional slippage % text without ever producing NaN in the hire draft. */
+export function parseSlippagePercentInput(
+  raw: string,
+): { kind: "empty" } | { kind: "valid"; bps: number } | { kind: "invalid" } {
+  const trimmed = raw.trim().replace(/%$/, "").trim();
+  if (trimmed === "") return { kind: "empty" };
+  const bps = parsePercentToBps(trimmed);
+  if (bps === undefined) return { kind: "invalid" };
+  return { kind: "valid", bps };
+}
+
 /**
  * Goal-first Hire Workspace:
  * Leads with "What happens to my money", plain questions ("How much should X manage?", "How careful?",
@@ -712,6 +730,8 @@ export function HireWorkspace({
   activeHostedFarmhand,
   hostedGrantsHold,
   hasOtherVault = false,
+  hasGuardedAdapter = false,
+  guardedAdapterSlippageBps,
   review,
   reviewing,
   reviewError,
@@ -740,6 +760,22 @@ export function HireWorkspace({
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
+  const [slippageDraftInput, setSlippageDraftInput] = useState<{
+    raw: string;
+    bps: number | undefined;
+    invalid: boolean;
+  } | null>(null);
+  const slippageInputInvalid = Boolean(
+    slippageDraftInput &&
+      slippageDraftInput.invalid &&
+      Object.is(slippageDraftInput.bps, draft.maxSlippageBps),
+  );
+  const slippageInputValue =
+    slippageDraftInput && Object.is(slippageDraftInput.bps, draft.maxSlippageBps)
+      ? slippageDraftInput.raw
+      : draft.maxSlippageBps === undefined || !Number.isFinite(draft.maxSlippageBps)
+        ? ""
+        : String(Number((draft.maxSlippageBps / 100).toFixed(2)));
 
   const registry = useMemo(() => getHireRegistry(config), [config]);
   const rosterById = useMemo(
@@ -812,8 +848,9 @@ export function HireWorkspace({
         state,
         basket: draft.basket,
         routeChecks: review?.routeChecks,
+        maxSlippageBps: draft.maxSlippageBps,
       }),
-    [config, state, draft.basket, review?.routeChecks],
+    [config, state, draft.basket, review?.routeChecks, draft.maxSlippageBps],
   );
   const checkByAddr = useMemo(
     () => new Map(assetChecks.map((check) => [check.address.toLowerCase(), check])),
@@ -1096,8 +1133,16 @@ export function HireWorkspace({
   const blockedByExistingHosted = Boolean(
     activeHostedFarmhand && targetsHostedOperator && (!isHostedBasket || replaceUnavailable),
   );
+  const slippageInputError = slippageInputInvalid
+    ? "The slippage limit must be a number from 0.01% to 5% with at most 2 decimal places."
+    : issueByField("maxSlippageBps");
   const hasBlockingValidation =
-    blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable || blockedByHostedHold || blockedByExistingHosted;
+    blockingIssues.length > 0 ||
+    slippageInputInvalid ||
+    !customAddrValid ||
+    farmhandUnavailable ||
+    blockedByHostedHold ||
+    blockedByExistingHosted;
 
   const reviewDisabledReason = customTargetsHosted
     ? customOpCheck.error
@@ -1112,7 +1157,9 @@ export function HireWorkspace({
             ? `${activeStrategy.name} is coming soon on ${config.name}.`
             : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
           : hasBlockingValidation
-            ? blockingIssues[0]?.message ?? (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate operator address.")
+            ? slippageInputError ??
+              blockingIssues[0]?.message ??
+              (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate operator address.")
             : !knownOperator && draft.farmhand !== "custom"
               ? `Operator not configured for ${config.name} yet.`
               : undefined;
@@ -1692,7 +1739,12 @@ export function HireWorkspace({
                         }
                       >
                         <TokenChip symbol={token.symbol} size="sm" />
-                        {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
+                        {check && (
+                          <Status
+                            label={check.priceCheck === "off" ? "Price check off" : check.label}
+                            kind={check.priceCheck === "off" ? "neutral" : STATUS_KIND[check.status]}
+                          />
+                        )}
                         <span className="hire-seed-mark" aria-hidden="true">
                           {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
                         </span>
@@ -1701,6 +1753,18 @@ export function HireWorkspace({
                   });
                 })()}
               </div>
+
+              {assetChecks.some((check) => check.priceCheck === "off") && (
+                <div className="hire-inline-guidance" role="note" aria-label="Price check status">
+                  {assetChecks
+                    .filter((check) => check.priceCheck === "off")
+                    .map((check) => (
+                      <div key={check.address} className="hire-issue-pill">
+                        <span>{check.detail}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
 
               {draft.basket.some((row) =>
                 validationIssues.some((issue) => issue.assetAddress?.toLowerCase() === row.address.toLowerCase()),
@@ -2639,6 +2703,49 @@ export function HireWorkspace({
                     />
                     <small>Driven by How long? above · 14, 30, or 60 days.</small>
                   </label>
+                  {(draft.farmhand === "trench-digger" || draft.farmhand === "weathervane") && (
+                    <label className="field">
+                      <span>Slippage limit · % optional</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-max-slippage`, slippageInputError)}
+                        inputMode="decimal"
+                        placeholder="Default 0.5%"
+                        value={slippageInputValue}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const parsed = parseSlippagePercentInput(raw);
+                          if (parsed.kind === "empty") {
+                            setSlippageDraftInput(null);
+                            onDraftChange((prev) => ({ ...prev, maxSlippageBps: undefined }));
+                            return;
+                          }
+                          if (parsed.kind === "invalid") {
+                            setSlippageDraftInput({ raw, bps: draft.maxSlippageBps, invalid: true });
+                            return;
+                          }
+                          setSlippageDraftInput({ raw, bps: parsed.bps, invalid: false });
+                          onDraftChange((prev) => ({ ...prev, maxSlippageBps: parsed.bps }));
+                        }}
+                      />
+                      <small>Empty means 0.5%. Range 0.01% to 5%. Saved only when you set it.</small>
+                      <FieldError id={`${fieldId}-max-slippage`} message={slippageInputError} />
+                      {(slippageInputInvalid || blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix) && (
+                        <button
+                          type="button"
+                          className="hire-fix-btn"
+                          onClick={() => {
+                            const fix = blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix;
+                            setSlippageDraftInput(null);
+                            if (fix) onDraftChange(fix.apply);
+                            else onDraftChange((prev) => ({ ...prev, maxSlippageBps: undefined }));
+                          }}
+                        >
+                          {blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix?.label ??
+                            "Use the default of 0.5%"}
+                        </button>
+                      )}
+                    </label>
+                  )}
                 </div>
 
                 {draft.basket.length > 0 && (
@@ -2748,6 +2855,11 @@ export function HireWorkspace({
           <details className="permit-layer" ref={finePrintRef}>
             <summary>Read the fine print · settings JSON, hash, and calldata</summary>
             <div className="permit-layer-body stack">
+              <div className="actions">
+                <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=protections`}>
+                  View or edit vault protections →
+                </Link>
+              </div>
               <CurrentSettingsNotice
                 state={currentSettingsState}
                 retrying={retryingCurrentSettings}
@@ -2835,6 +2947,21 @@ export function HireWorkspace({
                           ] as [string, ReactNode][])
                         : []),
                       ["Combined limits", review?.limitsStatement ?? planView?.limitsStatement ?? customTotals.sentence],
+                      [
+                        "Slippage limit",
+                        (() => {
+                          const base =
+                            draft.maxSlippageBps !== undefined && Number.isInteger(draft.maxSlippageBps)
+                              ? `${formatBpsPercent(draft.maxSlippageBps)} · custom`
+                              : "0.5% · default";
+                          if (!hasGuardedAdapter) return base;
+                          const adapterLimit =
+                            guardedAdapterSlippageBps !== undefined
+                              ? ` of ${formatBpsPercent(guardedAdapterSlippageBps)}`
+                              : "";
+                          return `${base} · swaps through the guarded adapter use its vault slippage limit${adapterLimit} on-chain instead`;
+                        })(),
+                      ],
                     ]}
                   />
                   <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">
@@ -2868,7 +2995,10 @@ export function HireWorkspace({
               <summary>Advanced · spreads, feeds, and adapters</summary>
               <div className="permit-layer-body">
                 <p className="small muted">
-                  Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
+                  Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.{" "}
+                  <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=protections`}>
+                    Edit vault protections →
+                  </Link>
                 </p>
                 {advancedBody}
               </div>

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isAddress, keccak256, toBytes, type Address } from "viem";
+import { isAddress, keccak256, toBytes, zeroAddress, type Address } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
@@ -58,13 +58,14 @@ import {
   type OriginStatusView,
   type ViewStatus,
 } from "@/components/vault/VaultDashboard";
+import { VaultProtectionsPanel } from "@/components/vault/VaultProtectionsPanel";
 import { collectActivityReportRecords, verifyActivityReports } from "@/components/vault/verifyActivityReports";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
-import type { VaultState } from "@/lib/chainReads";
+import type { TokenPricing, VaultState } from "@/lib/chainReads";
 import { classifyEndedGrants, formatPlanEnded } from "@/lib/currentSettingsState";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
 import { routeUnavailableNotice } from "@/lib/farmhandRoster";
@@ -87,6 +88,7 @@ import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import { useHistory } from "@/lib/indexer/history";
 import { useVaultSummary } from "@/lib/indexer/summary";
 import { formatIssuedGrants, grantStatus, isLivePermit, parseGrantId } from "@/lib/policy";
+import { probeVaultGuardSettings } from "@/lib/protections";
 import { amountText } from "@/lib/tokens";
 import { useDeposit } from "@/lib/useDeposit";
 import type { TokenSettingInput } from "@/lib/vaultCalls";
@@ -94,6 +96,7 @@ import type { TokenSettingInput } from "@/lib/vaultCalls";
 const TABS = [
   ["overview", "Overview"],
   ["balances", "Balances"],
+  ["protections", "Protections"],
   ["permissions", "Permissions"],
   ["activity", "Activity"],
 ] as const;
@@ -133,7 +136,11 @@ export function VaultScreen() {
   const search = useSearchParams();
   const requestedTab = resolveTab(search.get("tab"));
   const [needsRpcState, setNeedsRpcState] = useState(false);
-  const loadState = requestedTab === "balances" || requestedTab === "permissions" || needsRpcState;
+  const loadState =
+    requestedTab === "balances" ||
+    requestedTab === "protections" ||
+    requestedTab === "permissions" ||
+    needsRpcState;
   const scope = useVaultScope({ loadState });
   const requestedPermit = search.getAll("permit").length === 1 ? search.get("permit") : null;
   const requestedAction = search.get("action");
@@ -484,7 +491,7 @@ function VaultBody({
 
   const selectTab = useCallback(
     (id: Tab) => {
-      if (id === "balances" || id === "permissions") onNeedRpcState();
+      if (id === "balances" || id === "protections" || id === "permissions") onNeedRpcState();
       setDirectLink(false);
       setTab(id);
     },
@@ -714,6 +721,15 @@ function VaultBody({
     [state, scope.config.tokens],
   );
 
+  const stateTokenPricing = useMemo(() => {
+    if (!state) return undefined;
+    const map = new Map<string, TokenPricing>();
+    for (const token of state.tokens) {
+      if (token.pricing) map.set(token.address.toLowerCase(), token.pricing);
+    }
+    return map.size > 0 ? map : undefined;
+  }, [state]);
+
   const expectedSettingsHash = useMemo(
     () =>
       matchingSettingsHashForPlan(
@@ -846,6 +862,7 @@ function VaultBody({
             activity={activityView}
             originStatus={originView.status}
             tokens={stateTokenMeta}
+            tokenPricing={stateTokenPricing}
             verifiedActivityReports={mergedVerifiedReports}
             onMoneyAction={originVerified ? handleMoneyAction : undefined}
             onStopOverlap={originVerified ? handleStopOverlap : undefined}
@@ -864,6 +881,7 @@ function VaultBody({
               stockRef={stockSection}
               initialDepositAmount={initialDepositAmount}
               initialDepositToken={initialDepositToken}
+              onOpenProtections={() => selectTab("protections")}
             />
           ) : scope.state.error ? (
             <ReadError
@@ -875,6 +893,20 @@ function VaultBody({
             </ReadError>
           ) : (
             <Skeleton label="Loading on-chain vault balances" />
+          ))}
+        {tab === "protections" &&
+          (state ? (
+            <VaultProtectionsPanel scope={scope} state={state} />
+          ) : scope.state.error ? (
+            <ReadError
+              title="Could not read the vault"
+              retrying={scope.state.isFetching}
+              onRetry={() => void scope.state.refetch()}
+            >
+              {errorMessage(scope.state.error)}
+            </ReadError>
+          ) : (
+            <Skeleton label="Loading vault protections" />
           ))}
         {tab === "permissions" &&
           (state ? (
@@ -946,7 +978,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
             <Status {...statusBadge} />
-            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
+            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="neutral" />}
           </div>
         </div>
 
@@ -1044,7 +1076,23 @@ function StockBarnCard({
 }) {
   const { config, account, canSign, verified, isOwner, ownerActions } = scope;
   const wagmiConfig = useConfig();
+  const client = usePublicClient({ chainId: config.id });
   const { mutate: switchChain } = useSwitchChain();
+  const adapterSignature = state.adapters
+    .map((a) => `${a.address.toLowerCase()}:${a.enabled ? "1" : "0"}`)
+    .sort()
+    .join(",");
+  const guardQuery = useQuery({
+    queryKey: ["vault-guard-settings", config.id, state.address.toLowerCase(), adapterSignature],
+    enabled: Boolean(client),
+    staleTime: 30_000,
+    retry: false,
+    queryFn: async () => {
+      if (!client) throw new Error("Network client is not ready.");
+      return probeVaultGuardSettings(client, config, state);
+    },
+  });
+  const hasGuardedAdapter = guardQuery.data?.status === "active";
   const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
   const allowToken = useCallback(
     (setting: TokenSettingInput) =>
@@ -1111,6 +1159,7 @@ function StockBarnCard({
         verified={verified}
         isOwner={isOwner}
         hasActiveFarmhand={hasActiveFarmhand}
+        hasGuardedAdapter={hasGuardedAdapter}
         tokens={depositTokens}
         walletBalancesLoading={walletBalances.isLoading}
         customAddress={customAddress}
@@ -1141,12 +1190,14 @@ function Balances({
   stockRef,
   initialDepositAmount,
   initialDepositToken,
+  onOpenProtections,
 }: {
   scope: VaultScope;
   state: VaultState;
   stockRef: React.RefObject<HTMLElement | null>;
   initialDepositAmount?: string;
   initialDepositToken?: string;
+  onOpenProtections: () => void;
 }) {
   const tx = useAdapterToggle(scope);
   return (
@@ -1193,11 +1244,15 @@ function Balances({
                 </th>
                 <td>{t.balance === undefined ? "Unavailable" : amountText(t.balance, t)}</td>
                 <td>
-                  {t.usdValue !== undefined
-                    ? formatUsd(t.usdValue)
-                    : t.balance === 0n
-                      ? "$0.00"
-                      : "No fresh price"}
+                  {t.pricing?.kind === "not-priced"
+                    ? "Not priced"
+                    : t.usdValue !== undefined
+                      ? formatUsd(t.usdValue)
+                      : t.pricing?.kind === "stale"
+                        ? "No fresh price"
+                        : t.balance === 0n
+                          ? "$0.00"
+                          : "Price unavailable"}
                 </td>
               </tr>
             ))}
@@ -1217,9 +1272,13 @@ function Balances({
             <span className="eyebrow">PRICE CHECK RULES</span>
             <h2>Allowed tokens</h2>
           </div>
-          <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
-            Adjust rules
-          </Link>
+          <button
+            type="button"
+            className="game-btn game-btn-wood game-btn-sm"
+            onClick={onOpenProtections}
+          >
+            Edit protections
+          </button>
         </div>
         <div className="table-wrap vault-whitelist-table" role="region" aria-label="Token whitelist" tabIndex={0}>
           <table>
@@ -1244,15 +1303,15 @@ function Balances({
                       {!c.allowed ? (
                         <Status label="Not whitelisted" />
                       ) : c.oracleCheckDisabled ? (
-                        <Status label="Price check off" kind="danger" />
+                        <Status label="Price check off" kind="neutral" />
                       ) : (
                         <Status label="Price check on" kind="success" />
                       )}
                     </td>
                     <td>
-                      {c.allowed && !c.oracleCheckDisabled
+                      {c.allowed && c.feed !== zeroAddress
                         ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed)
-                        : "-"}
+                        : "No feed"}
                     </td>
                     <td>{c.allowed ? formatBps(c.maxSpreadBps) : "-"}</td>
                     <td>{c.allowed ? formatDuration(c.maxStaleness) : "-"}</td>

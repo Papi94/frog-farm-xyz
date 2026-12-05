@@ -103,7 +103,7 @@
 }
 
 .field-plot-unprotected {
-  color: #8c312b;
+  color: var(--ff-sage-ink);
   font-size: .82em;
   font-weight: 700;
 }

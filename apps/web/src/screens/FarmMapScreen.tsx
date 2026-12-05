@@ -854,7 +854,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
                 <strong>{operatorSummary.label}</strong>
                 {operatorSummary.detail && <small>{operatorSummary.detail}</small>}
               </div>
-              {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
+              {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="neutral" />}
             </div>
 
             {unavailableNotice && <Notice kind="warning">{unavailableNotice}</Notice>}
@@ -986,7 +986,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
         <ChainLabel name={config.name} testnet={config.testnet} />
         <div className="read-permit-badges">
           <Status {...info} />
-          {unprotected && <Status label="Price check off" kind="danger" />}
+          {unprotected && <Status label="Price check off" kind="neutral" />}
         </div>
       </div>
       <Link className="ws-field-name" href={vaultHref("/vault", entry.vault)}>
