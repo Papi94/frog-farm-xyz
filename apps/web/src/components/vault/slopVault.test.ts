@@ -214,8 +214,9 @@ describe("overlap and permission names (V6, VP1)", () => {
 
   it("names the agent behind each permission without an address", () => {
     expect(resolvePermissionOwner(5n, "0x1", summary, formatFarmhandName)).toEqual({ name: "Trench Digger", role: "buy" });
-    expect(resolvePermissionOwner(1n, "0x1", summary, formatFarmhandName)).toEqual({ name: "Farmhand" });
-    expect(resolvePermissionOwner(9n, "0x9", null, formatFarmhandName, "0x9")).toEqual({ name: "Farmhand" });
+    // Grants of an earlier plan are named as such, not just "Farmhand".
+    expect(resolvePermissionOwner(1n, "0x1", summary, formatFarmhandName)).toEqual({ name: "Earlier Farmhand plan" });
+    expect(resolvePermissionOwner(9n, "0x9", null, formatFarmhandName, "0x9")).toEqual({ name: "Earlier Farmhand plan" });
     expect(resolvePermissionOwner(9n, "0x8", null, formatFarmhandName, "0x9")).toEqual({ name: "Agent" });
   });
 });
@@ -368,5 +369,80 @@ describe("review r1 fixes", () => {
     expect(text).toContain(`Frog Farm Report · version 1 · chainId ${reportVector.typedData.domain.chainId}`);
     expect(text).toContain("ReporterAuthorization");
     expect(text).toContain("FarmhandReport");
+  });
+});
+
+describe("vault design pass (B3, B4, B6, QA #2, #3, #7)", () => {
+  it("names which token's price is oldest and keeps one Worth today", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const oldest = summary.money.byToken[0];
+    const withOldest: VaultSummaryV1 = {
+      ...summary,
+      money: { ...summary.money, pricing: { ...summary.money.pricing, oldestPriceAt: oldest.priceUpdatedAt } },
+    };
+    const text = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: withOldest })));
+    expect(text).toContain(`${oldest.symbol} price from`);
+    expect(text).not.toContain("Oldest price");
+    expect(text.split("WORTH TODAY").length - 1).toBe(0);
+  });
+
+  it("shows a non-owner the vault view only, with no owner buttons", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const html = renderToStaticMarkup(
+      createElement(MoneyTiles, { summary, depositHref: "/vault#deposit", withdrawHref: "/withdraw", viewerIsOwner: false }),
+    );
+    const text = stripTags(html);
+    expect(text).toContain("VAULT · VIEW ONLY");
+    expect(text).toContain("Only its owner can withdraw");
+    expect(text).not.toContain("YOUR VAULT");
+    expect(text).not.toMatch(/\bDeposit\b/);
+    expect(text).not.toMatch(/\bWithdraw\b/);
+  });
+
+  it("keeps Deposit gold only on an empty vault", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const funded = renderToStaticMarkup(createElement(MoneyTiles, { summary, depositHref: "/d" }));
+    expect(funded).toContain('class="game-btn game-btn-wood game-btn-sm" href="/d"');
+    const empty: VaultSummaryV1 = {
+      ...summary,
+      money: { ...summary.money, byToken: summary.money.byToken.map((token) => ({ ...token, balanceNowRaw: "0" })) },
+    };
+    const emptyHtml = renderToStaticMarkup(createElement(MoneyTiles, { summary: empty, depositHref: "/d" }));
+    expect(emptyHtml).toContain('class="game-btn game-btn-gold game-btn-sm" href="/d"');
+  });
+
+  it("does not claim the agent is the only one when other limits are live", () => {
+    const base = loadSummary("trench-digger-take-profit");
+    const withOthers: VaultSummaryV1 = {
+      ...base,
+      overlap: {
+        plans: [
+          { planId: base.plan!.planId, kind: "hosted", farmhand: "trench-digger", settingsStatus: "verified", operator: "0x1", grants: ["7", "8"] },
+          { planId: "0xbb", kind: "hosted", farmhand: null, settingsStatus: "missing", operator: "0x1", grants: ["1", "2"] },
+        ],
+      },
+    };
+    const text = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: withOthers })));
+    expect(text).toContain("2 more active limits on this vault, from an earlier Farmhand plan.");
+    expect(text).toContain("Its limits name only tUSDC and tWBTC.");
+    expect(text).not.toContain("or trade any token except");
+  });
+
+  it("shortens hashes in Contract details with a copy control", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const html = renderToStaticMarkup(createElement(MoneyTiles, { summary }));
+    const hash = summary.plan!.settings!.hash;
+    expect(html).toContain(`aria-label="Copy ${hash}"`);
+    expect(stripTags(html)).not.toContain(hash);
+  });
+});
+
+describe("one gold action per tab (B3, B5)", () => {
+  it("keeps a running plan's withdrawal in wood and destructive actions in the game danger style", async () => {
+    const { actionButtonClass } = await import("@/components/money/MoneyActions");
+    expect(actionButtonClass("primary", "withdraw-asset", true)).toBe("game-btn game-btn-wood game-btn-sm game-btn-block");
+    expect(actionButtonClass("primary", "withdraw-asset", false)).toBe("game-btn game-btn-gold game-btn-sm game-btn-block");
+    expect(actionButtonClass("primary", "deposit", true)).toBe("game-btn game-btn-gold game-btn-sm game-btn-block");
+    expect(actionButtonClass("danger", "stop-plan", true)).toBe("game-btn game-btn-danger game-btn-sm game-btn-block");
   });
 });

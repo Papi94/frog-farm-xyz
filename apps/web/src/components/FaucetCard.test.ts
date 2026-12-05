@@ -1428,3 +1428,37 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
     expect(added).not.toMatch(/\bbox-shadow\s*:/i);
   });
 });
+
+describe("faucet loading state when disconnected (B6)", () => {
+  it("never shows the checking line without a connected wallet", () => {
+    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
+    const disconnected = stripTags(
+      renderToStaticMarkup(
+        createElement(FaucetCardView, {
+          config: baseWithFaucet,
+          account: undefined,
+          onChain: false,
+          nativeBalance: undefined,
+          loading: true,
+          txState: { status: "idle" },
+          onClaim: noop,
+        }),
+      ),
+    );
+    expect(disconnected).not.toContain("Checking test token faucet");
+    const connected = stripTags(
+      renderToStaticMarkup(
+        createElement(FaucetCardView, {
+          config: baseWithFaucet,
+          account: ACCOUNT,
+          onChain: true,
+          nativeBalance: ONE_GAS,
+          loading: true,
+          txState: { status: "idle" },
+          onClaim: noop,
+        }),
+      ),
+    );
+    expect(connected).toContain("Checking test token faucet");
+  });
+});

@@ -79,10 +79,39 @@
 @media (max-width: 640px) {
   .vault-owner-tools, .vault-detail-summary > div { width: 100%; }
   .vault-owner-tools .actions { gap: 6px; }
-  .vault-balance-table :is(th, td) { padding-inline: 7px; font-size: .8rem; }
-  .vault-balance-table thead th:first-child { width: 38%; }
+  /* Each balance row stacks: token on the left, balance over its USD estimate on the right. No clipped header. */
+  .vault-balance-table, .vault-balance-table tbody { display: block; width: 100%; }
+  .vault-balance-table thead { display: none; }
+  .vault-balance-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #dce2d0;
+  }
+  .vault-balance-table :is(th, td) { padding: 0; border-bottom: 0; font-size: .82rem; }
+  .vault-balance-table tbody th { grid-row: 1 / span 2; }
+  .vault-balance-table td:nth-child(2) { font-weight: 700; }
+  .vault-balance-table td:nth-child(3) { color: var(--muted); font-size: .78rem; }
   .vault-balance-table .pf-token { font-size: .82rem; gap: 5px; }
   .vault-balance-table .pf-token-symbol { width: 21px; height: 21px; flex: 0 0 auto; font-size: .85rem; }
+  /* Allowed tokens: one card per token, every field visible without sideways scrolling. */
+  .table-wrap.vault-whitelist-table { overflow: visible; }
+  .table-wrap.vault-whitelist-table table, .vault-whitelist-table tbody { display: block; width: 100%; min-width: 0; }
+  .vault-whitelist-table thead { display: none; }
+  .vault-whitelist-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #dce2d0;
+  }
+  .vault-whitelist-table td { padding: 0; border: 0; white-space: normal; min-width: 0; }
+  .vault-whitelist-table td:first-child { white-space: normal; }
+  .vault-whitelist-table td:nth-child(n+3) { grid-column: 1 / -1; font-size: .8rem; color: var(--muted); }
+  .vault-whitelist-table td:nth-child(n+3)::before { content: attr(data-label) " · "; font-weight: 700; color: var(--ff-ink); }
   .ws-tabs {
     display: flex;
     gap: 4px;

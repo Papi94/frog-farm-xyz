@@ -141,9 +141,13 @@ export interface VaultMoneyHeaderProps {
   payloadSessionAddress?: Address | null;
   /** Current wallet sign-in session for gating authenticated owner payloads. */
   walletSession?: WalletSessionState;
+  /** True only when the connected wallet owns this vault; otherwise the header shows the vault view only. */
+  viewerIsOwner?: boolean;
 }
 
 export interface VaultOverviewContentProps {
+  /** True only when the connected wallet owns this vault; otherwise owner money actions are hidden. */
+  viewerIsOwner?: boolean;
   config: ChainConfig;
   vaultName: string;
   nowSeconds: bigint;
@@ -244,7 +248,7 @@ function renderOriginAlert(origin?: OriginStatusView): ReactNode {
           <p>Owner actions stay off until a VaultCreated event from the configured factory is found.</p>
           <div className="actions">
             {origin.remembered && origin.onForget && (
-              <button type="button" className="btn btn-danger btn-small" onClick={origin.onForget}>
+              <button type="button" className="game-btn game-btn-danger game-btn-sm" onClick={origin.onForget}>
                 Forget this address
               </button>
             )}
@@ -279,6 +283,7 @@ export function VaultMoneyHeader({
   latestReportVault = null,
   payloadSessionAddress = null,
   walletSession,
+  viewerIsOwner = true,
 }: VaultMoneyHeaderProps) {
   const summaryV1 = useMemo(
     () => (summary.data ? toSummaryV1(summary.data) : null),
@@ -310,6 +315,7 @@ export function VaultMoneyHeader({
           depositHref={actionsDisabledByOrigin ? undefined : depositHref}
           withdrawHref={actionsDisabledByOrigin ? undefined : withdrawHref}
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
+          viewerIsOwner={viewerIsOwner}
           feeds={config.tokens.flatMap((token) =>
             token.feed
               ? [
@@ -469,6 +475,7 @@ export function VaultOverviewContent({
   walletCancelled = false,
   walletSession,
   onSignIn,
+  viewerIsOwner = true,
 }: VaultOverviewContentProps) {
   const [dismissedEndStateKey, setDismissedEndStateKey] = useState<string | null>(null);
   const [holdingNote, setHoldingNote] = useState(false);
@@ -971,7 +978,7 @@ export function VaultOverviewContent({
         </div>
       )}
 
-      {originVerified && (
+      {originVerified && viewerIsOwner && (
         <MoneyActions
           summary={summaryV1}
           allowedActions={allowedActions}

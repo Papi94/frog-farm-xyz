@@ -159,9 +159,8 @@ export function ProofPill({
       </button>
 
       {settingsVerifiedMatch && (
-        <span className="plan-settings-pill">
-          <Icon name="check" />
-          <span>Matches your signed settings</span>
+        <span className="small muted">
+          <Icon name="check" /> Matches your signed settings
         </span>
       )}
 

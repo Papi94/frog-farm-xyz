@@ -270,7 +270,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label="Checks" kind={isPriorUnverified ? "neutral" : "info"} />
-              <span className="badge">{countText}</span>
+              <span className="small muted">{countText}</span>
             </div>
             <span className="small muted mono">{rangeText}</span>
           </div>
@@ -359,7 +359,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label={isBuy ? "Buy" : "Sell"} kind={isBuy ? "success" : "info"} />
-              <span className="badge">On-chain</span>
+              <span className="small muted">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
@@ -434,9 +434,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label={badgeLabel} kind={badgeKind} />
-              <span className="badge">
-                On-chain · limits signed
-              </span>
+              <span className="small muted">On-chain · limits signed</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
@@ -490,7 +488,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label="Deposit" kind="success" />
-              <span className="badge">On-chain</span>
+              <span className="small muted">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
@@ -510,7 +508,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label="Withdrawal" kind="neutral" />
-              <span className="badge">On-chain</span>
+              <span className="small muted">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
@@ -532,7 +530,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label={invalidated ? "Cancelled" : item.partial ? "Buying stopped" : "Plan stopped"} kind="danger" />
-              <span className="badge">On-chain</span>
+              <span className="small muted">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
@@ -553,7 +551,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label="Settings updated" kind="info" />
-              <span className="badge">On-chain</span>
+              <span className="small muted">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
@@ -572,7 +570,7 @@ function ActivityRow({
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
               <Status label="Owner call" kind="neutral" />
-              <span className="badge">On-chain</span>
+              <span className="small muted">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>

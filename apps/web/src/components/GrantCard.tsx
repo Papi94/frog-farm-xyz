@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { ChainConfig } from "@/config/chains";
 import { adapterLabel } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
-import { formatDuration, formatRelative, formatUtc } from "@/lib/format";
+import { formatDuration, formatRelative, formatUtc, shortAddress } from "@/lib/format";
 import { grantPermitProtection } from "@/lib/permit";
 import { defaultFarmhandEligibility, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
@@ -100,8 +100,12 @@ export function GrantCard({
       </div>
       <GrantPermit grant={g} state={state} config={config} plainLimits={Boolean(owner)} />
       {venueNote && <p className="small muted">{venueNote}</p>}
-      <details className="read-permit-details" open={Boolean(owner)}>
-        <summary>Grant details</summary>
+      {/* Collapsed by default: the plain limits and meters above already show cap, budget, pace and end date. */}
+      <details className="read-permit-details">
+        <summary>
+          Grant details · #{g.id.toString()} · operator <span className="mono">{shortAddress(g.operator)}</span> ·{" "}
+          {adapterName ?? adapterLabel(config, g.adapter)}
+        </summary>
         <Kv
           rows={[
             ...(owner ? [["Grant", `#${g.id.toString()}`] as [string, ReactNode]] : []),

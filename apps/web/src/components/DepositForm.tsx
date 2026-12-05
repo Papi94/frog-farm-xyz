@@ -433,7 +433,7 @@ export function DepositForm({
           </span>
           <h2>Deposit tokens into your vault</h2>
           <p className="muted small">
-            Send tokens straight from your wallet into your own vault on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
+            Send tokens straight from your wallet into your own vault on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only you can withdraw.
           </p>
         </div>
         <div className="barn-deposit-address">
@@ -761,8 +761,8 @@ export function DepositForm({
                 details={
                   <p className="small muted">
                     {hasActiveFarmhand
-                      ? "Only your wallet can withdraw these funds. Your vault continues enforcing every cap and price floor on-chain."
-                      : "Only your wallet can withdraw these funds. Next, hire a Farmhand with strict on-chain trading limits."}
+                      ? "Only you can withdraw these funds. Your vault continues enforcing every cap and price floor on-chain."
+                      : "Only you can withdraw these funds. Next, hire a Farmhand with strict on-chain trading limits."}
                   </p>
                 }
                 primary={nextLinks.primary}

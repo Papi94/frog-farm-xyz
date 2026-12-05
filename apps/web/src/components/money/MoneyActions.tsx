@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { art } from "@/art/manifest";
 import { SpotArt } from "@/components/SpotArt";
-import { Status } from "@/components/ui";
+import { Icon } from "@/components/icons";
 import { shortAddress } from "@/lib/format";
 import {
   describeHeldBalances,
@@ -201,9 +201,14 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
   return options;
 }
 
-function actionButtonClass(tone: MoneyActionOption["tone"]): string {
+/**
+ * One gold action per tab: while a plan is still running, a withdrawal is a secondary choice in wood. Gold stays for
+ * funding and for an ended plan, where taking the money out is the main next step.
+ */
+export function actionButtonClass(tone: MoneyActionOption["tone"], option?: MoneyActionKind, planRunning = false): string {
+  if (tone === "primary" && planRunning && option?.startsWith("withdraw")) return "game-btn game-btn-wood game-btn-sm game-btn-block";
   if (tone === "primary") return "game-btn game-btn-gold game-btn-sm game-btn-block";
-  if (tone === "danger") return "btn btn-danger btn-small btn-block";
+  if (tone === "danger") return "game-btn game-btn-danger game-btn-sm game-btn-block";
   return "game-btn game-btn-wood game-btn-sm game-btn-block";
 }
 
@@ -226,6 +231,7 @@ export function MoneyActions({
     ? derived.filter((option) => allowedSet.has(ACTION_KIND_TO_PLAN_ACTION[option.id]))
     : derived;
   const hasTakeProfit = summary.plan?.settings?.exit?.mode === "takeProfit";
+  const planRunning = Boolean(summary.plan && summary.plan.state !== "finished");
   const sourceBadge = summary.money.pricing.oldestPriceAt
     ? `On-chain block ${summary.asOf.block} · Chainlink ${formatUtcTime(summary.money.pricing.oldestPriceAt)}`
     : `On-chain block ${summary.asOf.block}`;
@@ -244,10 +250,9 @@ export function MoneyActions({
             </p>
           </div>
         </div>
-        <div className="actions">
-          <span className="badge">{sourceBadge}</span>
-          <Status label="Owner wallet only" kind="info" />
-        </div>
+        <p className="small muted">
+          {sourceBadge} · <Icon name="lock" /> Only you can withdraw
+        </p>
       </header>
 
       <div className="money-actions-body">
@@ -264,13 +269,13 @@ export function MoneyActions({
                   </div>
                   <div className="money-action-cta">
                     {href && !onAction ? (
-                      <Link className={actionButtonClass(option.tone)} href={href}>
+                      <Link className={actionButtonClass(option.tone, option.id, planRunning)} href={href}>
                         {option.buttonLabel}
                       </Link>
                     ) : (
                       <button
                         type="button"
-                        className={actionButtonClass(option.tone)}
+                        className={actionButtonClass(option.tone, option.id, planRunning)}
                         onClick={() => onAction?.(option.id)}
                       >
                         {option.buttonLabel}

@@ -193,6 +193,23 @@ body {
   box-shadow: 0 1px 0 var(--ff-timber);
 }
 
+/* Destructive action in the game button family: wax ink on a pale wax face, same chunky edge as its siblings. */
+.game-btn-danger {
+  border-color: #7d291e;
+  background: linear-gradient(180deg, #fff4ef 0%, #f9dfd5 100%);
+  color: #7d291e;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.65), 0 3px 0 #7d291e;
+}
+
+.game-btn-danger:hover:not(:disabled) {
+  background: #f6d5c8;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.65), 0 5px 0 #7d291e;
+}
+
+.game-btn-danger:active:not(:disabled) {
+  box-shadow: 0 1px 0 #7d291e;
+}
+
 .game-btn-parchment {
   background: var(--ff-parchment);
   color: var(--ff-ink);
@@ -2328,11 +2345,18 @@ body {
 }
 
 .game-folio-sheet .permit-stamp {
+  border: 2px solid var(--ff-pine);
+  background: #eaf2e4;
+  color: var(--ff-pine);
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+
+/* Only an ended or revoked grant wears the wax seal. */
+.game-folio-sheet .read-permit[data-retired] .permit-stamp {
   border: 2.5px double var(--ff-wax);
   background: #f9ebe6;
   color: #7d291e;
-  border-radius: 8px;
-  padding: 4px 10px;
 }
 
 .game-folio-sheet .permit-stamp[data-draft] {
@@ -3031,36 +3055,34 @@ body {
 }
 
 @media (max-width: 640px) {
-  .ws-tabs {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    gap: 6px;
-  }
-
+  /* One row of connected folder tabs that scrolls sideways, never a wrapped pile. */
+  .ws-tabs,
   .game-folio-sheet .ws-tabs {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    gap: 6px;
-    padding-bottom: 12px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 4px;
+    padding-bottom: 0;
   }
 
-  .ws-tab {
+  .ws-tabs::-webkit-scrollbar,
+  .game-folio-sheet .ws-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ws-tab,
+  .game-folio-sheet .ws-tab {
     flex: 0 0 auto;
     white-space: nowrap;
   }
 
   .game-folio-sheet .ws-tab {
-    min-height: 40px;
-    padding: 8px 12px;
-    font-size: 0.82rem;
-    border: 1.5px solid var(--ff-linen-deep);
-    border-radius: 10px;
-    margin-bottom: 0;
-  }
-
-  .game-folio-sheet .ws-tab.is-active {
-    border-color: var(--ff-ink);
-    box-shadow: inset 0 3px 0 var(--ff-gold);
+    min-height: 42px;
+    padding: 8px 13px;
+    font-size: 0.84rem;
+    border-radius: 10px 10px 0 0;
+    margin-bottom: -2px;
   }
 }
 
@@ -4944,11 +4966,6 @@ body {
   justify-content: flex-start;
 }
 
-.money-tile-lines {
-  display: grid;
-  gap: var(--pf-space-1);
-}
-
 .money-tile-split {
   margin: var(--pf-space-1) 0 0;
   padding-top: var(--pf-space-2);
@@ -5978,3 +5995,9 @@ body {
 }
 
 
+
+/* Long hashes in a fine-print disclosure wrap instead of pushing past a phone screen. */
+.game-fine-print-body .mono {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
