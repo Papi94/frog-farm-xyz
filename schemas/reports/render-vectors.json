@@ -85,7 +85,7 @@
           }
         ]
       },
-      "want": "Held. The last buy was less than 6 hours ago. Next buy can happen after Dec 4 18:50 UTC."
+      "want": "The last buy was less than 6 hours ago. The next buy can happen after Dec 4 18:50 UTC."
     },
     {
       "name": "wv-cooldown",
@@ -152,7 +152,7 @@
           }
         ]
       },
-      "want": "The 50-day trend for tWBTC is off. The last daily close of $52,976.10 is -2.12% against the average of $54,123."
+      "want": "The 50-day trend for tWBTC is off. tWBTC closed at $52,976.10. Its 50-day average is $54,123."
     },
     {
       "name": "wv-parked-holding-amount",
@@ -292,7 +292,7 @@
           }
         ]
       },
-      "want": "Held. The last buy was less than 1 hour 30 minutes ago. Next buy can happen after Dec 4 18:50 UTC."
+      "want": "The last buy was less than 1 hour 30 minutes ago. The next buy can happen after Dec 4 18:50 UTC."
     },
     {
       "name": "byo-buy-signal",

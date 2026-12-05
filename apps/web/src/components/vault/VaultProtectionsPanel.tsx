@@ -26,11 +26,11 @@ import { OwnerActionNote, type VaultScope } from "@/components/VaultGate";
 import { MAX_TOKEN_SPREAD_BPS, type ChainConfig } from "@/config/chains";
 import type { VaultState } from "@/lib/chainReads";
 import { GUARD_BOUNDS } from "@/lib/guardSettings";
+import { demoVenuePrice, useDemoVenueSpreads } from "@/lib/demoVenue";
 import { useTx } from "@/lib/hooks";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import {
   ALWAYS_ON_PROTECTIONS,
-  POOL_SAFETY_UNAVAILABLE_LINE,
   PROTECTION_PRESETS,
   applyProtectionPreset,
   buildProtectionsPlan,
@@ -39,7 +39,6 @@ import {
   decodeProtectionsTransaction,
   detectProtectionChoice,
   formatBpsPercent,
-  formatMinutesLabel,
   parsePercentToBps,
   probeVaultGuardSettings,
   tokensExceedingHostedFarmhandLimits,
@@ -106,6 +105,43 @@ export interface VaultProtectionsViewProps {
   invalidationAcknowledged?: boolean;
   onAcknowledgeInvalidation?: (checked: boolean) => void;
   ownerNoteSlot?: React.ReactNode;
+  /** The demo swap adapter's live spread in bps, where the chain trades through it. */
+  venueSpreadBps?: number;
+}
+
+/**
+ * The price check for a pair adds both tokens' spreads. With several tokens, the widest pair is the two widest
+ * spreads. Undefined until at least two tokens have the check on with a readable spread.
+ */
+export function widestPairSpreadBps(rows: readonly { chainlinkEnabled: boolean; maxSpreadPct: string }[]): number | undefined {
+  const spreads = rows
+    .filter((row) => row.chainlinkEnabled)
+    .map((row) => parsePercentToBps(row.maxSpreadPct))
+    .filter((bps): bps is number => bps !== undefined)
+    .sort((a, b) => b - a);
+  return spreads.length >= 2 ? spreads[0] + spreads[1] : undefined;
+}
+
+/** "25 hours" or "90 minutes": whole hours when they divide evenly. */
+export function formatAgeWindow(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
+
+/** The feed's promised update interval in words, from its configured heartbeat. */
+export function feedCadenceLine(heartbeatSeconds: number): string {
+  return heartbeatSeconds === 86_400
+    ? "This feed updates at least once a day."
+    : `This feed updates at least every ${formatAgeWindow(heartbeatSeconds)}.`;
+}
+
+/** True when the chain has a Uniswap route. Without one, the vault trades through the demo swap. */
+export function chainHasUniswap(config: Pick<ChainConfig, "adapters">): boolean {
+  return config.adapters.some((adapter) => adapter.kind === "uniswap-v3" || adapter.kind === "uniswap-v4");
 }
 
 /**
@@ -146,6 +182,7 @@ export function VaultProtectionsView({
   invalidationAcknowledged,
   onAcknowledgeInvalidation,
   ownerNoteSlot,
+  venueSpreadBps,
 }: VaultProtectionsViewProps) {
   const idPrefix = useId();
   const [copiedCalldata, setCopiedCalldata] = useState(false);
@@ -161,6 +198,8 @@ export function VaultProtectionsView({
     oracleRequired: guardProbe.status === "active" && Boolean(guardProbe.profile?.oracleRequired),
   });
   const hostedLimitExceededSymbols = tokensExceedingHostedFarmhandLimits(config, draft);
+  const hasUniswap = guardActive || chainHasUniswap(config);
+  const pairSpreadBps = widestPairSpreadBps(activeTokens);
 
   const currentDataKey = plan ? `${plan.to.toLowerCase()}:${plan.data}` : "";
   const simulationFreshOk = simulation.status === "ok" && simulation.dataKey === currentDataKey;
@@ -216,28 +255,30 @@ export function VaultProtectionsView({
             ) : undefined
           }
         >
-          <p className="small muted">Enforced on-chain by your vault before every swap.</p>
+          <p className="small muted">An extra layer against bad fills. Your limits apply either way.</p>
         </MetricTile>
+        {hasUniswap ? (
+          <MetricTile
+            label="Pool safety · Uniswap"
+            value={guardActive ? slippageTileValue : guardProbe.status === "coming" ? "Not deployed yet" : slippageTileValue}
+            badge={guardActive ? <Status label="Guarded pool" kind="success" /> : undefined}
+          >
+            <p className="small muted">
+              {guardActive
+                ? "Max slippage below the pool's recent average, Chainlink on or off."
+                : "Pool safety checks: not deployed yet."}
+            </p>
+          </MetricTile>
+        ) : (
+          <MetricTile label="Swap venue" value="Demo swap" badge={<Status label="Testnet" kind="neutral" />}>
+            <p className="small muted">
+              Fills from our inventory at {demoVenuePrice(venueSpreadBps)}. There are no Uniswap pools on {config.name}.
+            </p>
+          </MetricTile>
+        )}
         <MetricTile
-          label="Max slippage · Uniswap"
-          value={slippageTileValue}
-          badge={
-            guardActive ? (
-              <Status label="Guarded pool" kind="success" />
-            ) : guardProbe.status === "coming" ? (
-              <Status label="Plain adapter" kind="neutral" />
-            ) : undefined
-          }
-        >
-          <p className="small muted">
-            {guardActive
-              ? "Enforced below the pool's recent average, Chainlink on or off."
-              : POOL_SAFETY_UNAVAILABLE_LINE}
-          </p>
-        </MetricTile>
-        <MetricTile
-          label={hasSequencerFeed ? "Base sequencer check" : "Vault invariants"}
-          value={hasSequencerFeed ? "Always on" : "5 rules on"}
+          label={hasSequencerFeed ? "Base sequencer check" : "Always on"}
+          value={hasSequencerFeed ? "Always on" : `${ALWAYS_ON_PROTECTIONS.length} vault rules`}
           badge={<Status label="On-chain" kind="success" />}
         >
           <p className="small muted">
@@ -276,9 +317,7 @@ export function VaultProtectionsView({
             )}
           </div>
         </div>
-        <p className="ff-prot-section-note">
-          Presets keep Chainlink and pool checks turned on within contract limits. Pick Custom to tune each token or pool rule yourself.
-        </p>
+        <p className="ff-prot-section-note">Presets set how strict the price check is. Pick Custom to tune each token or pool rule yourself.</p>
 
         <div className="ff-prot-presets" role="radiogroup" aria-label="Protection presets">
           {PROTECTION_PRESETS.map((preset) => {
@@ -296,19 +335,17 @@ export function VaultProtectionsView({
                 <div className="ff-prot-preset-head">
                   <span className="ff-prot-preset-title">{preset.label}</span>
                   {preset.id === "standard" && <Status label="Default" kind="success" />}
-                  {preset.id === "relaxed" && <Status label="Above Farmhand limit" kind="warning" />}
+                  {preset.id === "relaxed" && <Status label="Farmhands won't trade" kind="warning" />}
                 </div>
                 <p className="ff-prot-preset-tagline">{preset.tagline}</p>
                 <ul className="ff-prot-preset-specs">
                   <li>
-                    Spread: {formatBpsPercent(preset.maxSpreadBps)} side ·{" "}
-                    {formatBpsPercent(preset.maxSpreadBps * 2)} pair
+                    Price check: up to {formatBpsPercent(preset.maxSpreadBps * 2)} below Chainlink ·{" "}
+                    {formatBpsPercent(preset.maxSpreadBps)} per token
                   </li>
                   {guardActive && <li>Max slippage: {formatBpsPercent(preset.guard.maxSlippageBps)}</li>}
                   <li>Chainlink check: on</li>
-                  {preset.id === "relaxed" && (
-                    <li>Hosted Farmhands hold above 1% spread while Chainlink is on</li>
-                  )}
+                  {preset.id === "relaxed" && <li>Farmhands won&apos;t trade at this setting.</li>}
                 </ul>
               </button>
             );
@@ -331,7 +368,12 @@ export function VaultProtectionsView({
             </p>
             <ul className="ff-prot-preset-specs">
               <li>Per-token Chainlink on or off</li>
-              {guardActive ? <li>Slippage 0.01% to 5%</li> : <li>Max spread up to 25%</li>}
+              {guardActive ? <li>Slippage 0.01% to 5%</li> : (
+                <li>
+                  Price check: up to {formatBpsPercent(MAX_TOKEN_SPREAD_BPS * 2)} below Chainlink ·{" "}
+                  {formatBpsPercent(MAX_TOKEN_SPREAD_BPS)} per token
+                </li>
+              )}
               <li>Signed in one owner transaction</li>
             </ul>
           </button>
@@ -358,7 +400,10 @@ export function VaultProtectionsView({
         </div>
 
         <p className="ff-prot-section-note">
-          Chainlink price check is on by default for each token. Your vault checks both tokens in a trade, so the total spread allowed on a pair is the sum of both sides.
+          The price check refuses trades that fill too far below the Chainlink price. It is on by default for each
+          token. It is not a guarantee: a price feed can be stale. Your limits apply either way. The spread allowed on a
+          pair is the sum of both tokens
+          {pairSpreadBps !== undefined ? `, here up to ${formatBpsPercent(pairSpreadBps)} below Chainlink.` : "."}
         </p>
 
         {hasSequencerFeed && config.sequencerUptimeFeed && (
@@ -387,7 +432,7 @@ export function VaultProtectionsView({
               const ageMinutesNum = Number(row.maxAgeMinutes);
               const ageLabel =
                 Number.isFinite(ageMinutesNum) && ageMinutesNum > 0
-                  ? formatMinutesLabel(ageMinutesNum * 60)
+                  ? formatAgeWindow(ageMinutesNum * 60)
                   : `${row.maxAgeMinutes} minutes`;
               const heartbeatMinutes = row.feedHeartbeatSeconds
                 ? Math.round(row.feedHeartbeatSeconds / 60)
@@ -439,10 +484,11 @@ export function VaultProtectionsView({
                     <>
                       <div className="ff-prot-rules-summary">
                         <p className="ff-prot-rule-line">
-                          <strong>Never sell more than {spreadLabel} below the Chainlink price.</strong>
+                          <strong>{row.symbol} adds up to {spreadLabel} to the price check.</strong>
                         </p>
                         <p className="ff-prot-rule-sub">
-                          Pair total is the sum of both sides. Ignore prices older than {ageLabel}.
+                          Refuse prices older than {ageLabel}.
+                          {row.feedHeartbeatSeconds ? ` ${feedCadenceLine(row.feedHeartbeatSeconds)}` : ""}
                         </p>
                         <div className="ff-prot-feed-row">
                           <span>{row.feedDescription ?? "Chainlink USD price feed"}</span>
@@ -456,7 +502,7 @@ export function VaultProtectionsView({
 
                       <div className="ff-prot-token-fields">
                         <label className="field">
-                          <span>Max spread below Chainlink · {row.symbol}</span>
+                          <span>Spread for {row.symbol}</span>
                           <div className="ff-prot-unit-input">
                             <input
                               id={`${idPrefix}-spread-${keySlug}`}
@@ -474,13 +520,13 @@ export function VaultProtectionsView({
                             <span className="ff-prot-unit-suffix">%</span>
                           </div>
                           <small>
-                            Per-token side · 0% to {formatBpsPercent(MAX_TOKEN_SPREAD_BPS)}. Pair total adds both sides.
+                            0% to {formatBpsPercent(MAX_TOKEN_SPREAD_BPS)} for this token. A trade adds both tokens.
                           </small>
                           <FieldError id={`${idPrefix}-spread-err-${keySlug}`} message={spreadErr} />
                         </label>
 
                         <label className="field">
-                          <span>Ignore prices older than · minutes</span>
+                          <span>Refuse prices older than · minutes</span>
                           <div className="ff-prot-unit-input">
                             <input
                               id={`${idPrefix}-age-${keySlug}`}
@@ -499,9 +545,9 @@ export function VaultProtectionsView({
                           </div>
                           <small>
                             {shorterThanHeartbeat
-                              ? `Shorter than this feed's ${heartbeatMinutes}-minute heartbeat may reject swaps.`
-                              : heartbeatMinutes
-                                ? `Feed heartbeat is ${heartbeatMinutes} minutes.`
+                              ? `Shorter than this feed's ${heartbeatMinutes}-minute update interval may reject swaps.`
+                              : row.feedHeartbeatSeconds
+                                ? feedCadenceLine(row.feedHeartbeatSeconds)
                                 : "Whole minutes, at least 1."}
                           </small>
                           <FieldError id={`${idPrefix}-age-err-${keySlug}`} message={ageErr} />
@@ -574,7 +620,25 @@ export function VaultProtectionsView({
         )}
       </section>
 
+      {/* SECTION 2: SWAP VENUE where the chain has no Uniswap route */}
+      {!hasUniswap && (
+        <section className="card" aria-labelledby={`${idPrefix}-venue-heading`} data-testid="swap-venue">
+          <div className="card-head">
+            <div>
+              <span className="eyebrow">SWAP VENUE</span>
+              <h2 id={`${idPrefix}-venue-heading`}>Demo swap, not a DEX</h2>
+            </div>
+            <Status label="Testnet" kind="neutral" />
+          </div>
+          <p className="ff-prot-section-note">
+            {config.name} has no Uniswap pools. Trades fill from our demo swap contract&apos;s own inventory at{" "}
+            {demoVenuePrice(venueSpreadBps)}. Your vault still checks every limit and the price check.
+          </p>
+        </section>
+      )}
+
       {/* SECTION 2: MAX SLIPPAGE & POOL SAFETY (UNISWAP) */}
+      {hasUniswap && (
       <section className="card" aria-labelledby={`${idPrefix}-pool-safety-heading`}>
         <div className="card-head">
           <div>
@@ -582,7 +646,7 @@ export function VaultProtectionsView({
             <h2 id={`${idPrefix}-pool-safety-heading`}>Max slippage and pool safety</h2>
           </div>
           {guardProbe.status === "active" && <Status label="Guarded adapter active" kind="success" />}
-          {guardProbe.status === "coming" && <Status label="Coming" kind="info" />}
+          {guardProbe.status === "coming" && <Status label="Not deployed yet" kind="neutral" />}
           {guardProbe.status === "loading" && <Status label="Checking…" kind="neutral" />}
           {guardProbe.status === "error" && <Status label="Check failed" kind="warning" />}
         </div>
@@ -609,15 +673,14 @@ export function VaultProtectionsView({
         {guardProbe.status === "coming" && (
           <div className="ff-prot-coming-box" data-testid="pool-safety-coming">
             <p>
-              <strong>{POOL_SAFETY_UNAVAILABLE_LINE}</strong>
+              <strong>Pool safety checks: not deployed yet.</strong>
             </p>
             <p className="ff-prot-rule-sub">
-              {guardProbe.plainAdapterLabel
-                ? `Your vault currently uses ${guardProbe.plainAdapterLabel}. Until a guarded Uniswap adapter is deployed on ${config.name}, your Farmhand enforces its signed slippage limit below a fresh venue quote.`
-                : guardProbe.detail}
+              Until they are, your Farmhand keeps each trade within its signed slippage limit below a fresh pool quote.
             </p>
             <p className="ff-prot-rule-sub">
-              With the guarded Uniswap adapter, every swap also checks the pool&apos;s live price against its recent average and against Chainlink on-chain, with max slippage from 0.01% to 5% and a 0.5% default.
+              Once deployed, every swap also checks the pool&apos;s live price against its recent average and against
+              Chainlink, with max slippage from 0.01% to 5%.
             </p>
             <div className="actions">
               <Link className="text-link small" href={vaultHref("/permissions", state.address)}>
@@ -821,6 +884,7 @@ export function VaultProtectionsView({
           </>
         )}
       </section>
+      )}
 
       {/* SECTION 3: ALWAYS ON, NOT EDITABLE */}
       <section className="card" aria-labelledby={`${idPrefix}-always-on-heading`}>
@@ -1045,6 +1109,13 @@ export function VaultProtectionsPanel({
   guardProbeOverride?: GuardProbeState;
 }) {
   const client = usePublicClient({ chainId: scope.config.id });
+  const venueSpread = useDemoVenueSpreads(scope.config);
+  const oracleSwapAdapters = scope.config.adapters.filter((adapter) => adapter.kind === "oracle-swap");
+  const venueAdapter =
+    oracleSwapAdapters.find((adapter) =>
+      state.adapters.some((entry) => entry.enabled && entry.address.toLowerCase() === adapter.address.toLowerCase()),
+    ) ?? oracleSwapAdapters[0];
+  const venueSpreadBps = venueAdapter ? venueSpread(venueAdapter.address) : undefined;
   const wagmi = useConfig();
   const queryClient = useQueryClient();
   const tx = useTx();
@@ -1280,6 +1351,7 @@ export function VaultProtectionsPanel({
 
   return (
     <VaultProtectionsView
+      venueSpreadBps={venueSpreadBps}
       config={scope.config}
       state={state}
       guardProbe={guardProbe}

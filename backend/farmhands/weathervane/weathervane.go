@@ -151,15 +151,15 @@ const (
 // journal is the plain-language catalog: no parentheses and no em or en dashes. Placeholders name a reason's fields or
 // the engine's context fields asset, stable, and on a trade amount.
 var journal = map[sdk.Code]string{
-	CodeTrendOn:    "Bought {amount} of {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
-	CodeTrendBuy:   "Bought {amount} of {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
-	CodeTrendOff:   "Sold {value} of {asset}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
-	CodeTrendSell:  "Sold {value} of {asset}. The {days}-day trend is off, so Weathervane is moving to cash.",
-	CodeExitFinal:  "Sold the remaining {value} of {asset} to reach 100 percent {stable}. The {days}-day trend is off.",
-	CodeTrim:       "Trimmed {value} of {asset} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
-	CodeParkExit:   "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
+	CodeTrendOn:    "Spent {amount} on {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
+	CodeTrendBuy:   "Spent {amount} on {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
+	CodeTrendOff:   "Sold {asset} worth {value}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
+	CodeTrendSell:  "Sold {asset} worth {value}. The {days}-day trend is off, so Weathervane is moving to cash.",
+	CodeExitFinal:  "Sold the last {asset}, worth {value}. Now 100 percent {stable}. The {days}-day trend is off.",
+	CodeTrim:       "Sold {asset} worth {value} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
+	CodeParkExit:   "Sold {asset} worth {value} to move to cash. A safeguard stopped Weathervane, and it is set to move to cash before it stops.",
 	CodeExpiryExit: "Moving {asset} to {stable} before the sell permit expires at {at}.",
-	CodeTrend:      "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
+	CodeTrend:      "The {days}-day trend for {asset} is {state}. {asset} closed at {close}. Its {days}-day average is {ma}.",
 
 	CodeOnTarget:         "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
 	CodeInCash:           "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",

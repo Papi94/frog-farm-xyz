@@ -159,8 +159,8 @@ export function catalogDisplayName(
   settingsStatus?: PlanSettingsStatus | null,
 ): string {
   if (kind === "byo") return "Your own agent";
-  if (isHostedSettingsUnverified(kind, settingsStatus) || !slug) return "Hosted plan";
-  return catalog.names[slug] ?? "Hosted plan";
+  if (isHostedSettingsUnverified(kind, settingsStatus) || !slug) return "Farmhand";
+  return catalog.names[slug] ?? "Farmhand";
 }
 
 /**
@@ -501,5 +501,94 @@ export function describePausedActivity(
     rightNowLabel: renderPlanCatalogLine("plan-paused-trading"),
     kind: "warning",
     routine: false,
+  };
+}
+
+/** One check before trading, in plain words from catalog.json. */
+export interface DescribedCheck {
+  /** "waiting" marks a hold report's own reason: not a failure, just why it did not trade. */
+  state: "ok" | "waiting" | "failed";
+  text: string;
+}
+
+/** The summary line and plain items for a signed report's checks before trading. */
+export interface DescribedChecks {
+  summary: string;
+  /** "calm" when the report simply holds or every check passed; "held" when a real check stopped a trade. */
+  tone: "calm" | "held";
+  items: DescribedCheck[];
+}
+
+const HOLDING_REASON_CODES: ReadonlySet<string> = new Set(["in-cash", "on-target"]);
+
+function capitalize(text: string): string {
+  return text.length > 0 ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+function checkLabel(name: string): string {
+  const code = `plan-check-${name}`;
+  return catalog.plan[code] ? renderPlanCatalogLine(code) : renderPlanCatalogLine("plan-check-unknown");
+}
+
+function failedCheckText(name: string, reasons: readonly ReportReason[], strategy: string): string {
+  const reason = reasons.find((entry) => entry.code === name);
+  if (reason) return renderCatalogReason(reason, strategy);
+  const named = catalog.names[name];
+  return named ? capitalize(named) : renderPlanCatalogLine("plan-check-unknown");
+}
+
+/**
+ * Describes a signed report's checks before trading without ever showing a raw check name or reason code.
+ * A hold report lists its own hold reason as the one unmet check; that reads as a calm state, such as
+ * "Holding · no trade needed", rather than "0 of 1 passed". Only a check outside the report's own reasons
+ * reads as held.
+ */
+export function describeReportChecks(report: ReportPayloadV2, strategy: string): DescribedChecks {
+  const reasons = report.reasons;
+  const isHold = "reasonCode" in report;
+  const ownReasons = new Set(reasons.map((entry) => entry.code));
+  const items: DescribedCheck[] = report.checks.map((check) => ({
+    state: check.ok ? "ok" : isHold && ownReasons.has(check.name) ? "waiting" : "failed",
+    text: check.ok ? checkLabel(check.name) : failedCheckText(check.name, reasons, strategy),
+  }));
+  const failing = report.checks.filter((check) => !check.ok);
+  if (failing.length === 0) {
+    return {
+      summary:
+        report.checks.length === 1
+          ? renderPlanCatalogLine("plan-checks-passed-one")
+          : renderPlanCatalogLine("plan-checks-passed", [
+              { key: "count", kind: "count", value: String(report.checks.length) },
+            ]),
+      tone: "calm",
+      items,
+    };
+  }
+  if (isHold && failing.every((check) => ownReasons.has(check.name))) {
+    const code = report.reasonCode;
+    let summary: string;
+    if (report.state === "holding" || HOLDING_REASON_CODES.has(code)) {
+      summary = renderPlanCatalogLine("plan-checks-holding");
+    } else if (code === "cooldown") {
+      const every = reasons
+        .find((entry) => entry.code === "cooldown")
+        ?.fields.find((field) => field.key === "every" && field.kind === "seconds");
+      summary = every
+        ? renderPlanCatalogLine("plan-checks-waiting-cooldown", [{ key: "every", kind: "seconds", value: every.value }])
+        : renderPlanCatalogLine("plan-checks-waiting");
+    } else if (report.state === "paused") {
+      summary = renderPlanCatalogLine("plan-checks-paused");
+    } else {
+      summary = renderPlanCatalogLine("plan-checks-waiting");
+    }
+    return { summary, tone: "calm", items };
+  }
+  return {
+    summary: renderPlanCatalogLine("plan-checks-held", [
+      { key: "count", kind: "count", value: String(failing.length) },
+      { key: "total", kind: "count", value: String(report.checks.length) },
+    ]),
+    tone: "held",
+    items,
   };
 }

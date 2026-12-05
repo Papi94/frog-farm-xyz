@@ -426,7 +426,7 @@ function ActivityRow({
         item.planKind === "byo"
           ? "Connected your own agent · Not run by Frog Farm"
           : unverified
-            ? "Hosted plan created on-chain"
+            ? "Farmhand plan created on-chain"
             : `Started ${displayName} plan`;
 
       return (
@@ -435,7 +435,7 @@ function ActivityRow({
             <div className="vault-feed-badges">
               <Status label={badgeLabel} kind={badgeKind} />
               <span className="badge">
-                On-chain · {item.grants.length} {item.grants.length === 1 ? "permit" : "permits"}
+                On-chain · limits signed
               </span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
@@ -540,7 +540,7 @@ function ActivityRow({
             {invalidated ? GRANT_INVALIDATED_TEXT : item.partial ? "Stopped part of plan on-chain" : "Stopped plan on-chain"}
           </p>
           <p className="small muted mono">
-            {count} {count === 1 ? "permission" : "permissions"} {invalidated ? "cancelled" : "revoked"} ·
+            {count === 1 ? "Limits" : `${count} sets of limits`} {invalidated ? "cancelled" : "revoked"} ·
             Block {item.block} · Tx <TxLink config={config} txHash={item.txHash} />
           </p>
         </li>
@@ -638,14 +638,14 @@ export function VaultActivityFeed({
           <h2>
             <Icon name="activity" />{" "}
             {permit !== undefined
-              ? `Activity for permit #${permit.toString()}`
+              ? `Activity for grant #${permit.toString()}`
               : compact
                 ? "Recent activity"
                 : "Vault activity"}
           </h2>
           {!compact && (
             <p className="small muted">
-              On-chain deposits, withdrawals, trades, plan changes, and coalesced signed checks.
+              On-chain deposits, withdrawals, trades, plan changes, and signed reports.
             </p>
           )}
         </div>
@@ -709,10 +709,10 @@ export function VaultActivityFeed({
             eyebrow="No activity yet"
             title={
               permit !== undefined
-                ? `No activity recorded for permit #${permit.toString()} yet.`
+                ? `No activity recorded for grant #${permit.toString()} yet.`
                 : "No vault activity recorded yet."
             }
-            description="Deposits, withdrawals, plan changes, trades, and signed checks will appear here as they happen."
+            description="Deposits, withdrawals, plan changes, trades, and signed reports will appear here as they happen."
           />
         )}
 

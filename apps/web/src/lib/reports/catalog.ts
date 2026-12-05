@@ -15,6 +15,11 @@ function lookup(strategy: string, code: string) {
   return own(own(strategies, strategy), code) ?? own(catalog.shared, code);
 }
 
+/** A name field's plain text from the catalog, such as "Trench Digger" for trench-digger. */
+export function catalogName(key: string): string | undefined {
+  return own(names, key);
+}
+
 export function catalogHasReason(strategy: string, code: string): boolean {
   return lookup(strategy, code) !== undefined;
 }

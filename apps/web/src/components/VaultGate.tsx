@@ -63,7 +63,7 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
         }
         actions={
           <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
-            {partial ? "Create a vault" : scope.account ? "Create your vault" : "Connect wallet"}
+            {partial ? "Create your vault" : scope.account ? "Create your vault" : "Connect wallet"}
           </Link>
         }
       />

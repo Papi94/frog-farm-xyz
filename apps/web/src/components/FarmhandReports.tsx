@@ -8,12 +8,15 @@ import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/sessi
 import type { VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc } from "@/lib/format";
 import { IndexerBadRequestError, IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
+import { catalogName, renderCatalogReason } from "@/lib/reports/catalog";
+import { renderPlanCatalogLine } from "./plan/catalogAdapter";
 import { decisionFor } from "@/lib/reports/presentation";
-import type { ReportRow } from "@/lib/reports/stream";
+import { recordRequests, type ReportRow } from "@/lib/reports/stream";
 import type { useReports } from "@/lib/reports/useReports";
-import type { VerificationCode } from "@/lib/reports/verify";
+import { typedMessage, type VerificationCode } from "@/lib/reports/verify";
 import { tokenMeta } from "@/lib/tokens";
 import { Icon } from "./icons";
+import { permitHref } from "./GrantPermit";
 import { Kv, Modal, PoliteStatus } from "./ui";
 import { FieldLoading } from "./VaultGate";
 import { WithheldDetailsNotice } from "./WithheldDetailsNotice";
@@ -38,19 +41,69 @@ const reasons: Record<VerificationCode, string> = {
   unavailable: "revocation time could not be read from chain",
 };
 
-const holdReasons: Record<string, string> = {
-  "market-hours": "The market was closed.",
-  "rate-limit": "The trade limit was reached.",
-  "provider-hold": "The decision provider chose to hold.",
-  "provider-error": "The decision provider could not complete its check.",
-  "invalid-provider-answer": "The decision provider returned an invalid answer.",
-};
+/**
+ * A hold report's sentence, always from the catalog. A v2 report carries its rendered catalog reason. A v1 report
+ * carries only a code: a runner check renders as the catalog's runner-check line with the check's catalog name, and
+ * anything else as the catalog fallback. Never the agent's free text and never a raw code.
+ */
+export function holdSentence(value: { schemaVersion: string; reasonCode: string; summary?: string }): string {
+  if (value.schemaVersion === "2" && value.summary) return value.summary;
+  return renderCatalogReason({ code: "runner-check", fields: [{ key: "check", kind: "name", value: value.reasonCode }] }, "");
+}
+
+/** The agent that signed a report, by name: a Farmhand's name, "Your agent", or "Farmhand" for old reports. */
+export function reportAgentName(row: ReportRow): string {
+  const { result } = row;
+  if (result.status === "failed" || result.payload.kind === "execution-context") return "Farmhand";
+  const { value } = result.payload;
+  if (value.schemaVersion !== "2") return "Farmhand";
+  if (value.provider.name === "external") return "Your agent";
+  return catalogName(value.strategy.name) ?? "Farmhand";
+}
+
+/** A report that only held, with its reason code, or undefined for anything else. */
+function holdKey(row: ReportRow): string | undefined {
+  const { result } = row;
+  if (result.status === "failed" || result.payload.kind !== "hold" || row.gap !== undefined) return undefined;
+  const { value } = result.payload;
+  const strategy = value.schemaVersion === "2" ? value.strategy.name : "";
+  return `${strategy}:${value.reasonCode}`;
+}
+
+export type ReportListItem =
+  | { kind: "single"; row: ReportRow }
+  | { kind: "held-run"; rows: ReportRow[]; agent: string; since: string };
+
+/**
+ * Groups each run of back-to-back hold reports with the same reason into one item, so a long quiet stretch
+ * reads as one row and the trades around it stay visible. Rows are newest first; a run's `since` is its
+ * oldest report's signing time.
+ */
+export function groupHeldRuns(rows: readonly ReportRow[], minRun = 2): ReportListItem[] {
+  const items: ReportListItem[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const key = holdKey(rows[i]);
+    let j = i + 1;
+    if (key !== undefined) while (j < rows.length && holdKey(rows[j]) === key) j++;
+    const run = rows.slice(i, j);
+    const oldest = run[run.length - 1].record;
+    if (key !== undefined && run.length >= minRun && oldest) {
+      items.push({ kind: "held-run", rows: run, agent: reportAgentName(run[0]), since: oldest.report.issuedAt });
+    } else {
+      for (const row of run) items.push({ kind: "single", row });
+    }
+    i = j;
+  }
+  return items;
+}
 
 export function reportId(row: ReportRow): string {
   return `farmhand-report-${row.record?.report.sequence ?? "unreadable"}`;
 }
 
 function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
+  const agent = reportAgentName(row);
   const { result } = row;
   if (result.status === "failed") {
     if (result.code === "withheld") {
@@ -60,10 +113,13 @@ function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   }
   const { payload } = result;
   if (payload.kind === "hold") {
-    const { reasonCode, summary } = payload.value;
-    return { title: "Farmhand held", description: holdReasons[reasonCode] ?? summary ?? `Check reported: ${reasonCode.replaceAll("-", " ")}.` };
+    const waited = payload.value.schemaVersion === "2" && (payload.value.state === "waiting" || payload.value.state === "paused");
+    return {
+      title: renderPlanCatalogLine(waited ? "plan-activity-agent-waited" : "plan-activity-agent-held", [{ key: "agent", kind: "name", value: agent }]),
+      description: holdSentence(payload.value),
+    };
   }
-  if (payload.kind === "execution-context") return { title: "Farmhand’s execution note", description: "Signed context for the transaction above." };
+  if (payload.kind === "execution-context") return { title: `${agent}’s trade note`, description: "Signed details for the transaction above." };
   const { value } = payload;
   const symbol = (address: typeof value.assetIn) => tokenMeta(state, address, config).symbol;
   const buy = value.provider.answer.choice === "buy";
@@ -71,7 +127,7 @@ function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   const quote = symbol(buy ? value.assetIn : value.assetOut);
   return {
     title: buy ? `Decision to buy ${asset} with ${quote}` : `Decision to sell ${asset} for ${quote}`,
-    description: `${value.simulation.ok ? "Farmhand reported a passing simulation." : "Farmhand reported a failed simulation."}${value.dryRun ? " Dry run." : ""}`,
+    description: `${value.simulation.ok ? `${agent} tested the trade first and it passed.` : `${agent} tested the trade first and it failed.`}${value.dryRun ? " Practice only." : ""}`,
   };
 }
 
@@ -104,7 +160,7 @@ export function ReportEntry({ row, state, config, rows, onProof, walletSession, 
   const seal = isWithheld
     ? "Signed · details private"
     : result.status === "failed" ? `Not verified: ${reasons[result.code]}`
-    : result.status === "stale" ? "Stale" : "Verified by the Farmhand’s key";
+    : result.status === "stale" ? "Stale" : `Signed by ${reportAgentName(row)}`;
   return (
     <div className="report-entry" id={result.status === "failed" ? undefined : reportId(row)}>
       <span className={`report-mark report-mark-${isWithheld ? "stale" : result.status}`} aria-hidden="true">
@@ -131,6 +187,40 @@ export function ReportEntry({ row, state, config, rows, onProof, walletSession, 
   );
 }
 
+/** One row for a run of identical holds; the signed reports behind it open on demand. */
+function HeldRun({ item, rows, state, config, onProof, walletSession, payloadSessionAddress, onSignIn }: {
+  item: Extract<ReportListItem, { kind: "held-run" }>; rows: readonly ReportRow[]; state: VaultState; config: ChainConfig;
+  onProof: (row: ReportRow) => void; walletSession?: WalletSessionState; payloadSessionAddress?: Address | null; onSignIn?: () => void;
+}) {
+  const latest = item.rows[0];
+  const latestText = summary(latest, state, config).description;
+  const title = renderPlanCatalogLine("plan-activity-agent-held-run", [
+    { key: "agent", kind: "name", value: item.agent },
+    { key: "count", kind: "count", value: String(item.rows.length) },
+    { key: "since", kind: "time", value: item.since },
+  ]);
+  return (
+    <div className="report-entry" data-held-run={item.rows.length}>
+      <span className="report-mark report-mark-verified" aria-hidden="true"><Icon name="clock" /></span>
+      <div className="report-description">
+        <strong>{title}</strong>
+        {latestText && <p>{latestText}</p>}
+        <details>
+          <summary className="small muted">Show all {item.rows.length} signed reports</summary>
+          <ul className="report-rows" role="list">
+            {item.rows.map((row, index) => <li key={`${row.record?.signature ?? "invalid"}-${index}`}><ReportEntry
+              row={row} rows={rows} state={state} config={config} onProof={() => onProof(row)}
+              walletSession={walletSession} payloadSessionAddress={payloadSessionAddress} onSignIn={onSignIn} /></li>)}
+          </ul>
+        </details>
+      </div>
+      <div className="report-actions">
+        <span className="report-seal report-seal-verified">Signed by {item.agent}</span>
+      </div>
+    </div>
+  );
+}
+
 export function FarmhandReports({ query, rows, state, config, grant, onGrant, changePage, onProof, walletSession, payloadSessionAddress, onSignIn }: {
   query: ReturnType<typeof useReports>; rows: ReportRow[]; state: VaultState; config: ChainConfig;
   grant: bigint | undefined; onGrant?: (id: bigint) => void; changePage: (page?: PageRequest) => void; onProof: (row: ReportRow) => void;
@@ -151,15 +241,15 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
   return (
     <section id="farmhand-reports" className="vault-ledger farmhand-report-slot" aria-labelledby={id}>
       <header className="vault-ledger-rail">
-        <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Signed Farmhand reports</h2>
+        <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Signed reports</h2>
       </header>
-      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
+      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you sign an agent&apos;s limits.</p> : (
         <>
           <div className="report-toolbar">
-            <p>Farmhand claims. The on-chain ledger is the record of trades.</p>
+            <p>{renderPlanCatalogLine("plan-activity-reports-note")}</p>
             {onGrant ? (
               <label className="report-grant">
-                Grant
+                Limits
                 <select value={grant.toString()} onChange={(event) => onGrant(BigInt(event.target.value))}>
                   {state.grants.map((item) => <option key={item.id.toString()} value={item.id.toString()}>#{item.id.toString()}</option>)}
                 </select>
@@ -181,9 +271,16 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
             <>
               {sorted.length ? (
                 <ul className="report-rows" role="list">
-                  {sorted.map((row, index) => <li key={`${row.record?.signature ?? "invalid"}-${index}`}><ReportEntry
-                    row={row} rows={visibleRows} state={state} config={config} onProof={() => onProof(row)}
-                    walletSession={walletSession} payloadSessionAddress={effectivePayloadSession} onSignIn={onSignIn} /></li>)}
+                  {groupHeldRuns(sorted).map((item, index) => item.kind === "single" ? (
+                    <li key={`${item.row.record?.signature ?? "invalid"}-${index}`}><ReportEntry
+                      row={item.row} rows={visibleRows} state={state} config={config} onProof={() => onProof(item.row)}
+                      walletSession={walletSession} payloadSessionAddress={effectivePayloadSession} onSignIn={onSignIn} /></li>
+                  ) : (
+                    <li key={`run-${item.rows[0].record?.signature ?? index}`}>
+                      <HeldRun item={item} rows={visibleRows} state={state} config={config} onProof={onProof}
+                        walletSession={walletSession} payloadSessionAddress={effectivePayloadSession} onSignIn={onSignIn} />
+                    </li>
+                  ))}
                 </ul>
               ) : <p>{visibleRows.length ? "Execution notes appear beside matching on-chain events." : "No signed reports for this grant."}</p>}
               {data && !data.missing && (data.offset > 0 || data.nextOffset !== null) && (
@@ -201,13 +298,29 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
   );
 }
 
+/** The EIP-712 domain and primary type of both signatures in a record, as the verifier rebuilds them. */
+export function proofTypedData(record: NonNullable<ReportRow["record"]>) {
+  const { request, coveredBy } = recordRequests(record);
+  const report = typedMessage(request);
+  const authorization = typedMessage(coveredBy);
+  return {
+    report: { domain: report.domain, primaryType: report.primaryType },
+    authorization: { domain: authorization.domain, primaryType: authorization.primaryType },
+  };
+}
+
 export function ReportProofDialog({ row, onClose }: { row: ReportRow; onClose: () => void }) {
   const [copied, setCopied] = useState("");
   const copy = useCallback(async () => {
     try {
       const { status, proof } = row.result;
       const failure = row.result.status === "failed" ? { code: row.result.code } : {};
-      await navigator.clipboard.writeText(JSON.stringify({ record: row.record, verification: { status, ...failure, ...proof } }, null, 2));
+      const eip712 = row.record ? proofTypedData(row.record) : undefined;
+      await navigator.clipboard.writeText(JSON.stringify(
+        { record: row.record, eip712, verification: { status, ...failure, ...proof } },
+        (_key, value) => (typeof value === "bigint" ? value.toString() : value),
+        2,
+      ));
       setCopied("Proof JSON copied.");
     } catch {
       setCopied("Could not copy proof JSON.");
@@ -216,13 +329,21 @@ export function ReportProofDialog({ row, onClose }: { row: ReportRow; onClose: (
   const { record, result } = row;
   if (!record) return null;
   const text = (value?: string) => <span className="mono break">{value ?? "Unavailable"}</span>;
+  const { request, coveredBy } = recordRequests(record);
+  const reportTyped = typedMessage(request);
+  const authTyped = typedMessage(coveredBy);
+  const domainText = (typed: typeof reportTyped | typeof authTyped) =>
+    text(`${typed.domain.name} · version ${typed.domain.version} · chainId ${typed.domain.chainId} · verifyingContract ${typed.domain.verifyingContract}`);
   return (
     <Modal title="Signed report proof" onClose={onClose} footer={
       <button type="button" className="btn btn-primary" onClick={() => void copy()}><Icon name="copy" /> Copy proof as JSON</button>
     }>
       <p className="report-meta">Grant #{record.report.grantId} · Sequence #{record.report.sequence} · Chain {record.chainId}</p>
       <Kv rows={[
-        ["Verification", result.status === "failed" ? reasons[result.code] : result.status === "stale" ? "Signature verified · report is stale" : "Verified by the Farmhand’s key"],
+        ["Verification", result.status === "failed" ? reasons[result.code] : result.status === "stale" ? "Signature verified · report is stale" : `Signed by ${reportAgentName(row)}`],
+        ["What this proves", "Who wrote the report, not that it is true. The chain is the record."],
+        ["EIP-712 domain", domainText(reportTyped)],
+        ["Primary type", text(reportTyped.primaryType)],
         ["Recovered reporter", text(result.proof.report?.signer)],
         ["Report digest", text(result.proof.report?.digest)],
         ["Signed payload hash", text(record.report.payloadHash)],
@@ -230,7 +351,15 @@ export function ReportProofDialog({ row, onClose }: { row: ReportRow; onClose: (
       ]} />
       <details className="ws-record-details" open>
         <summary>Reporter authorization</summary>
+        <p className="report-meta">
+          Signed off-chain by the operator named in grant #{record.authorization.authorization.grantId} on-chain.{" "}
+          <a className="text-link" href={permitHref(record.report.vault as Address, BigInt(record.authorization.authorization.grantId))}>
+            See the grant
+          </a>
+        </p>
         <Kv rows={[
+          ["EIP-712 domain", domainText(authTyped)],
+          ["Primary type", text(authTyped.primaryType)],
           ["Vault", text(record.authorization.authorization.vault)],
           ["Operator in authorization", text(record.authorization.authorization.operator)],
           ["Recovered operator", text(result.proof.authorization?.signer)],

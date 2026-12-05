@@ -78,12 +78,12 @@ const pendingQuiet = 10 * time.Minute
 
 // journal is the plain-language catalog. No parentheses and no em dashes.
 var journal = map[sdk.Code]string{
-	CodeDip24h:             "Bought {amount} of {asset}. {asset} dropped {drop} in 24 hours.",
-	CodeBelowHigh:          "Bought {amount} of {asset}. {asset} is {below} below its {days} day high of {high}.",
-	CodeBelowAvg:           "Bought {amount} of {asset}. {asset} is {below} below its {days} day average of {avg}.",
+	CodeDip24h:             "Spent {amount} on {asset}. {asset} dropped {drop} in 24 hours.",
+	CodeBelowHigh:          "Spent {amount} on {asset}. {asset} is {below} below its {days} day high of {high}.",
+	CodeBelowAvg:           "Spent {amount} on {asset}. {asset} is {below} below its {days} day average of {avg}.",
 	CodeDeeperDip:          "The dip was at least {times} times the trigger, so the buy asked for {size} instead of {base}.",
 	CodeNoDip:              "Held. No dip big enough yet. The closest trigger waits for {need} and {asset} is down {depth}.",
-	CodeCooldown:           "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
+	CodeCooldown:           "The last buy was less than {every} ago. The next buy can happen after {next}.",
 	CodeMaxBuys:            "Held. Already bought {count} times in the last 24 hours, the most allowed.",
 	CodeSourceGap:          "Held. Coinbase and Chainlink disagree on the {asset} price by {gap}, at or above the {limit} limit.",
 	CodeNoHistory:          "Held. Not enough price history to check the {trigger} trigger.",

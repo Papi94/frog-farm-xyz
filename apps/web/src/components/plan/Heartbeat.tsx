@@ -9,6 +9,7 @@ import { Icon } from "../icons";
 import { Kv, Status, type StatusKind } from "../ui";
 import { WithheldDetailsNotice } from "../WithheldDetailsNotice";
 import {
+  describeReportChecks,
   formatCatalogField,
   formatUtcClock,
   isHostedSettingsUnverified,
@@ -196,20 +197,20 @@ export function Heartbeat({
             : planState === "finished"
               ? null
               : safeProof?.status === "pending"
-                ? "Checking the latest signed check…"
+                ? "Checking the latest signed report…"
                 : "Latest check details are not available yet."
       : null;
   const showInvalidFinePrint =
     !omitStartingSentence && kind === "hosted" && settingsStatus === "invalid" && Boolean(settingsInvalidCode);
   const coalesce = safeReport && "coalesce" in safeReport ? safeReport.coalesce : null;
   const showCoalesce = coalesce !== null && BigInt(coalesce.count) > 1n;
-  const passedChecks = safeReport ? safeReport.checks.filter((c) => c.ok).length : 0;
+  const describedChecks = safeReport && safeReport.checks.length > 0 ? describeReportChecks(safeReport, strategy) : null;
   const signerLabel = proofSignerLabel(effectiveFarmhand, kind, settingsStatus);
 
   return (
     <section
       className={`plan-heartbeat-card${hideSprite ? " is-no-sprite" : ""}${className ? ` ${className}` : ""}`}
-      aria-label="Latest signed check"
+      aria-label="Latest signed report"
     >
       {!hideSprite && (
         <FarmhandSprite
@@ -278,16 +279,17 @@ export function Heartbeat({
           />
         )}
 
-        {safeReport && safeReport.checks.length > 0 && (
-          <details className="plan-checks-disclosure">
-            <summary>
-              Checks before every trade: {passedChecks} of {safeReport.checks.length} passed
-            </summary>
+        {describedChecks && (
+          <details className="plan-checks-disclosure" data-tone={describedChecks.tone}>
+            <summary>{describedChecks.summary}</summary>
             <ul className="plan-checks-grid">
-              {safeReport.checks.map((check, idx) => (
-                <li key={`${check.name}-${idx}`} className={`plan-check-chip ${check.ok ? "is-ok" : "is-fail"}`}>
-                  <Icon name={check.ok ? "check" : "alert"} />
-                  <span>{check.name}</span>
+              {describedChecks.items.map((check, idx) => (
+                <li
+                  key={`${idx}-${check.text}`}
+                  className={`plan-check-chip${check.state === "ok" ? " is-ok" : check.state === "failed" ? " is-fail" : ""}`}
+                >
+                  <Icon name={check.state === "ok" ? "check" : check.state === "failed" ? "alert" : "clock"} />
+                  <span>{check.text}</span>
                 </li>
               ))}
             </ul>
