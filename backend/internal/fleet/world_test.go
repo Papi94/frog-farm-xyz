@@ -615,6 +615,11 @@ func (c *verifyChain) Permit(ctx context.Context, v common.Address, tokens []com
 	dec := c.w.tokens[tokens[0]].decimals
 	p := &settings.Permit{ChainID: 296, Now: uint64(now.Unix()), StableDecimals: &dec, Tokens: []settings.PermitToken{}}
 	vc := vault.NewClient(c.w.c, v)
+	var err error
+	p.RequireOracle, err = vc.RequireOracle(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, t := range tokens {
 		cfg, err := vc.GetToken(ctx, t)
 		if err != nil {
@@ -636,7 +641,7 @@ func (c *verifyChain) Permit(ctx context.Context, v common.Address, tokens []com
 			continue
 		}
 		p.Grants = append(p.Grants, settings.PermitGrant{GrantID: new(big.Int).Set(id), In: g.TokenIn, Out: g.TokenOut,
-			MaxAmountPerTrade: g.MaxAmountPerTrade, TotalBudget: g.TotalBudget, Expiry: g.Expiry, Revoked: g.Revoked,
+			MaxAmountPerTrade: g.MaxAmountPerTrade, TotalBudget: g.TotalBudget, Expiry: g.Expiry, Revoked: g.Revoked, Invalidated: g.Invalidated,
 			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds})
 	}
 	return p, nil

@@ -642,6 +642,5 @@ func TestFleetHoldsWhenTheChainInvalidatesAGrant(t *testing.T) {
 	// The indexed permission is still active while the hardened vault already considers it final.
 	w.c.Return(v, vault.ABI, "grantInvalidated", true)
 	f := w.fleet(w.fleetConfig())
-	defer f.Close()
 	want(t, unitsByKey(f.Tick(context.Background())), key(v, "trench-digger", common.Address{}), StatusHeld, vault.CodeGrantInvalidated)
 }
