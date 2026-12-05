@@ -2,11 +2,16 @@
   "binary": {
     "distribution": "source",
     "name": "frogfarm-agent",
-    "sha256": {},
+    "sha256": {
+      "darwin-amd64": "58cb7bf1e7eb88b5a67ef4dace63cd44ed46c07b6c396b3ab35c0a6a39dc802b",
+      "darwin-arm64": "5f95565d7c98de9f8408142c5f6178c0eb8b909045a8c540c0aa75893ce3a982",
+      "linux-amd64": "1755933f302939ae558e860d039d4a8268c8bcbb4b0e7a8c658edf9d5762e34b",
+      "linux-arm64": "d4e89dc94900f43b6c841197745bb75bcec3c606a288f180ae527ed398a1d281"
+    },
     "source": {
       "archive": null,
       "build": "GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
-      "commit": null,
+      "commit": "00c242177bc5cac1a71c64e7481f61828e3f8380",
       "goToolchain": "go1.27.4",
       "moduleDir": "backend",
       "package": "./cmd/frogfarm-agent",
@@ -208,10 +213,16 @@
     ]
   },
   "kind": "frogfarm-agent-manifest",
-  "releaseKey": null,
+  "releaseKey": {
+    "algorithm": "ssh-ed25519",
+    "fingerprint": "SHA256:YASAMx3dGjRUAvLzgatl/biIef35xokJ1k5nQMQwXcQ",
+    "identity": "frogfarm-agent-release-testnet",
+    "namespace": "frogfarm-agent-manifest",
+    "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMPdsEjUlUpg74MVkRIGt72R7NAIlXITa5j/t46ZNguc"
+  },
   "releaseVersion": "0.1.0",
   "schemaVersion": "1",
-  "signatureStatus": "UNSIGNED",
+  "signatureStatus": "signed",
   "skill": {
     "basePath": "/agents/v1/0.1.0",
     "files": {
