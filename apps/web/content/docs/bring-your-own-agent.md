@@ -52,7 +52,7 @@ When your agent wants a change, it sends a signed request for a new permission, 
 
 ## Signed reports
 
-Each check-in from your agent is a signed report of typed reason codes. Your browser verifies the signature before it shows the report next to the on-chain trade. See [Activity and results](/docs/activity-and-results).
+Each check-in from your agent is a signed report of typed reason codes. Your browser verifies the signature before it shows the report next to the on-chain trade. Reports are delivered on Hedera testnet. Base Sepolia has no intake for them yet. See [Activity and results](/docs/activity-and-results).
 
 ## Next step
 
