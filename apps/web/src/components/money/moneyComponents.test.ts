@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import type { HoldPayloadV2 } from "@/components/plan/types";
 import {
   DEFAULT_CHART_RANGES,
   EndStateCard,
@@ -18,6 +19,7 @@ import {
   deriveEndStateKind,
   deriveMoneyActions,
   describeHistoryCoverage,
+  describeSummaryStatus,
   fillsForPlanAsset,
   formatBpsPct,
   formatPriceE8,
@@ -1192,6 +1194,211 @@ describe("MoneyActions & WalletPreview", () => {
       renderToStaticMarkup(createElement(PlanResults, { summary: tdNullOldestSummary })),
     );
     expect(tdNullResultsText).toContain("tWBTC Chainlink · 02:30 UTC");
+  });
+
+  it("maps routine paused activities (cooldown, news window) to calm info badges and keeps max-buys, unknown pauses, and parked stops alerting", () => {
+    const base = loadSummaryFixture("trench-digger-take-profit");
+    const withPausedReason = (reasonCode: string | null): VaultSummaryV1 => ({
+      ...base,
+      plan: base.plan
+        ? {
+            ...base.plan,
+            state: "running",
+            activity: "paused",
+            latest: reasonCode === null ? null : { grantId: "5", sequence: "116", reasonCode },
+          }
+        : null,
+    });
+
+    const cooldownReport: HoldPayloadV2 = {
+      schemaVersion: "2",
+      strategy: { name: "trench-digger", version: "2.0.0", rulebook: "trench-digger-2.0.0" },
+      provider: { name: "rules" },
+      dryRun: false,
+      state: "paused",
+      reasonCode: "cooldown",
+      reasons: [
+        {
+          code: "cooldown",
+          fields: [
+            { key: "every", kind: "seconds", value: "21600" },
+            { key: "next", kind: "time", value: "1796457371" },
+            { key: "wait", kind: "seconds", value: "10080" },
+          ],
+        },
+      ],
+      watch: [],
+      checkedAt: "1796447305",
+      nextCheckAt: "1796447605",
+      coalesce: { count: "39", sinceAt: "1796436072" },
+      checks: [{ name: "cooldown", ok: false }],
+    };
+
+    // Cooldown without report -> info badge without next-buy detail
+    const cooldownSummary = withPausedReason("cooldown");
+    expect(describeSummaryStatus(cooldownSummary)).toEqual({
+      label: "Trench Digger · Resting between buys",
+      kind: "info",
+    });
+
+    // Cooldown with a verified report bound to this vault and plan.latest.grantId, `next` still ahead
+    // -> info badge + "Next buy after 07:56 UTC" detail
+    const beforeNext = "1796447456";
+    const boundCooldown = { report: cooldownReport, grantId: "5", vault: base.vault };
+    expect(describeSummaryStatus(cooldownSummary, { latest: boundCooldown, nowSeconds: beforeNext })).toEqual({
+      label: "Trench Digger · Resting between buys",
+      kind: "info",
+      detail: "Next buy after 07:56 UTC",
+    });
+
+    const cooldownTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: cooldownSummary,
+        nowSeconds: beforeNext,
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(cooldownTilesHtml).toContain("badge-info");
+    expect(cooldownTilesHtml).toContain("Trench Digger · Resting between buys");
+    expect(cooldownTilesHtml).toContain("Next buy after 07:56 UTC");
+    expect(cooldownTilesHtml).not.toContain("Trench Digger · Paused");
+
+    // Report from another grant of the same plan -> no detail
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { ...boundCooldown, grantId: "6" },
+        nowSeconds: beforeNext,
+      }),
+    ).toEqual({ label: "Trench Digger · Resting between buys", kind: "info" });
+    const crossGrantTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: cooldownSummary,
+        nowSeconds: beforeNext,
+        latestReport: cooldownReport,
+        latestReportGrantId: "6",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(crossGrantTilesHtml).toContain("Trench Digger · Resting between buys");
+    expect(crossGrantTilesHtml).not.toContain("Next buy after");
+
+    // Report signed for another vault, or with no envelope binding -> no detail
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { ...boundCooldown, vault: "0x1111111111111111111111111111111111111111" },
+        nowSeconds: beforeNext,
+      }).detail,
+    ).toBeUndefined();
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { report: cooldownReport, grantId: null, vault: null },
+        nowSeconds: beforeNext,
+      }).detail,
+    ).toBeUndefined();
+
+    // `next` already passed -> no detail, at the exact second and after it
+    expect(
+      describeSummaryStatus(cooldownSummary, { latest: boundCooldown, nowSeconds: "1796457371" }).detail,
+    ).toBeUndefined();
+    expect(
+      describeSummaryStatus(cooldownSummary, { latest: boundCooldown, nowSeconds: "1796460000" }).detail,
+    ).toBeUndefined();
+    const pastTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: cooldownSummary,
+        nowSeconds: "1796460000",
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(pastTilesHtml).toContain("Trench Digger · Resting between buys");
+    expect(pastTilesHtml).not.toContain("Next buy after");
+
+    // Null plan reason with a verified cooldown report -> warning "Paused", no detail.
+    // The report never decides the class.
+    const nullReasonSummary = withPausedReason(null);
+    expect(
+      describeSummaryStatus(nullReasonSummary, { latest: boundCooldown, nowSeconds: beforeNext }),
+    ).toEqual({ label: "Trench Digger · Paused", kind: "warning" });
+    const nullReasonTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: nullReasonSummary,
+        nowSeconds: beforeNext,
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(nullReasonTilesHtml).toContain("badge-warning");
+    expect(nullReasonTilesHtml).toContain("Trench Digger · Paused");
+    expect(nullReasonTilesHtml).not.toContain("Resting between buys");
+    expect(nullReasonTilesHtml).not.toContain("Next buy after");
+
+    // Non-cooldown latest report must not leak a stale `next` timestamp onto cooldown status
+    const mismatchedReport: HoldPayloadV2 = {
+      ...cooldownReport,
+      state: "waiting",
+      reasonCode: "no-dip",
+    };
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { ...boundCooldown, report: mismatchedReport },
+        nowSeconds: beforeNext,
+      }),
+    ).toEqual({
+      label: "Trench Digger · Resting between buys",
+      kind: "info",
+    });
+
+    // News window codes -> calm info badge "Waiting out a news event"
+    for (const newsCode of [
+      "news-fomc",
+      "news-cpi",
+      "news-hack",
+      "news-panic",
+      "news-stable-depeg",
+      "news-usdt-depeg",
+    ]) {
+      expect(describeSummaryStatus(withPausedReason(newsCode)), newsCode).toEqual({
+        label: "Trench Digger · Waiting out a news event",
+        kind: "info",
+      });
+    }
+
+    // News check outage fails safe as warning "Paused" (not a scheduled news event)
+    expect(describeSummaryStatus(withPausedReason("news-unavailable"))).toEqual({
+      label: "Trench Digger · Paused",
+      kind: "warning",
+    });
+
+    // Max buys reached -> keep warning styling with plain label
+    expect(describeSummaryStatus(withPausedReason("max-buys-today"))).toEqual({
+      label: "Trench Digger · Buy limit reached",
+      kind: "warning",
+    });
+
+    // Unknown or missing paused reason -> fail-safe warning "Paused"
+    expect(describeSummaryStatus(withPausedReason("future-unknown-code"))).toEqual({
+      label: "Trench Digger · Paused",
+      kind: "warning",
+    });
+    expect(describeSummaryStatus(withPausedReason(null))).toEqual({
+      label: "Trench Digger · Paused",
+      kind: "warning",
+    });
+
+    // Real loss-stop park stays danger "Paused at loss stop"
+    const parkedSummary: VaultSummaryV1 = {
+      ...base,
+      plan: base.plan ? { ...base.plan, state: "parked", activity: "paused" } : null,
+    };
+    expect(describeSummaryStatus(parkedSummary)).toEqual({
+      label: "Trench Digger · Paused at loss stop",
+      kind: "danger",
+    });
   });
 });
 

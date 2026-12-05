@@ -42,13 +42,13 @@ export function deriveSpriteState(input: {
   if (input.unverifiedHosted) {
     return "idle";
   }
-  if (
-    input.planState === "parked" ||
-    input.reportState === "parked" ||
-    input.activity === "paused" ||
-    input.reportState === "paused"
-  ) {
+  // Only a real park (loss stop) shows the Parked pose. Every other pause, routine or warning,
+  // shows the waiting pose; Heartbeat marks it resting, and the badge carries any warning.
+  if (input.planState === "parked" || input.reportState === "parked") {
     return "parked";
+  }
+  if (input.activity === "paused" || input.reportState === "paused") {
+    return "waiting";
   }
   if (input.endReason === "took-profit") {
     return "celebrating";

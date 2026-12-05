@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Hex } from "viem";
 import { getChainConfig } from "@/config/chains";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../SignedFlowState";
 import {
   deriveSpriteState,
+  describePausedActivity,
   FarmhandSprite,
   Heartbeat,
   PLAN_ACTION_COPY,
@@ -274,7 +275,10 @@ describe("FarmhandSprite & plan.css token purity", () => {
     expect(deriveSpriteState({ planState: "running", activity: "sell-only", liveness: "live" })).toBe("working");
     expect(deriveSpriteState({ planState: "finished", endReason: "took-profit", liveness: "live" })).toBe("celebrating");
     expect(deriveSpriteState({ planState: "parked", liveness: "live" })).toBe("parked");
-    expect(deriveSpriteState({ planState: "running", activity: "paused", liveness: "live" })).toBe("parked");
+    // Only a real park shows Parked; a pause without a park rests in the waiting pose.
+    expect(deriveSpriteState({ planState: "running", activity: "paused", liveness: "live" })).toBe("waiting");
+    expect(deriveSpriteState({ planState: "running", reportState: "paused", liveness: "live" })).toBe("waiting");
+    expect(deriveSpriteState({ planState: "running", reportState: "parked", liveness: "live" })).toBe("parked");
     expect(deriveSpriteState({ planState: "finished", endReason: "stopped", liveness: "live" })).toBe("idle");
     expect(deriveSpriteState({ planState: "running", activity: "no-cash", liveness: "live" })).toBe("idle");
     expect(deriveSpriteState({ planState: "running", activity: "waiting", liveness: "quiet" })).toBe("idle");
@@ -1136,5 +1140,308 @@ describe("SignedFlowState HireWakeupScene", () => {
     expect(tradedWakeupHtml).not.toContain("Signed by Trench Digger");
     expect(tradedWakeupHtml).not.toContain("Waiting for the first signed check.");
     assertCopyRules(tradedWakeupHtml, "HireWakeupScene:traded");
+  });
+});
+
+describe("Routine paused activities vs alert pauses in PlanStory and FarmhandSprite", () => {
+  const cooldownReport: HoldPayloadV2 = {
+    schemaVersion: "2",
+    strategy: { name: "trench-digger", version: "2.0.0", rulebook: "trench-digger-2.0.0" },
+    provider: { name: "rules" },
+    settingsHash: tdPlan.settings?.hash,
+    dryRun: false,
+    state: "paused",
+    reasonCode: "cooldown",
+    reasons: [
+      {
+        code: "cooldown",
+        fields: [
+          { key: "every", kind: "seconds", value: "21600" },
+          { key: "next", kind: "time", value: "1796457371" },
+          { key: "wait", kind: "seconds", value: "10080" },
+        ],
+      },
+    ],
+    watch: [],
+    checkedAt: "1796447305",
+    nextCheckAt: "1796447605",
+    coalesce: { count: "39", sinceAt: "1796436072" },
+    checks: [{ name: "cooldown", ok: false }],
+  };
+
+  const VAULT = "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272";
+  const BEFORE_NEXT = "1796447456";
+  const boundContext = {
+    latest: { report: cooldownReport, grantId: "5", vault: VAULT },
+    planGrantId: "5",
+    vault: VAULT,
+    nowSeconds: BEFORE_NEXT,
+  };
+
+  it("renders cooldown, news window, max-buys, unknown pauses, and real parked stops with matching copy catalog labels and sprite states", () => {
+    const pausedPlan = (reasonCode: string | null): VaultPlanSummary => ({
+      ...tdPlan,
+      state: "running",
+      activity: "paused",
+      latest: reasonCode === null ? null : { grantId: "5", sequence: "116", reasonCode },
+    });
+
+    // 1. Cooldown -> calm info badge, Next buy detail in Right now beat, Resting sprite (not Parked)
+    expect(describePausedActivity("cooldown", boundContext)).toEqual({
+      label: "Resting between buys",
+      rightNowLabel: "Resting between buys",
+      kind: "info",
+      detail: "Next buy after 07:56 UTC",
+      routine: true,
+    });
+    expect(deriveSpriteState({ planState: "running", activity: "paused", liveness: "live" })).toBe("waiting");
+
+    const cooldownHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("cooldown"),
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: VAULT,
+        vault: VAULT,
+        proof: TEST_VERIFIED_PROOF,
+        nowSeconds: BEFORE_NEXT,
+        config: hedera,
+      }),
+    );
+    expect(cooldownHtml).toContain("badge-info");
+    expect(cooldownHtml).toContain("Resting between buys");
+    expect(cooldownHtml).toContain("Next buy after 07:56 UTC");
+    expect(cooldownHtml).toContain('data-sprite-state="waiting"');
+    expect(cooldownHtml).toContain(">Resting<");
+    expect(cooldownHtml).not.toContain("Trading paused");
+    expect(cooldownHtml).not.toContain(">Parked<");
+    assertCopyRules(cooldownHtml, "PlanStory:cooldown");
+
+    // 2. News window -> calm info badge "Waiting out a news event" and Resting sprite
+    for (const newsCode of [
+      "news-fomc",
+      "news-cpi",
+      "news-hack",
+      "news-panic",
+      "news-stable-depeg",
+      "news-usdt-depeg",
+    ]) {
+      expect(describePausedActivity(newsCode), newsCode).toEqual({
+        label: "Waiting out a news event",
+        rightNowLabel: "Waiting out a news event",
+        kind: "info",
+        routine: true,
+      });
+    }
+
+    const newsHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("news-fomc"),
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(newsHtml).toContain("badge-info");
+    expect(newsHtml).toContain("Waiting out a news event");
+    expect(newsHtml).not.toContain("Trading paused");
+    assertCopyRules(newsHtml, "PlanStory:news");
+
+    // 3. Max buys reached -> warning badge "Buy limit reached"
+    expect(describePausedActivity("max-buys-today")).toEqual({
+      label: "Buy limit reached",
+      rightNowLabel: "Buy limit reached",
+      kind: "warning",
+      routine: false,
+    });
+
+    const maxBuysHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("max-buys-today"),
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(maxBuysHtml).toContain("badge-warning");
+    expect(maxBuysHtml).toContain("Buy limit reached");
+    // A buy limit is a warning pause, not a park: resting pose, never the Parked pill.
+    expect(maxBuysHtml).toContain('data-sprite-state="waiting"');
+    expect(maxBuysHtml).toContain(">Resting<");
+    expect(maxBuysHtml).not.toContain('data-sprite-state="parked"');
+    expect(maxBuysHtml).not.toContain(">Parked<");
+    assertCopyRules(maxBuysHtml, "PlanStory:max-buys");
+
+    // 4. Unknown / null paused reason -> fail-safe warning "Paused" / "Trading paused"
+    expect(describePausedActivity("unrecognized-pause")).toEqual({
+      label: "Paused",
+      rightNowLabel: "Trading paused",
+      kind: "warning",
+      routine: false,
+    });
+    expect(describePausedActivity(null)).toEqual({
+      label: "Paused",
+      rightNowLabel: "Trading paused",
+      kind: "warning",
+      routine: false,
+    });
+
+    const unknownHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("unrecognized-pause"),
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(unknownHtml).toContain("badge-warning");
+    expect(unknownHtml).toContain(">Paused<");
+    expect(unknownHtml).toContain("Trading paused");
+    expect(unknownHtml).toContain('data-sprite-state="waiting"');
+    expect(unknownHtml).not.toContain(">Parked<");
+    assertCopyRules(unknownHtml, "PlanStory:unknown-pause");
+
+    // 5. Real parked stop stays "Parked" / "Paused at your loss stop" even if reasonCode were cooldown
+    const parkedHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: { ...pausedPlan("cooldown"), state: "parked" },
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(parkedHtml).toContain("Paused at your loss stop");
+    expect(parkedHtml).toContain('data-sprite-state="parked"');
+    assertCopyRules(parkedHtml, "PlanStory:parked");
+  });
+});
+
+describe("Cooldown detail binding: plan reason, grant, vault, and time", () => {
+  const VAULT = "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272";
+  const BEFORE_NEXT = "1796447456";
+  const cooldownReport: HoldPayloadV2 = {
+    schemaVersion: "2",
+    strategy: { name: "trench-digger", version: "2.0.0", rulebook: "trench-digger-2.0.0" },
+    provider: { name: "rules" },
+    settingsHash: tdPlan.settings?.hash,
+    dryRun: false,
+    state: "paused",
+    reasonCode: "cooldown",
+    reasons: [
+      {
+        code: "cooldown",
+        fields: [
+          { key: "every", kind: "seconds", value: "21600" },
+          { key: "next", kind: "time", value: "1796457371" },
+        ],
+      },
+    ],
+    watch: [],
+    checkedAt: "1796447305",
+    nextCheckAt: "1796447605",
+    coalesce: { count: "39", sinceAt: "1796436072" },
+    checks: [{ name: "cooldown", ok: false }],
+  };
+  const bound = { report: cooldownReport, grantId: "5", vault: VAULT };
+  const pausedPlan = (latest: VaultPlanSummary["latest"]): VaultPlanSummary => ({
+    ...tdPlan,
+    state: "running",
+    activity: "paused",
+    latest,
+  });
+  const renderStory = (plan: VaultPlanSummary, grantId: string | null, nowSeconds = BEFORE_NEXT) =>
+    renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan,
+        latestReport: cooldownReport,
+        latestReportGrantId: grantId,
+        latestReportVault: VAULT,
+        vault: VAULT,
+        proof: TEST_VERIFIED_PROOF,
+        nowSeconds,
+        config: hedera,
+      }),
+    );
+
+  it("classifies a null plan reason as warning Paused even with a verified cooldown report", () => {
+    expect(
+      describePausedActivity(null, { latest: bound, planGrantId: "5", vault: VAULT, nowSeconds: BEFORE_NEXT }),
+    ).toEqual({ label: "Paused", rightNowLabel: "Trading paused", kind: "warning", routine: false });
+    expect(
+      describePausedActivity(undefined, { latest: bound, planGrantId: "5", vault: VAULT, nowSeconds: BEFORE_NEXT }),
+    ).toEqual({ label: "Paused", rightNowLabel: "Trading paused", kind: "warning", routine: false });
+
+    // PlanStory badge and Right now beat agree with the header: warning Paused, no detail.
+    const html = renderStory(pausedPlan(null), "5");
+    expect(html).toContain("badge-warning");
+    expect(html).toContain(">Paused<");
+    expect(html).toContain("Trading paused");
+    expect(html).not.toContain("Resting between buys");
+    expect(html).not.toContain("Next buy after");
+  });
+
+  it("shows the detail only for a report bound to plan.latest.grantId and the vault on screen", () => {
+    const ctx = { planGrantId: "5", vault: VAULT, nowSeconds: BEFORE_NEXT };
+    expect(describePausedActivity("cooldown", { ...ctx, latest: bound }).detail).toBe("Next buy after 07:56 UTC");
+    // Cross-grant: the verified report belongs to another grant of the same plan.
+    expect(describePausedActivity("cooldown", { ...ctx, latest: { ...bound, grantId: "6" } })).toEqual({
+      label: "Resting between buys",
+      rightNowLabel: "Resting between buys",
+      kind: "info",
+      routine: true,
+    });
+    // Other vault, missing binding, or missing plan grant.
+    expect(
+      describePausedActivity("cooldown", {
+        ...ctx,
+        latest: { ...bound, vault: "0x1111111111111111111111111111111111111111" },
+      }).detail,
+    ).toBeUndefined();
+    expect(
+      describePausedActivity("cooldown", { ...ctx, latest: { report: cooldownReport, grantId: null, vault: null } })
+        .detail,
+    ).toBeUndefined();
+    expect(describePausedActivity("cooldown", { ...ctx, planGrantId: null, latest: bound }).detail).toBeUndefined();
+    // Vault comparison ignores address case.
+    expect(
+      describePausedActivity("cooldown", { ...ctx, vault: VAULT.toUpperCase().replace("0X", "0x"), latest: bound })
+        .detail,
+    ).toBe("Next buy after 07:56 UTC");
+
+    const matchHtml = renderStory(pausedPlan({ grantId: "5", sequence: "116", reasonCode: "cooldown" }), "5");
+    expect(matchHtml).toContain("Next buy after 07:56 UTC");
+    const crossGrantHtml = renderStory(pausedPlan({ grantId: "5", sequence: "116", reasonCode: "cooldown" }), "6");
+    expect(crossGrantHtml).toContain("Resting between buys");
+    expect(crossGrantHtml).not.toContain("Next buy after");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("defaults the comparison time to the wall clock when no time is injected", () => {
+    const ctx = { latest: bound, planGrantId: "5", vault: VAULT };
+    vi.useFakeTimers();
+    vi.setSystemTime(1796457000 * 1000);
+    expect(describePausedActivity("cooldown", ctx).detail).toBe("Next buy after 07:56 UTC");
+    vi.setSystemTime(1796457400 * 1000);
+    expect(describePausedActivity("cooldown", ctx).detail).toBeUndefined();
+  });
+
+  it("hides the detail once the cooldown next time is not in the future", () => {
+    const ctx = { latest: bound, planGrantId: "5", vault: VAULT };
+    expect(describePausedActivity("cooldown", { ...ctx, nowSeconds: "1796457370" }).detail).toBe(
+      "Next buy after 07:56 UTC",
+    );
+    expect(describePausedActivity("cooldown", { ...ctx, nowSeconds: "1796457371" }).detail).toBeUndefined();
+    expect(describePausedActivity("cooldown", { ...ctx, nowSeconds: 1796460000n }).detail).toBeUndefined();
+
+    const pastHtml = renderStory(
+      pausedPlan({ grantId: "5", sequence: "116", reasonCode: "cooldown" }),
+      "5",
+      "1796460000",
+    );
+    expect(pastHtml).toContain("Resting between buys");
+    expect(pastHtml).not.toContain("Next buy after");
   });
 });

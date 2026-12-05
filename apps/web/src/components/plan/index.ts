@@ -1,5 +1,8 @@
 export {
   catalogDisplayName,
+  boundCooldownNextTime,
+  describePausedActivity,
+  extractCooldownNextTime,
   formatBpsPercent,
   formatCatalogField,
   formatPriceE8,
@@ -7,6 +10,9 @@ export {
   formatUtcClock,
   formatUtcDay,
   isHostedSettingsUnverified,
+  isNewsPauseReasonCode,
+  isRoutinePauseReasonCode,
+  NEWS_PAUSE_REASON_CODES,
   renderCatalogReason,
   renderHostedSettingsLine,
   renderLivenessLine,
@@ -15,7 +21,12 @@ export {
   renderPlanParkedLine,
   settingsHashMatches,
 } from "./catalogAdapter";
-export type { PlanExitSummaryInput } from "./catalogAdapter";
+export type {
+  PausedActivityContext,
+  PausedActivityDescription,
+  PlanExitSummaryInput,
+  VerifiedLatestReport,
+} from "./catalogAdapter";
 export {
   deriveSpriteState,
   FarmhandSprite,
