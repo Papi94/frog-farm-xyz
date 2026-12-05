@@ -71,7 +71,8 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(text).toContain("Bring your own AI agent, or hire a Farmhand. Farmhands are ready-made, automated trading agents we run for you.");
     expect(text).toContain("Agents can lose money. Your vault limits how much.");
     expect(text.match(/\bAI\b/g)).toHaveLength(1);
-    // Two buttons: bring your own agent, or hire a Farmhand.
+    // Disconnected: Connect wallet leads, and the two agent buttons follow as secondary.
+    expect(html).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*>.*?Connect wallet<\/button>/);
     const actions = stripTags(html.match(/class="meadow-primary-actions">([\s\S]*?)<\/div>/)![1]);
     expect(actions).toContain("Bring your own agent");
     expect(actions).toContain("Hire a Farmhand");
@@ -81,11 +82,30 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(html).toContain(`/agents/pair?vault=${VAULT}`);
     expect(html).toContain(`/farmhands?vault=${VAULT}`);
     expect(html).toContain(`/agents/templates?vault=${VAULT}`);
+    expect(html).not.toContain('data-faucet-mode="drip"');
+    expect(html).not.toContain('data-faucet-mode="contract"');
     expect(text).toContain("Start with a template or a Farmhand");
     // Trench Digger leads the Farmhand cards; Weathervane stays visible and links to its own page.
     expect(text.indexOf("Trench Digger")).toBeLessThan(text.indexOf("Weathervane"));
     expect(html).toContain(`/farmhands?vault=${VAULT}&amp;farmhand=weathervane`);
     expect(text).not.toMatch(/Ready-made agent|TEMPLATES & READY-MADE/);
+
+    // Connected: Bring your own agent is the primary button, Hire a Farmhand the secondary.
+    const connectedHtml = renderToStaticMarkup(
+      createElement(HomeHeroStage, {
+        account: VAULT,
+        config: hedera,
+        liveChains,
+        vault: VAULT,
+        onConnect: noop,
+        onPlant: noop,
+        onSwitchLive: noop,
+      }),
+    );
+    expect(connectedHtml).toMatch(/game-btn-gold game-btn-hero[^>]*>.*?Bring your own agent<\/a>/);
+    expect(connectedHtml).toMatch(/game-btn-wood[^>]*>.*?Hire a Farmhand<\/a>/);
+    expect(stripTags(connectedHtml)).not.toContain("Connect wallet");
+    expect(stripTags(connectedHtml)).toContain("Create your first vault");
 
     // 3-step visual
     expect(text).toContain("Pair your agent");

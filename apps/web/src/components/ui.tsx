@@ -11,6 +11,7 @@ import { formatUnits } from "viem";
 import { art, farmhands, type FarmhandId } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { dialogTabTarget } from "@/lib/dialogFocus";
+import { registerOpenDialog } from "@/lib/openDialogs";
 import { formatUtc, shortAddress } from "@/lib/format";
 import type { TxState } from "@/lib/tx";
 import { windowProgress } from "@/lib/windowProgress";
@@ -586,18 +587,21 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Accessible dialog: focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. */
-export function Modal({ title, onClose, children, footer, closeDisabled = false, initialFocus }: {
+export function Modal({ title, onClose, children, footer, closeDisabled = false, initialFocus, dialogKind }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   closeDisabled?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Registry kind for this dialog while open; lets auto-open logic ignore its own dialog. */
+  dialogKind?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const dismiss = useEffectEvent(() => onClose());
+  useEffect(() => registerOpenDialog(dialogKind), [dialogKind]);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     (initialFocus?.current ?? ref.current)?.focus();

@@ -22,7 +22,7 @@ Frog Farm is live on two testnets today. Mainnets are supported in the app and n
 
 ## Get test funds
 
-Open **Test funds** from the top bar.
+Connect your wallet, then open **Get test funds** from the wallet menu. It also opens by itself when your wallet has no test funds.
 
 - **Hedera testnet:** paste any wallet address and pass a quick check. You get test HBAR for gas plus `tUSDC` and `tWBTC`. No wallet connection or signature is needed. Creating a vault uses about 5 HBAR.
 - **Base Sepolia:** tokens only. Connect your wallet and claim `tUSDC` and `tWBTC` from the faucet contract. You pay the gas, so bring a little Base Sepolia ETH.
