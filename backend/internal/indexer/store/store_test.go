@@ -274,8 +274,8 @@ func TestTokenWeakeningPermanentlyInvalidatesOnlyOlderGrantsThatUseIt(t *testing
 	cancel := tx(55)
 	if err := s.CommitChain(store.ChainBatch{From: 13, To: 15, ToHash: it.BlockHash(15), Logs: []store.RawLog{
 		it.GrantCreated(t, v, 2, op, tokenB, target, it.At{Block: 13, Time: 1015, Tx: tx(54)}),
-		it.TokenProtectionWeakened(t, v, tokenA, 3, it.At{Block: 14, Time: 1020, Tx: cancel}),
-		it.TokenProtectionWeakened(t, v, tokenA, 3, it.At{Block: 14, Time: 1020, Index: 1, Tx: cancel}),
+		it.TokenProtectionWeakened(t, v, tokenA, big.NewInt(3), it.At{Block: 14, Time: 1020, Tx: cancel}),
+		it.TokenProtectionWeakened(t, v, tokenA, big.NewInt(3), it.At{Block: 14, Time: 1020, Index: 1, Tx: cancel}),
 		it.GrantCreated(t, v, 3, op, tokenA, tokenB, it.At{Block: 14, Time: 1020, Index: 2, Tx: cancel}),
 		it.TokenSet(t, v, tokenA, feed, it.At{Block: 15, Time: 1030, Tx: tx(56)}),
 	}}, false); err != nil {
@@ -314,4 +314,51 @@ func TestTokenWeakeningPermanentlyInvalidatesOnlyOlderGrantsThatUseIt(t *testing
 	s = open(t, dir)
 	defer s.Close()
 	check(s)
+}
+
+func TestTokenProtectionCutoffUsesFullEventUint256(t *testing.T) {
+	maxUint256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	for _, tc := range []struct {
+		name   string
+		cutoff *big.Int
+		final  bool
+	}{
+		{"zero invalidates nothing", big.NewInt(0), false},
+		{"one leaves grant one valid", big.NewInt(1), false},
+		{"largest cutoff emitted by this vault", new(big.Int).SetUint64(uint64(^uint32(0))), true},
+		{"first cutoff above uint32", new(big.Int).Lsh(big.NewInt(1), 32), true},
+		{"largest ABI cutoff", maxUint256, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := open(t, t.TempDir())
+			defer s.Close()
+			if err := s.CommitChain(chainHistory(t)[0], false); err != nil {
+				t.Fatal(err)
+			}
+			v := it.VectorVault
+			at := it.At{Block: 13, Time: 1020, Tx: tx(57)}
+			if err := s.CommitChain(store.ChainBatch{From: 13, To: 13, ToHash: it.BlockHash(13), Logs: []store.RawLog{
+				it.TokenProtectionWeakened(t, v, tokenA, tc.cutoff, at),
+				it.GrantCreated(t, v, 2, it.DevAddress(t, 1), tokenB, target,
+					it.At{Block: 13, Time: 1020, Index: 1, Tx: at.Tx}),
+			}}, false); err != nil {
+				t.Fatal(err)
+			}
+			g, found := s.Grant(v, "1")
+			if !found || g.Invalidated != tc.final {
+				t.Fatalf("grant 1 at cutoff %s: %+v", tc.cutoff, g)
+			}
+			page, _, err := s.Activity(v, "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range page.Items {
+				if hire, ok := item.(*store.ActivityHire); ok && hire.Block == 13 && len(hire.Raw) > 0 &&
+					hire.Raw[0].Event == "TokenProtectionWeakened" && hire.Raw[0].Args["firstValidGrantId"] == tc.cutoff.String() {
+					return
+				}
+			}
+			t.Fatal("the validly encoded cutoff event was dropped")
+		})
+	}
 }

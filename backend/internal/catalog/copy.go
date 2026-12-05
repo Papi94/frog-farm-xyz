@@ -18,6 +18,7 @@ var byoEntries = map[string]Entry{
 
 // planEntries are the plan state, activity, end reason, liveness, settings, and chain lines.
 var planEntries = map[string]Entry{
+	"vault-oracle-required":                      entry("plan", "Trading is held because this vault requires the Chainlink price check for every allowed token."),
 	"grant-invalidated":                          entry("plan", "Permission cancelled because token protection was loosened"),
 	"plan-grants-will-be-invalidated":            entry("plan", "Changing token protection will permanently cancel these permissions."),
 	"plan-grant-invalidation-review-unavailable": entry("plan", "Could not check every permission affected by this change. Try again."),

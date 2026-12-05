@@ -2027,6 +2027,11 @@
       "template": "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow.",
       "fields": []
     },
+    "vault-oracle-required": {
+      "group": "plan",
+      "template": "Trading is held because this vault requires the Chainlink price check for every allowed token.",
+      "fields": []
+    },
     "wrong-target": {
       "group": "plan",
       "template": "The hire transaction was not sent to this vault.",

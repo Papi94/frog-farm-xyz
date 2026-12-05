@@ -520,7 +520,7 @@ func TestInvalidatedPlanFinishesAndHeartbeatGoesQuiet(t *testing.T) {
 	block := cursor.Block + 1
 	at := it.At{Block: block, Time: t0 + 3000, Tx: it.BlockHash(block)}
 	if err := s.CommitChain(store.ChainBatch{From: block, To: block, ToHash: it.BlockHash(block), Logs: []store.RawLog{
-		it.TokenProtectionWeakened(t, planVlt, stableT, 5, at),
+		it.TokenProtectionWeakened(t, planVlt, stableT, big.NewInt(5), at),
 	}}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -533,4 +533,25 @@ func TestInvalidatedPlanFinishesAndHeartbeatGoesQuiet(t *testing.T) {
 		*summary.Plan.EndReason != store.EndStopped {
 		t.Fatalf("summary: %+v %v", summary, err)
 	}
+}
+
+func TestHeartbeatCapsInvalidatedIDsAtSchemaLimit(t *testing.T) {
+	s := open(t, t.TempDir())
+	defer s.Close()
+	v := it.VectorVault
+	op := it.DevAddress(t, 1)
+	logs := []store.RawLog{it.VaultCreated(it.Factory, it.Owner, v, it.At{Block: 10, Time: t0, Tx: tx(1)})}
+	for id := int64(1); id <= 65; id++ {
+		logs = append(logs, it.GrantCreated(t, v, id, op, tokenA, tokenB,
+			it.At{Block: 11, Time: t0 + 1, Index: uint(id - 1), Tx: tx(2)}))
+	}
+	logs = append(logs, it.TokenProtectionWeakened(t, v, tokenA, big.NewInt(66), it.At{Block: 12, Time: t0 + 2, Tx: tx(3)}))
+	if err := s.CommitChain(store.ChainBatch{From: 10, To: 12, ToHash: it.BlockHash(12), Logs: logs}, false); err != nil {
+		t.Fatal(err)
+	}
+	hb, ok := s.Heartbeat(v, t0+3)
+	if !ok || len(hb.InvalidatedGrants) != 64 {
+		t.Fatalf("heartbeat contains %d invalidated grants", len(hb.InvalidatedGrants))
+	}
+	validate(t, compileSchema(t, "indexer/heartbeat.v1.schema.json"), hb)
 }

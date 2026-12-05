@@ -25,7 +25,7 @@ import (
 
 // Limits from the read schemas.
 const (
-	maxHeartbeatReports = 64
+	maxHeartbeatReports = 64 // heartbeat.v1 bounds both reports and invalidatedGrants at 64.
 	maxRawEvents        = 64
 	maxTradeReports     = 8
 	maxItemGrants       = 32

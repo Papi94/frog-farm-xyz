@@ -406,7 +406,9 @@ func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 			return err
 		}
 		cutoff, err := asBig(vals[0])
-		if err != nil || !cutoff.IsUint64() || cutoff.Sign() <= 0 || cutoff.Uint64() > uint64(^uint32(0)) {
+		// The current implementation emits [1, MaxUint32], but the ABI uses uint256.
+		// Its meaning is always exclusive: no grant is below zero, and larger cutoffs need no coercion.
+		if err != nil {
 			return errLayout
 		}
 		for _, id := range v.grantOrder {

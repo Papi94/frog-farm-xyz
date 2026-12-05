@@ -159,9 +159,9 @@ func GrantRevoked(v common.Address, id int64, at At) store.RawLog {
 }
 
 // TokenProtectionWeakened builds the on-chain cutoff for the token.
-func TokenProtectionWeakened(t testing.TB, v, token common.Address, firstValid int64, at At) store.RawLog {
+func TokenProtectionWeakened(t testing.TB, v, token common.Address, firstValid *big.Int, at At) store.RawLog {
 	return raw(v, at, []common.Hash{topic0("TokenProtectionWeakened"), addrTopic(token)},
-		pack(t, "TokenProtectionWeakened", big.NewInt(firstValid)))
+		pack(t, "TokenProtectionWeakened", firstValid))
 }
 
 // TokenSet builds a TokenSet log.

@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { ContractFunctionRevertedError, ContractFunctionZeroDataError, type PublicClient } from "viem";
+import { ContractFunctionRevertedError, ContractFunctionZeroDataError, createPublicClient, http, type PublicClient } from "viem";
 import { encodeMulticall, encodeRevoke, encodeSetTokens, type TokenConfigInput } from "./vaultCalls";
 import {
-  canOfferOracleOptOut, protectionReviewAllowsSigning, readGrantAuthority, readVaultSafety, reviewTokenProtection,
+  canOfferOracleOptOut, protectionReviewAllowsSigning, readGrantAuthority, readGrantInvalidated, readVaultSafety, reviewTokenProtection,
   weakensProtection,
 } from "./vaultSafety";
 
@@ -28,6 +29,19 @@ describe("hardened vault views", () => {
     expect(canOfferOracleOptOut(await readVaultSafety(client, vault))).toBe(true);
   });
 
+  it.each([
+    ["Hedera testnet", { code: 3, message: "execution reverted: CONTRACT_REVERT_EXECUTED", data: "0x" }],
+    ["Base Sepolia", { code: 3, message: "execution reverted" }],
+  ])("accepts the recorded %s legacy response through the viem HTTP transport", async (_chain, error) => {
+    const fetchFn: typeof fetch = async (request, init) => {
+      const { id } = await new Request(request, init).json();
+      return Response.json({ jsonrpc: "2.0", id, error });
+    };
+    const client = createPublicClient({ transport: http("https://legacy.test", { fetchFn, retryCount: 0 }) });
+    await expect(readVaultSafety(client, vault)).resolves.toBeUndefined();
+    await expect(readGrantInvalidated(client, vault, 1n)).resolves.toBe(false);
+  });
+
   it("treats an invalidation as final and hides the opt-out on an oracle-required vault", async () => {
     const readContract = vi.fn(async ({ functionName }: { functionName: string }) => functionName === "getGrant"
       ? { operator: vault, revoked: false } : true);
@@ -46,6 +60,21 @@ describe("hardened vault views", () => {
 });
 
 describe("setTokens invalidation review", () => {
+  it("matches all 128 Forge-generated FrogVault._weakens vectors", () => {
+    const source = readFileSync(new URL("../../../../contracts/test/fixtures/FrogVaultWeakensVectors.sol", import.meta.url), "utf8");
+    const packed = source.match(/EXPECTED = (0x[0-9a-f]{32});/)?.[1];
+    expect(packed).toBeDefined();
+    const expected = BigInt(packed!);
+    for (let mask = 0; mask < 128; mask++) {
+      const bit = (index: number) => (mask & (1 << index)) !== 0;
+      const before = { ...previous, allowed: bit(0), oracleCheckDisabled: bit(1) };
+      const after = { allowed: bit(2), oracleCheckDisabled: bit(3), feed: bit(4) ? other : feed,
+        maxSpreadBps: bit(5) ? 101 : 100, maxStaleness: bit(6) ? 3601 : 3600 };
+      expect(weakensProtection(before, after), `contract vector ${mask}`)
+        .toBe(Boolean((expected >> BigInt(mask)) & 1n));
+    }
+  });
+
   it.each([{ allowed: false }, { oracleCheckDisabled: true }, { feed: other }, { maxSpreadBps: 101 }, { maxStaleness: 3601 }])(
     "matches FrogVault's weakening rule for %j", (change) => {
       expect(weakensProtection(previous, { ...previous, ...change })).toBe(true);

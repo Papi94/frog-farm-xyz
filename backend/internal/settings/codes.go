@@ -49,6 +49,7 @@ const (
 	// without a feed, which the vault itself refuses.
 	CodeTokenNotAllowed       = "token-not-allowed"
 	CodeOracleCheckDisabled   = "oracle-check-disabled"
+	CodeVaultOracleRequired   = "vault-oracle-required"
 	CodeSpreadAboveDefault    = "spread-above-default"
 	CodeStalenessAboveDefault = "staleness-above-default"
 	CodeFeedStale             = "feed-stale"

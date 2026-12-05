@@ -9,7 +9,7 @@ import type { TokenConfigInput } from "./vaultCalls";
 
 type Reader = Pick<PublicClient, "readContract">;
 
-function missingSelector(error: unknown): boolean {
+export function isMissingVaultSelector(error: unknown): boolean {
   if (!(error instanceof BaseError)) return false;
   const reverted = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
   if (reverted instanceof ContractFunctionRevertedError && (reverted.raw === "0x" ||
@@ -26,8 +26,17 @@ export async function readVaultSafety(client: Reader, vault: Address, blockNumbe
   try {
     return await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "requireOracle", blockNumber });
   } catch (error) {
-    if (!missingSelector(error)) throw error;
+    if (!isMissingVaultSelector(error)) throw error;
     return undefined;
+  }
+}
+
+export async function readGrantInvalidated(client: Reader, vault: Address, id: bigint, blockNumber?: bigint): Promise<boolean> {
+  try {
+    return await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "grantInvalidated", args: [id], blockNumber }) === true;
+  } catch (error) {
+    if (!isMissingVaultSelector(error)) throw error;
+    return false;
   }
 }
 
@@ -39,20 +48,19 @@ export async function readGrantAuthority(client: Reader, vault: Address, id: big
   const contract = { address: vault, abi: frogVaultAbi, blockNumber } as const;
   const grant = await client.readContract({ ...contract, functionName: "getGrant", args: [id] });
   const invalidated = !grant.revoked && !isAddressEqual(grant.operator, zeroAddress)
-    ? await client.readContract({ ...contract, functionName: "grantInvalidated", args: [id] }).catch((error: unknown) => {
-      if (missingSelector(error)) return false;
-      throw error;
-    })
+    ? await readGrantInvalidated(client, vault, id, blockNumber)
     : false;
-  return { ...grant, revoked: grant.revoked || invalidated === true, invalidated: invalidated === true };
+  return { ...grant, revoked: grant.revoked || invalidated, invalidated };
 }
 
 /** Matches FrogVault._weakens, including ordered duplicate token settings. */
 export function weakensProtection(previous: TokenConfigInput, next: TokenConfigInput): boolean {
-  return previous.allowed && (!next.allowed || (!previous.oracleCheckDisabled && (
-    next.oracleCheckDisabled || !isAddressEqual(previous.feed, next.feed) ||
-    next.maxSpreadBps > previous.maxSpreadBps || next.maxStaleness > previous.maxStaleness
-  )));
+  if (!previous.allowed) return false;
+  if (!next.allowed) return true;
+  if (previous.oracleCheckDisabled) return false;
+  if (next.oracleCheckDisabled) return true;
+  return !isAddressEqual(previous.feed, next.feed) ||
+    next.maxSpreadBps > previous.maxSpreadBps || next.maxStaleness > previous.maxStaleness;
 }
 
 export const GRANT_INVALIDATED_TEXT = renderPlanCatalogLine("grant-invalidated");

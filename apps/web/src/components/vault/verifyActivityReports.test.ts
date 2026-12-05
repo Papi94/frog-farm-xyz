@@ -323,11 +323,49 @@ describe("verifyActivityReports revocation time, fail-closed rejections, and cac
         nowMs: 3_005_000, // Only 5s later (well within the 30s TTL)
       },
     );
-    expect(readContract).toHaveBeenCalledTimes(3);
+    expect(readContract).toHaveBeenCalledTimes(4);
     expect(afterStop.get(key)?.result).toMatchObject({
       status: "failed",
       verified: false,
       failureCode: "grant-revoked",
     });
+  });
+
+  it.each([
+    [0n, "grant-revoked"],
+    [-1n, "grant-revoked"],
+    [null, "unavailable"],
+    [1n, undefined],
+  ] as const)("uses the first invalidation block time for reports at offset %s", async (offset, failureCode) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(activeAuthorization)));
+    const input = "0x5555555555555555555555555555555555555555";
+    const output = "0x6666666666666666666666666666666666666666";
+    const firstInvalidationBlock = 120n;
+    const lateHintBlock = 140n;
+    const readContract = vi.fn(async ({ functionName, args, blockNumber }: {
+      functionName: string; args?: readonly Address[]; blockNumber?: bigint;
+    }) => {
+      if (functionName === "getGrant") return { operator, revoked: false, tokenIn: input, tokenOut: output };
+      if (functionName === "grantInvalidated") return true;
+      if (offset === null) throw new Error("historical state unavailable");
+      if (functionName === "tokenFirstValidGrantId") {
+        const cutoffAt = args?.[0] === input ? firstInvalidationBlock : lateHintBlock;
+        return blockNumber! >= cutoffAt ? BigInt(record.report.grantId) + 1n : 0n;
+      }
+      throw new Error(`Unexpected read: ${functionName}`);
+    });
+    const getBlock = vi.fn().mockResolvedValue({ timestamp: issuedAt + (offset ?? 0n) });
+    const client = { readContract, getBlock, getBlockNumber: vi.fn().mockResolvedValue(150n) } as unknown as PublicClient;
+    const invalidation = { ...stopItem, kind: "permission-invalidated" as const, block: Number(lateHintBlock), grantCount: 1 };
+    const out = await verifyActivityReports(client, { ...config, factoryDeployBlock: 100n }, vault,
+      [invalidation, checksItem], new AbortController().signal, issuedAt + 60n,
+      { activePlanGrantIds: new Set([record.report.grantId]), verifiedSettingsHash: settingsHash });
+    if (failureCode) {
+      expect(out.get(key)?.result).toMatchObject({ verified: false, status: "failed", failureCode });
+    } else {
+      expect(out.get(key)?.result).toMatchObject({ verified: true, status: "verified" });
+    }
+    if (offset === null) expect(getBlock).not.toHaveBeenCalled();
+    else expect(getBlock).toHaveBeenCalledExactlyOnceWith({ blockNumber: firstInvalidationBlock });
   });
 });

@@ -451,7 +451,7 @@ var ruleRank = map[string]int{
 	CodeAssetIsStable: 1, CodeDuplicateAsset: 2, CodeTriggerDuplicate: 3, CodeBasketSum: 4, CodeBasketTargetTotal: 5,
 	CodeTrimNotAboveTarget: 6, CodeBandOutsideRange: 7, CodeExecutionUnavailable: 8, CodeChainMismatch: 9,
 	vault.CodeGrantInvalidated: 10, CodeBuyNotGranted: 10, CodeSellNotGranted: 11, CodeAmountPrecision: 12, CodeAmountAboveCap: 13,
-	CodeMaxBuysAboveRate: 14, CodeTokenNotAllowed: 15, CodeOracleCheckDisabled: 16, CodeSpreadAboveDefault: 17,
+	CodeMaxBuysAboveRate: 14, CodeTokenNotAllowed: 15, CodeOracleCheckDisabled: 16, CodeVaultOracleRequired: 16, CodeSpreadAboveDefault: 17,
 	CodeStalenessAboveDefault: 18, CodeFeedStale: 19, CodeFeedAnswerInvalid: 20, CodeUnboundedPrice: 21,
 }
 
@@ -474,7 +474,8 @@ func (r *rules) tokens(stable string, assets []string, path func(int) string) {
 			return
 		case t.OracleCheckDisabled:
 			if r.permit.RequireOracle {
-				r.add(CodeOracleCheckDisabled, at)
+				r.add(CodeVaultOracleRequired, at)
+				return
 			}
 			// The owner turned the vault's price check off for the token. That is a supported choice: the runner then
 			// bounds every trade by a fresh venue quote less the owner's slippage limit. The spread, staleness, and
