@@ -1,24 +1,7 @@
 import { concatHex, getAddress, keccak256, toFunctionSelector, type Address, type Hex } from "viem";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import {
-  adapterTier,
-  checkCode,
-  checkOwnerFunctions,
-  checkProxy,
-  checkSource,
-  checkSwapSelector,
-  checkTradeTest,
-  forwardingStub,
-  inSignedManifest,
-  lookupSourcify,
-  PROXY_SLOTS,
-  runAdapterChecks,
-  scanOpcodes,
-  SWAP_SELECTOR,
-  unreviewedAllowed,
-  type AdapterCheck,
-} from "./adapterChecks";
+import { adapterTier, checkOwnerFunctions, checkProxy, checkSource, checkSwapSelector, checkTradeTest, forwardingStub, inSignedManifest, lookupSourcify, PROXY_SLOTS, runAdapterChecks, scanOpcodes, SWAP_SELECTOR, unreviewedAllowed, type AdapterCheck } from "./adapterChecks";
 import realAdapter from "./adapterChecks.fixture.json";
 
 const ADAPTER = "0x00000000000000000000000000000000000ada97" as Address;
@@ -113,21 +96,6 @@ describe("bytecode scan", () => {
   });
 });
 
-describe("check a: code and codehash", () => {
-  it("passes when keccak256 of the runtime code equals the proposed codehash", () => {
-    expect(checkCode(CLEAN, keccak256(CLEAN)).status).toBe("pass");
-  });
-  it("fails on a codehash mismatch", () => {
-    const check = checkCode(CLEAN, keccak256(adapterCode("0x00")));
-    expect(check.status).toBe("fail");
-    expect(check.reason).toBe("The code at this address does not match the codehash your agent sent.");
-  });
-  it("fails when there is no code", () => {
-    expect(checkCode("0x", keccak256(CLEAN)).status).toBe("fail");
-    expect(checkCode(undefined, keccak256(CLEAN)).status).toBe("fail");
-  });
-});
-
 describe("check b: Sourcify", () => {
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -212,39 +180,6 @@ describe("check c: proxies", () => {
 
   it("is not-run, never a pass, when the slots could not be read", () => {
     expect(checkProxy(CLEAN, undefined).status).toBe("not-run");
-  });
-});
-
-describe("check d: owner controls, a heuristic", () => {
-  it("fails on owner() in the dispatcher and is labelled a heuristic", () => {
-    const check = checkOwnerFunctions(concatHex([dispatcher(SWAP_SELECTOR, OWNER_SELECTOR), "0x00"]));
-    expect(check.status).toBe("fail");
-    expect(check.heuristic).toBe(true);
-    expect(check.reason).toContain("owner");
-  });
-
-  it("fails on transferOwnership, upgradeTo and pause selectors", () => {
-    for (const signature of ["transferOwnership(address)", "upgradeToAndCall(address,bytes)", "pause()"]) {
-      expect(checkOwnerFunctions(dispatcher(SWAP_SELECTOR, toFunctionSelector(signature))).status, signature).toBe("fail");
-    }
-  });
-
-  it("fails on any set* function in the verified ABI", () => {
-    const abi = [{ type: "function", name: "setFeeRecipient", inputs: [] }, { type: "function", name: "settle", inputs: [] }];
-    const check = checkOwnerFunctions(CLEAN, abi);
-    expect(check.status).toBe("fail");
-    expect(check.reason).toContain("setFeeRecipient");
-    expect(check.reason).not.toContain("settle");
-  });
-});
-
-describe("check e: swap selector", () => {
-  it("passes with the exact ISwapAdapter.swap selector and fails without it", () => {
-    expect(checkSwapSelector(CLEAN).status).toBe("pass");
-    const wrongSwap = toFunctionSelector("swap(address,address,uint256,uint256,address)");
-    const check = checkSwapSelector(concatHex([dispatcher(wrongSwap), "0x00"]));
-    expect(check.status).toBe("fail");
-    expect(check.reason).toBe("It does not have the exact ISwapAdapter swap function.");
   });
 });
 

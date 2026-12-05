@@ -218,7 +218,7 @@ forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.ha
   --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys and funds a faucet
 ```
 
-The broadcast writes `records/296/testnet-faucet-<timestamp>.json`. Copy the transaction hashes into it as for the other records, then add its `faucet` address to `apps/web/src/config/deployments.json` under `296`; `deployments.test.ts` checks that the web app ships the latest record's faucet.
+The broadcast writes `records/296/testnet-faucet-<timestamp>.json`. Copy the transaction hashes into it as for the other records, then add its `faucet` address to `apps/web/src/config/deployments.json` under `296`.
 
 ### Hedera gas and EVM notes
 

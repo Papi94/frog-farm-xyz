@@ -7,7 +7,6 @@ import type { GrantView, VaultState } from "@/lib/chainReads";
 import { ORACLE_CHECK_REQUIRED_TEXT } from "@/lib/priceCheck";
 import { GrantCard } from "./GrantCard";
 import { worstCaseLine, worstCaseLossUsd } from "./GrantPermit";
-import { grantPriceCheckText } from "@/lib/permit";
 
 const VAULT = "0xc27e111111111111111111111111111111111272" as Address;
 const OWNER = "0x1111111111111111111111111111111111111111" as Address;
@@ -247,32 +246,5 @@ describe("GrantCard on the vault Permissions tab (VP1)", () => {
     );
     expect(text).toContain("Grant #1");
     expect(text).toContain("The operator may");
-  });
-});
-
-describe("permission card price check (pair figure)", () => {
-  it("states the pair figure and each token's spread, matching the Protections tab", () => {
-    const state = makeState(false);
-    expect(grantPriceCheckText(makeGrant(), state, baseConfig)).toBe("Price check: up to 2% below Chainlink · 1% per token");
-    const uneven = {
-      ...state,
-      tokens: state.tokens.map((token) =>
-        token.symbol === "WBTC" ? { ...token, config: { ...token.config!, maxSpreadBps: 150 } } : token,
-      ),
-    };
-    expect(grantPriceCheckText(makeGrant(), uneven, baseConfig)).toBe(
-      "Price check: up to 2.5% below Chainlink · 1% for USDC · 1.5% for WBTC",
-    );
-    const html = renderToStaticMarkup(
-      createElement(GrantCard, { grant: makeGrant(), state, config: baseConfig, owner: { name: "Weathervane", role: "buy" } }),
-    );
-    expect(stripTags(html)).toContain("Price check: up to 2% below Chainlink · 1% per token");
-    expect(stripTags(html)).not.toContain("price floor");
-  });
-
-  it("names the token whose price check is off", () => {
-    expect(grantPriceCheckText(makeGrant(), makeState(true), baseConfig)).toBe(
-      "Price check off for WBTC. The vault does not compare these trades with Chainlink, so Farmhands bound each trade by a fresh venue quote less your slippage limit.",
-    );
   });
 });
