@@ -12,6 +12,7 @@ import { ConnectWalletModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
+import { OnboardingActions } from "@/components/OnboardingActions";
 import { PermitStamp } from "@/components/PermitStamp";
 import { SpotArt } from "@/components/SpotArt";
 import { TrustStrip } from "@/components/TrustStrip";
@@ -21,7 +22,7 @@ import { chainConfigs, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { describeActivity } from "@/lib/activityText";
-import { BYO_HOME_STEPS, HOSTED_SKILL_PATH } from "@/lib/byoTemplates";
+import { HOSTED_SKILL_PATH } from "@/lib/byoTemplates";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import {
   classifyEndedGrants,
@@ -38,13 +39,14 @@ import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
 import { useVaultSummary } from "@/lib/indexer/summary";
 import { deriveJourney, type JourneySummary } from "@/lib/journey";
+import { onboardCopy, onboardingStage, onboardingStep, onboardingSteps } from "@/lib/onboarding";
 import { isLivePermit } from "@/lib/policy";
 import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 
 const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" | "info" }> = {
   active: { label: "Active", kind: "success" },
   "rate-limited": { label: "Trade limit reached", kind: "warning" },
-  unassigned: { label: "No Farmhand", kind: "neutral" },
+  unassigned: { label: "No agent", kind: "neutral" },
   paused: { label: "Adapter off", kind: "warning" },
   revoked: { label: "Stopped", kind: "danger" },
   expired: { label: "Permissions ended", kind: "warning" },
@@ -183,7 +185,7 @@ export function FarmMapScreen() {
             <div className="meadow-bar-summary">
               <div>
                 <h1 className="meadow-bar-title">Your vaults</h1>
-                <p className="meadow-bar-sub">Each vault is a smart contract you own on-chain. Select one to connect your own agent, deposit, or adjust protections.</p>
+                <p className="meadow-bar-sub">Each vault is your own contract. Pick one to deposit, add an agent or change its limits.</p>
               </div>
               <div className="meadow-bar-stats" aria-label="Vault totals">
                 <span className="meadow-stat-chip" title="Total Chainlink USD estimate across your vaults">
@@ -219,18 +221,18 @@ export function FarmMapScreen() {
                   href={vaultHref("/agents/pair", selected?.vault ?? rememberedVault)}
                   className="game-btn game-btn-wood game-btn-sm"
                 >
-                  <Icon name="permit" /> {byoChainAvailability(config.id, config.name).ctaLabel}
+                  <Icon name="permit" /> {byoChainAvailability(config.id, config.name).status === "live" ? onboardCopy("bring-own-agent") : byoChainAvailability(config.id, config.name).ctaLabel}
                 </Link>
               ) : (
                 <Status label="Not deployed yet" kind="neutral" />
               )}
               <button
                 type="button"
-                className="game-btn game-btn-gold game-btn-sm"
+                className="game-btn game-btn-wood game-btn-sm"
                 title="Deploy a new smart-contract vault on-chain"
                 onClick={() => setPlantOpen(true)}
               >
-                <Icon name="plus" /> Create vault
+                <Icon name="plus" /> {onboardCopy("new-vault")}
               </button>
             </div>
           </header>
@@ -275,10 +277,10 @@ export function FarmMapScreen() {
                       title="Deploy a new FrogVault smart contract on-chain"
                       onClick={() => setPlantOpen(true)}
                     >
-                      <SpotArt asset={art.seedSatchel} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
+                      <SpotArt asset={art.vaultBarnChest} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
                       <span className="meadow-plot-plaque">
                         <strong>+ Create another vault</strong>
-                        <span>Deploy a new vault on {config.name}</span>
+                        <span>Create a new vault on {config.name}</span>
                       </span>
                     </button>
                   )}
@@ -351,7 +353,7 @@ function FarmJourney({
     const completeDetail = config.routeUnavailable
       ? `Test prices on ${config.name} are off · Trades blocked`
       : config.hostedRunnerLive
-        ? "Vault funded · Farmhands running"
+        ? "Funded. An agent can trade inside your limits."
         : config.testnet
           ? "Vault funded · Farmhands not running yet"
           : "Vault funded & Farmhand active";
@@ -437,9 +439,10 @@ export function HomeHeroStage({
 }) {
   const hasFactory = Boolean(config.factory);
   const byo = byoChainAvailability(config.id, config.name);
-  const pairHref = vaultHref("/agents/pair", vault);
-  const readyMadeHref = vaultHref("/farmhands", vault);
   const templatesHref = vaultHref("/agents/templates", vault);
+  // The hero only shows before the wallet has a vault: no wallet, or connected with none yet.
+  const heroStage = onboardingStage({ account, vaultCount: 0 });
+  const heroStep = onboardingStep(heroStage, { vault, canPair: byo.canPair });
 
   const heading = HOME_PROMISE;
 
@@ -447,8 +450,8 @@ export function HomeHeroStage({
     ? `Frog Farm is not live on ${config.name} yet. Use a live testnet below to bring your own agent or hire a Farmhand.`
     : HOME_LEAD;
 
-  const stepArt = [art.customAgentFarmhand, art.contractScrollSeal, art.priceGuardScale] as const;
-  const beats = BYO_HOME_STEPS.map((item, index) => ({
+  const stepArt = [art.vaultBarnChest, art.customAgentFarmhand, art.contractScrollSeal] as const;
+  const beats = onboardingSteps().map((item, index) => ({
     ...item,
     asset: stepArt[index],
   }));
@@ -489,32 +492,15 @@ export function HomeHeroStage({
             <strong>{HOME_RISK_LINE}</strong>
           </p>
 
-          <div className="meadow-primary-actions">
-            {hasFactory && !account ? (
-              <>
-                <button
-                  type="button"
-                  className="game-btn game-btn-gold game-btn-hero"
-                  onClick={onConnect}
-                >
-                  <Icon name="wallet" /> Connect wallet
-                </button>
-                {byo.canPair && (
-                  <Link href={pairHref} className="game-btn game-btn-wood">
-                    <Icon name="permit" /> {byo.status === "live" ? "Bring your own agent" : byo.ctaLabel}
-                  </Link>
-                )}
-                <Link href={readyMadeHref} className="game-btn game-btn-wood">
-                  <Icon name="farmer" /> Hire a Farmhand
-                </Link>
-              </>
-            ) : (
-              <>
-                {byo.canPair ? (
-                  <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
-                    <Icon name="permit" /> {byo.status === "live" ? "Bring your own agent" : byo.ctaLabel}
-                  </Link>
-                ) : liveChains[0] ? (
+          {hasFactory ? (
+            <>
+              <OnboardingActions step={heroStep} onConnect={onConnect} onCreate={onPlant} hero />
+              {heroStage === "no-vault" && <p className="meadow-signpost-lead small">{onboardCopy("vault-first-line")}</p>}
+            </>
+          ) : (
+            <>
+              <div className="meadow-primary-actions">
+                {liveChains[0] ? (
                   <button
                     type="button"
                     className="game-btn game-btn-gold game-btn-hero"
@@ -525,17 +511,9 @@ export function HomeHeroStage({
                 ) : (
                   <Status label={byo.badgeLabel} kind={byo.badgeKind} />
                 )}
-                <Link href={readyMadeHref} className="game-btn game-btn-wood">
-                  <Icon name="farmer" /> Hire a Farmhand
-                </Link>
-              </>
-            )}
-          </div>
-
-          {(!hasFactory || account) && (
-            <div className="ff-home-subactions">
-              {!hasFactory ? (
-                liveChains.map((chain) => (
+              </div>
+              <div className="ff-home-subactions">
+                {liveChains.map((chain) => (
                   <button
                     key={chain.id}
                     type="button"
@@ -544,16 +522,12 @@ export function HomeHeroStage({
                   >
                     Use {chain.name}
                   </button>
-                ))
-              ) : (
-                <button type="button" className="text-link small" onClick={onPlant}>
-                  Create your first vault
-                </button>
-              )}
-            </div>
+                ))}
+              </div>
+            </>
           )}
 
-          <ol className="home-beats-strip" aria-label="How bring your own agent works">
+          <ol className="home-beats-strip" aria-label="How to get started">
             {beats.map((beat) => (
               <li key={beat.step} className="home-beat-card">
                 <div className="home-beat-stage">
@@ -816,7 +790,7 @@ export function describeVaultOperators(
         art: art.fieldRest,
       };
     }
-    return { label: "No Farmhand hired yet", isHosted: false };
+    return { label: "No agent added yet", isHosted: false };
   }
   const hosted = config.farmhandOperator?.toLowerCase();
   const allHosted = Boolean(hosted && operators.every((op) => op.toLowerCase() === hosted));
@@ -878,13 +852,12 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const hasFunds = vaultHasFunds(state);
   const vault = vaultHref("/vault", entry.vault);
 
-  const primaryAction = !verified
-    ? { href: vault, label: "Open vault" }
-    : !hasFunds
-      ? { href: `${vault}#deposit-funds`, label: "Deposit funds" }
-      : permitCount === 0n
-        ? { href: vaultHref("/permissions", entry.vault), label: "Hire a Farmhand" }
-        : { href: vault, label: "Open vault" };
+  // One gold button that follows the vault's state: deposit, then add an agent, then view it working.
+  const nextStep = onboardingStep(
+    verified ? onboardingStage({ account: entry.vault, vaultCount: 1, hasFunds, liveAgentCount: activeOps.length }) : "agent-running",
+    { vault: entry.vault, canPair: byoChainAvailability(config.id, config.name).canPair },
+  );
+  const viewsVault = nextStep.primary.kind === "href" && nextStep.primary.href === vault;
 
   return (
     <>
@@ -900,7 +873,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
           <small>Vault balance</small>
           <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "-"}</strong>
           {usd?.empty ? (
-            <small>Empty vault · Deposit tokens to start trading</small>
+            <small>Empty. Deposit to get started.</small>
           ) : (
             usd?.value !== undefined && <small>{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate · Only you can withdraw"}</small>
           )}
@@ -947,12 +920,10 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
             )}
 
             <div className="meadow-inspector-actions">
-              <Link className="game-btn game-btn-gold" href={primaryAction.href}>
-                {primaryAction.label} <Icon name="arrow" />
-              </Link>
-              {primaryAction.href !== vault && (
+              <OnboardingActions step={nextStep} className="actions" />
+              {!viewsVault && (
                 <Link className="text-link" href={vault}>
-                  Open vault
+                  {onboardCopy("view-vault")}
                 </Link>
               )}
               {permitCount > 1n && (
@@ -1126,8 +1097,8 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
         </details>
       )}
       <div className="ws-field-links">
-        <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/vault", entry.vault)}>
-          Open vault
+        <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/vault", entry.vault)}>
+          {onboardCopy("view-vault")}
         </Link>
         {verified && (
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", entry.vault)}>

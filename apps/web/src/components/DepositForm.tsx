@@ -27,6 +27,7 @@ import {
 } from "@/lib/depositForm";
 import { errorMessage } from "@/lib/errors";
 import { formatBps, formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { nextStepAfter } from "@/lib/journey";
 import { chainlinkOffLine } from "@/lib/protections";
 import { amountText } from "@/lib/tokens";
@@ -280,7 +281,7 @@ export function DepositForm({
     selectedToken && watchNotice?.token.toLowerCase() === selectedToken.address.toLowerCase()
       ? watchNotice.text
       : undefined;
-  const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand });
+  const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand, canPair: byoChainAvailability(config.id, config.name).canPair });
   const ownerActions = Boolean(account && onChain && verified && isOwner);
   const tokenDepositable = Boolean(selectedToken?.allowed);
   const allowPlan =
@@ -433,7 +434,7 @@ export function DepositForm({
           </span>
           <h2>Deposit tokens into your vault</h2>
           <p className="muted small">
-            Send tokens straight from your wallet into your own vault on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
+            Send tokens straight from your wallet into your own vault on <strong>{config.name}</strong>. Your agent can only trade inside your limits, and only you can withdraw.
           </p>
         </div>
         <div className="barn-deposit-address">
@@ -761,8 +762,8 @@ export function DepositForm({
                 details={
                   <p className="small muted">
                     {hasActiveFarmhand
-                      ? "Only your wallet can withdraw these funds. Your vault continues enforcing every cap and price floor on-chain."
-                      : "Only your wallet can withdraw these funds. Next, hire a Farmhand with strict on-chain trading limits."}
+                      ? "Only you can withdraw these funds. Your vault keeps enforcing every limit on-chain."
+                      : "Only you can withdraw these funds. Next, add an agent and sign its limits."}
                   </p>
                 }
                 primary={nextLinks.primary}

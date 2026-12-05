@@ -151,7 +151,7 @@ export function PermissionCardViz() {
             >
               30 days
             </button>
-            , protected by{" "}
+            . The{" "}
             <button
               type="button"
               className={`docs-clause-token ${selectedId === "price-check" ? "is-active" : ""}`}
@@ -160,9 +160,9 @@ export function PermissionCardViz() {
               onFocus={() => setSelectedId("price-check")}
               onClick={() => setSelectedId("price-check")}
             >
-              the price check, up to 2% below Chainlink
-            </button>
-            .
+              price check
+            </button>{" "}
+            is on.
           </p>
 
           <div className="docs-permit-clause-pills">

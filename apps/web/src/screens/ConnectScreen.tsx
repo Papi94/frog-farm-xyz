@@ -129,7 +129,7 @@ export function ConnectScreen() {
             <EmptyState
               eyebrow="Your vaults"
               title={list.length ? `${list.length} ${list.length === 1 ? "vault" : "vaults"}${partial ? " found" : ""} on ${config.name}`
-                : partial ? "No vaults found in the scanned blocks" : account ? "Create your first vault" : "Connect to see your vaults"}
+                : partial ? "No vaults found in the scanned blocks" : account ? "Create your vault" : "Connect your wallet"}
               description={
                 partial ? "Vault discovery covered recent blocks. Older vaults may be missing."
                   : list.length
@@ -143,7 +143,7 @@ export function ConnectScreen() {
                       View your vaults
                     </Link>
                   ) : account && (
-                    <Link className="btn btn-primary" href="/deploy">{partial ? "Create a vault" : "Create your first vault"}</Link>
+                    <Link className="btn btn-primary" href="/deploy">{partial ? "Create a vault" : "Create your vault"}</Link>
                   )}
                   <Link className="btn btn-secondary" href="/farmhands">
                     Meet the Farmhands

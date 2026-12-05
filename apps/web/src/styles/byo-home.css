@@ -329,9 +329,10 @@
 }
 
 .ff-agents-subnav-link.is-active {
-  background: var(--ff-gold);
+  background: var(--ff-parchment);
   border-color: var(--ff-ink);
   color: var(--ff-ink);
+  box-shadow: inset 0 3px 0 var(--ff-gold);
 }
 
 .ff-agents-subnav-link.is-disabled {

@@ -8,6 +8,7 @@ import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { ByoPanel } from "@/components/byo/ByoPanel";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { useVaultPresence } from "@/components/NoVaultGuard";
 import { useFarm, useFarmVaults, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
@@ -30,6 +31,7 @@ import {
   type StrategyProfile,
 } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
+import { onboardCopy } from "@/lib/onboarding";
 import { errorMessage, useActivity, useCompleteHostedGrants, useFieldName, useVaultState } from "@/lib/hooks";
 import { isLivePermit } from "@/lib/policy";
 import { useVaultSummary } from "@/lib/indexer/summary";
@@ -37,7 +39,7 @@ import { farmhandHireHref } from "@/lib/selectedVault";
 
 /** The one definition of a Farmhand, shown as the page description. */
 export const FARMHANDS_DEFINITION =
-  "Farmhands are ready-made, automated trading agents we run for you. You sign the limits. You can stop them anytime.";
+  "Ready-made agents we run for you. You sign the limits. You can stop them anytime.";
 
 const FARMHAND_GOAL_TAGLINE: Partial<Record<StrategyId, string>> = {
   "trench-digger": "Buys dips in small steps. Optional take profit.",
@@ -98,6 +100,11 @@ export function resolveSelectedFarmhand(requested: string | null): StrategyProfi
   );
 }
 
+/** "Create a vault to hire Trench Digger": the hire button when there is no vault to hire into yet. */
+export function createToHireLabel(entry: StrategyProfile): string {
+  return onboardCopy("create-to-hire", [{ key: "farmhand", kind: "name", value: entry.id }]);
+}
+
 function hireActionLabel(
   entry: StrategyProfile,
   activeHosted?: { farmhand?: string; name: string },
@@ -121,6 +128,7 @@ export function FarmhandsScreen() {
   const { config, selectVault } = useFarm();
   const { list } = useFarmVaults();
   const { vault } = useSelectedVault();
+  const knownNoVault = useVaultPresence(vault) === "none";
   const router = useRouter();
   const params = useSearchParams();
   const requested = params.get("farmhand");
@@ -186,6 +194,7 @@ export function FarmhandsScreen() {
       activityFetching={activityQuery.isFetching}
       onRetryState={() => void stateQuery.refetch()}
       onRetryActivity={() => void activityQuery.refetch()}
+      knownNoVault={knownNoVault}
     />
   );
 }
@@ -276,6 +285,7 @@ export function FarmhandsBody({
   activityFetching,
   onRetryState,
   onRetryActivity,
+  knownNoVault = false,
 }: {
   config: ChainConfig;
   list: ReadonlyArray<{ vault: Address }>;
@@ -291,6 +301,8 @@ export function FarmhandsBody({
   activityFetching: boolean;
   onRetryState: () => void;
   onRetryActivity: () => void;
+  /** From the shared has-vault predicate: true only when the wallet is known to have no vault. */
+  knownNoVault?: boolean;
 }) {
   const registry = getHireRegistry(config);
   const availabilityOf = (profile: StrategyProfile) => {
@@ -304,6 +316,8 @@ export function FarmhandsBody({
   const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
   const templatesHref = vaultHref("/agents/templates", vault);
   const selectedTemplateLink = templateExampleLink(selected.id, vault);
+  // No vault to hire into, from the shared predicate. A loading, failed or partial scan never hides the hire button.
+  const noVault = knownNoVault && !vault;
   const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent).sort(
     (a, b) => Number(b.id === FIRST_SUGGESTED_FARMHAND) - Number(a.id === FIRST_SUGGESTED_FARMHAND),
   );
@@ -322,8 +336,8 @@ export function FarmhandsBody({
         actions={
           <div className="actions">
             {byo.canPair ? (
-              <Link className="game-btn game-btn-gold game-btn-sm" href={pairHref}>
-                <Icon name="permit" /> {byo.status === "live" ? "Connect your own agent" : byo.ctaLabel}
+              <Link className="game-btn game-btn-wood game-btn-sm" href={pairHref}>
+                <Icon name="permit" /> {byo.status === "live" ? onboardCopy("bring-own-agent") : byo.ctaLabel}
               </Link>
             ) : (
               <Status label={`BYO · ${byo.badgeLabel}`} kind={byo.badgeKind} />
@@ -389,7 +403,7 @@ export function FarmhandsBody({
         <PoliteStatus>{`${selected.name}: ${selected.tagline}`}</PoliteStatus>
 
         {selected.id === "custom" ? (
-          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
+          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} primary={false} />
         ) : (
           <article className="fh-showcase-card" aria-labelledby="fh-showcase-title">
             <div className="fh-showcase-stage">
@@ -446,6 +460,10 @@ export function FarmhandsBody({
                       Back to plans on {config.name}
                     </button>
                   </>
+                ) : selectedStatus.hireable && noVault ? (
+                  <Link className="game-btn game-btn-gold" href="/deploy/" data-hire-needs-vault>
+                    <Icon name="plus" /> {createToHireLabel(selected)}
+                  </Link>
                 ) : selectedStatus.hireable ? (
                   <Link className="game-btn game-btn-gold" href={hireHrefFor(selected)}>
                     <Icon name="permit" /> {hireActionLabel(selected, activeHosted)}
@@ -472,11 +490,12 @@ export function FarmhandsBody({
       {/* 2. BRING YOUR OWN AGENT ENTRY CARD (FROM U5 ByoPanel) */}
       {selected.id !== "custom" && (
         <section className="fh-directory-section" aria-label="Bring your own agent">
-          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
+          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} primary={false} />
         </section>
       )}
 
-      {/* 3. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
+      {/* 3. SEPARATE LIVE "YOUR VAULT" STATUS STRIP, hidden while the wallet has no vault: the hire button already says to create one. */}
+      {!noVault && (
       <section className="fh-vault-panel" aria-labelledby="fh-vault-status-heading">
         <div className="fh-vault-panel-head">
           <div>
@@ -490,6 +509,10 @@ export function FarmhandsBody({
           {vault ? (
             <Link className="text-link" href={vaultHref("/vault", vault)}>
               Open vault <Icon name="arrow" />
+            </Link>
+          ) : noVault ? (
+            <Link className="game-btn game-btn-wood game-btn-sm" href="/deploy/">
+              {onboardCopy("create-vault")}
             </Link>
           ) : (
             <Link className="game-btn game-btn-wood game-btn-sm" href="/">
@@ -512,13 +535,23 @@ export function FarmhandsBody({
                   Live permissions, on-chain activity, and results vs holding appear here once you select a vault on {config.name}.
                 </p>
                 <div className="fh-qa-actions">
-                  <Link className="game-btn game-btn-wood game-btn-sm" href="/">
-                    Go to your vaults
-                  </Link>
-                  {config.factory && (
-                    <Link className="text-link small" href="/deploy">
-                      Create vault <Icon name="arrow" />
-                    </Link>
+                  {noVault ? (
+                    config.factory && (
+                      <Link className="game-btn game-btn-wood game-btn-sm" href="/deploy/">
+                        {onboardCopy("create-vault")}
+                      </Link>
+                    )
+                  ) : (
+                    <>
+                      <Link className="game-btn game-btn-wood game-btn-sm" href="/">
+                        Go to your vaults
+                      </Link>
+                      {config.factory && (
+                        <Link className="text-link small" href="/deploy">
+                          {onboardCopy("new-vault")} <Icon name="arrow" />
+                        </Link>
+                      )}
+                    </>
                   )}
                 </div>
               </article>
@@ -541,6 +574,7 @@ export function FarmhandsBody({
           liveVaultNode
         )}
       </section>
+      )}
 
       <TrustStrip vault={vault} />
     </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NoVaultGuard } from "@/components/NoVaultGuard";
 import type { Address } from "viem";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { ByoPanel } from "@/components/byo";
@@ -62,12 +63,17 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
         }
         actions={
           <div className="actions">
-            <a href={HOSTED_SKILL_PATH} className="game-btn game-btn-gold" target="_blank" rel="noreferrer">
+            <a href={HOSTED_SKILL_PATH} className="game-btn game-btn-wood" target="_blank" rel="noreferrer">
               <Icon name="external" /> SKILL.md
             </a>
             <a href={HOSTED_SKILL_SOURCE_URL} className="game-btn game-btn-wood" target="_blank" rel="noreferrer">
               <Icon name="book" /> View source on GitHub
             </a>
+            {vault && byo.canPair && (
+              <Link href={vaultHref("/agents/pair", vault)} className="game-btn game-btn-wood" data-templates-pair-link>
+                <Icon name="permit" /> Open the pairing page
+              </Link>
+            )}
           </div>
         }
       />
@@ -93,7 +99,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
               Browse examples on GitHub <Icon name="external" />
             </a>
             <Link href={readyMadeHref} className="text-link small">
-              Ready-made agents <Icon name="arrow" />
+              Farmhands <Icon name="arrow" />
             </Link>
           </div>
         </div>
@@ -159,5 +165,9 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
 export function AgentTemplatesScreen() {
   const { config } = useFarm();
   const { vault } = useSelectedVault();
-  return <AgentTemplatesView config={config} vault={vault} />;
+  return (
+    <NoVaultGuard before={<AgentsSubnav active="templates" vault={vault} chainId={config.id} chainName={config.name} />}>
+      <AgentTemplatesView config={config} vault={vault} />
+    </NoVaultGuard>
+  );
 }

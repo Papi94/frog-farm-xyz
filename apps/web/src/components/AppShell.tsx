@@ -11,6 +11,7 @@ import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
+import { onboardCopy } from "@/lib/onboarding";
 import { useOpenDialogCount } from "@/lib/openDialogs";
 import { renderPlanCatalogLine } from "@/lib/reports/catalog";
 import {
@@ -21,7 +22,7 @@ import {
   useTestnetWalletFunds,
 } from "@/lib/walletFunds";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
-import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
+import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "./GameModals";
 import { Icon } from "./icons";
 import { usePendingRequests } from "./PendingRequestsContext";
 import { SpotArt } from "./SpotArt";
@@ -195,6 +196,17 @@ export function AgentsRequestsBadge({
 }
 
 /** Strips trailing slashes (from static export `trailingSlash: true`) while preserving `"/"`. */
+export type VaultPillAction = "rules" | "create" | "list";
+
+/**
+ * What the header vault pill does. Before we know the wallet's vaults it opens the vault rules; once known, it opens
+ * the create dialog when there are none and the vault list when there are some.
+ */
+export function vaultPillAction(input: { account?: string; factoryDeployed: boolean; vaultsKnown: boolean; vaultCount: number }): VaultPillAction {
+  if (!input.account || !input.factoryDeployed || !input.vaultsKnown) return "rules";
+  return input.vaultCount === 0 ? "create" : "list";
+}
+
 export function normalizeRoutePath(pathname: string | null | undefined): string {
   if (!pathname || pathname === "/") return "/";
   return pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
@@ -202,10 +214,12 @@ export function normalizeRoutePath(pathname: string | null | undefined): string 
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const route = normalizeRoutePath(pathname);
   const [shedOpen, setShedOpen] = useState(false);
   const [search, setSearch] = useState(false);
   const [boundary, setBoundary] = useState(false);
+  const [plantOpen, setPlantOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
   const [manualTestFundsScope, setManualTestFundsScope] = useState<string | null>(null);
@@ -330,6 +344,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const shedActive = ["/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
+  const pillAction = vaultPillAction({
+    account,
+    factoryDeployed: Boolean(config.factory),
+    vaultsKnown: farmsReady && owned.data?.partial !== true,
+    vaultCount: list.length,
+  });
 
   return (
     <div className="game-shell" data-stage={isWorldStage ? "world" : "folio"}>
@@ -358,13 +378,23 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="game-status-pill"
-            onClick={() => setBoundary(true)}
-            title="View the on-chain vault rules"
+            onClick={() => {
+              if (pillAction === "create") setPlantOpen(true);
+              else if (pillAction === "list") router.push(vaultHref("/", selectedVault));
+              else setBoundary(true);
+            }}
+            title={
+              pillAction === "create"
+                ? onboardCopy("vault-pill-none")
+                : pillAction === "list"
+                  ? onboardCopy("vault-pill-list")
+                  : "View the on-chain vault rules"
+            }
           >
             <Icon name="shield" />
             <span>
               {!account
-                ? "Your keys · Your vault"
+                ? "Only you can withdraw"
                 : !config.factory
                   ? `${config.name} · Not deployed yet`
                   : !farmsReady
@@ -377,7 +407,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="game-hud-right">
           <ChainSignpost />
           <WalletSignInControl />
-          <WalletKeyring onOpenConnect={() => setConnectOpen(true)} onOpenWallet={() => setWalletOpen(true)} />
+          <WalletKeyring
+            onOpenConnect={() => setConnectOpen(true)}
+            onOpenWallet={() => setWalletOpen(true)}
+            secondary={pageLeadsWithConnect(route)}
+          />
           <button
             type="button"
             className="game-compass-btn"
@@ -595,6 +629,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         />
       )}
       {boundary && <FenceRulesModal onClose={() => setBoundary(false)} />}
+      {plantOpen && (
+        <PlantFarmModal
+          onClose={() => setPlantOpen(false)}
+          onConnect={() => {
+            setPlantOpen(false);
+            setConnectOpen(true);
+          }}
+          onPlanted={(vault) => router.push(vaultHref("/", vault))}
+        />
+      )}
       {testFundsOpen && (
         <TestFundsModalView
           config={config}
@@ -606,6 +650,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           onRecheckBalances={() => void walletFunds.refetch()}
           onClaimed={handleTestFundsClaimed}
           onClose={closeTestFunds}
+          onCreateVault={
+            pillAction === "create"
+              ? () => {
+                  closeTestFunds();
+                  setPlantOpen(true);
+                }
+              : undefined
+          }
         />
       )}
     </div>
@@ -773,18 +825,26 @@ export function WalletDialogTestFundsSection({
   );
 }
 
+/** Routes whose page already leads with a gold Connect wallet, so the header Connect stays secondary there. */
+export function pageLeadsWithConnect(route: string): boolean {
+  return route === "/" || route === "/connect";
+}
+
 function WalletKeyring({
   onOpenConnect,
   onOpenWallet,
+  secondary = false,
 }: {
   onOpenConnect: () => void;
   onOpenWallet: () => void;
+  /** True where the page itself shows the gold Connect wallet, keeping one gold button per screen. */
+  secondary?: boolean;
 }) {
   const { account } = useFarm();
 
   if (!account) {
     return (
-      <button type="button" className="game-btn game-btn-gold game-btn-hud" onClick={onOpenConnect}>
+      <button type="button" className={`game-btn ${secondary ? "game-btn-wood" : "game-btn-gold"} game-btn-hud`} onClick={onOpenConnect}>
         <Icon name="wallet" />
         <span>Connect</span>
       </button>
@@ -872,7 +932,7 @@ function WalletDetailsModal({
           </button>
         )}
         <Notice>
-          Only your wallet can withdraw tokens, allow tokens, set permissions, or stop a Farmhand.
+          Only you can withdraw, allow tokens, change limits or stop an agent.
         </Notice>
       </div>
     </Modal>

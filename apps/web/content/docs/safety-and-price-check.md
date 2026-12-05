@@ -2,7 +2,7 @@
 slug: safety-and-price-check
 title: Protections and the price check
 eyebrow: Guide 6 of 10
-summary: The Chainlink price check, max slippage, pool safety checks, what your vault enforces versus what agent code promises, and risks.
+summary: What your limits guarantee, what the price check adds, where each can fail, and what agent code only promises.
 readTime: 3 min read
 art: pagePriceCheck
 ctaLabel: Open Vault
@@ -17,9 +17,11 @@ Most protections do not depend on an agent behaving well.
 - **On-chain in a guarded adapter,** when a swap goes through one: max slippage and the pool safety checks below.
 - **Off-chain in the agent:** with the check off and a plain adapter, the only price bound is the agent's own fresh quote less your slippage limit. Your vault then only requires a minimum output above zero, so a faulty or compromised agent could skip that bound.
 
-Only your owner wallet can change a protection, on the **Protections** tab of your vault.
+Only you can change a protection, on the **Protections** tab of your vault.
 
 ## The price check
+
+Your limits are the protection that always applies. The price check is a second layer against bad fills. It uses the Chainlink price for each token. An oracle can be stale or wrong. Your limits bound the worst case either way.
 
 The price check is a rule built into your vault smart contract. It is not a person, a backend service, or an agent.
 

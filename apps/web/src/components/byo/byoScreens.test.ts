@@ -788,7 +788,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     // Live screen wrappers key the views on extractedFragment so hash navigation remounts cleanly
     const pairScreenSource = readFileSync(path.join(WEB_SRC, "screens/PairAgentScreen.tsx"), "utf8");
     expect(pairScreenSource).toContain("<PairAgentView key={extractedFragment}");
-    expect(pairScreenSource).toContain("<PairAgentWithActivePlan\n          key={extractedFragment}");
+    expect(pairScreenSource).toMatch(/<PairAgentWithActivePlan\n\s+key={extractedFragment}/);
     expect(readFileSync(path.join(WEB_SRC, "screens/InboxScreen.tsx"), "utf8")).toContain(
       "<InboxView\n        key={extractedFragment}",
     );

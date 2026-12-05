@@ -57,7 +57,8 @@ vi.mock("@/components/FarmContext", () => ({
     pickChain: noop,
     selectVault: noop,
   }),
-  useFarmVaults: () => ({ list: [] }),
+  useFarmVaults: () => ({ list: [], owned: { isSuccess: false }, checkingRemembered: false }),
+  useSelectedVault: () => ({ vault: undefined, explicit: false, fromFactoryScan: false }),
   vaultHref: (base: string, vault?: string) => (vault ? `${base}?vault=${vault}` : base),
 }));
 

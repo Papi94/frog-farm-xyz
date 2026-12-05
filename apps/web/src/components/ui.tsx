@@ -547,7 +547,7 @@ export function OwnerNote() {
     <div className="ws-owner-note">
       <Icon name="lock" />
       <div>
-        <p>Only your wallet can withdraw, change limits or stop an agent.</p>
+        <p>Only you can withdraw, change limits or stop an agent.</p>
       </div>
     </div>
   );

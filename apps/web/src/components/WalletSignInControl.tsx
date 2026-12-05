@@ -5,6 +5,7 @@ import type { ChainConfig } from "@/config/chains";
 import type { WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
 import { useFarm } from "./FarmContext";
+import { useVaultPresence } from "./NoVaultGuard";
 import { Icon } from "./icons";
 import { useWalletSessionContext } from "./WalletSessionContext";
 import {
@@ -20,6 +21,11 @@ export interface WalletSignInTriggerViewProps {
   account?: Address;
   state: WalletSessionState;
   onOpenModal: () => void;
+  /**
+   * False when the connected wallet has no vault yet. Sign-in only unlocks private agent details for a vault, so a
+   * new user is not asked to sign in before it can do anything. A signed-in session always shows.
+   */
+  hasVault?: boolean;
 }
 
 /**
@@ -32,7 +38,9 @@ export function WalletSignInTriggerView({
   account,
   state,
   onOpenModal,
+  hasVault = true,
 }: WalletSignInTriggerViewProps) {
+  if (!hasVault && state.status !== "signed-in" && state.status !== "signing-in") return null;
   if (
     !account ||
     state.status === "unavailable" ||
@@ -131,6 +139,7 @@ export function WalletSignInControlView({
  */
 export function WalletSignInControl() {
   const { config, account } = useFarm();
+  const presence = useVaultPresence();
   const { state, openModal } = useWalletSessionContext();
 
   return (
@@ -139,6 +148,7 @@ export function WalletSignInControl() {
       account={account}
       state={state}
       onOpenModal={openModal}
+      hasVault={presence !== "none"}
     />
   );
 }

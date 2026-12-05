@@ -45,6 +45,8 @@ export interface ByoPanelProps {
   manualHref?: string;
   /** Hide the footer link to /agents/templates when already on the Set up page. */
   showSetupLink?: boolean;
+  /** False where the page already has its own gold button, so Copy prompt stays secondary. */
+  primary?: boolean;
   className?: string;
 }
 
@@ -62,6 +64,7 @@ export function ByoPanel({
   inboxHref,
   manualHref,
   showSetupLink = true,
+  primary = true,
   className = "",
 }: ByoPanelProps) {
   const [host, setHost] = useState<ByoPromptHost>("claude-code");
@@ -119,7 +122,7 @@ export function ByoPanel({
     >
       <div className="fh-showcase-stage">
         <SpotArt asset={art.customAgentFarmhand} className="fh-showcase-art" priority />
-        <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+        <Status label={byo.status === "live" && byo.liveTrading ? "Live on 2 testnets" : byo.badgeLabel} kind={byo.badgeKind} />
       </div>
 
       <div className="fh-showcase-body">
@@ -127,7 +130,7 @@ export function ByoPanel({
           <ByoBadge />
           <h2 id="byo-panel-title">Bring your own agent</h2>
           <p className="fh-showcase-lead">
-            Your money stays in your vault. Only your owner wallet can withdraw or change rules.
+            Your money stays in your vault. Only you can withdraw or change limits.
           </p>
           <p className="small muted">{BYO_AVAILABILITY}</p>
         </div>
@@ -154,7 +157,7 @@ export function ByoPanel({
                   type="button"
                   role="tab"
                   aria-selected={host === item.id}
-                  className={`game-btn game-btn-sm ${host === item.id ? "game-btn-gold" : "game-btn-parchment"}`}
+                  className={`game-btn game-btn-sm ${host === item.id ? "game-btn-pine" : "game-btn-parchment"}`}
                   onClick={() => setHost(item.id)}
                 >
                   {item.label}
@@ -181,7 +184,7 @@ export function ByoPanel({
                   README on GitHub <Icon name="external" />
                 </a>
               </div>
-              <button type="button" className="game-btn game-btn-gold game-btn-sm" onClick={() => void copyPrompt()}>
+              <button type="button" className={`game-btn ${primary ? "game-btn-gold" : "game-btn-wood"} game-btn-sm`} onClick={() => void copyPrompt()}>
                 <Icon name={copiedPrompt ? "check" : "copy"} />{" "}
                 {copiedPrompt ? "Copied" : "Copy prompt"}
               </button>

@@ -18,11 +18,11 @@ Every page in these docs uses the same plain terms shown across the app.
 
 ## Can an agent withdraw my funds?
 
-No. Only your owner wallet can call **Withdraw funds**. Your own agent and every Farmhand can only run swaps within your signed permissions, and every swap output returns straight to your vault.
+No. Only you can withdraw, with **Withdraw funds** from your wallet. Your own agent and every Farmhand can only run swaps within your signed permissions, and every swap output returns straight to your vault.
 
 ## Can an agent lose money?
 
-Yes. **Agents can lose money. Your vault limits how much.** Permissions cap per-trade spend, total budget, and trade frequency, and for tokens with it on, the price check blocks bad fills relative to Chainlink. Market prices can still fall after a trade settles.
+Yes. **Agents can lose money. Your vault limits how much.** Your limits cap per-trade spend, total budget and trade frequency. Where it is on, the price check also refuses fills far below the Chainlink price. It reduces bad fills. It does not remove risk. Market prices can still fall after a trade settles.
 
 ## Does Frog Farm hold my keys?
 

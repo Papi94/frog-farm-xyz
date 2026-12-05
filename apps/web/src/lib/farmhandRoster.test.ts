@@ -369,7 +369,7 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(blueChipStatus.hireable).toBe(false);
 
     const wvReady = farmhandAvailabilityStatus(byId.get("weathervane")!, "available", "Hedera testnet");
-    expect(wvReady.stageLabel).toBe("Live on Hedera testnet");
+    expect(wvReady.stageLabel).toBe("Live on 2 testnets");
     expect(wvReady.hireable).toBe(true);
 
     const wvUndeployed = farmhandAvailabilityStatus(byId.get("weathervane")!, "not-deployed", "Base");

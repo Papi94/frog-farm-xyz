@@ -119,26 +119,26 @@ export interface TrustPillar {
 export const BYO_TRUST_PILLARS: readonly TrustPillar[] = [
   {
     id: "keys",
-    label: "Your keys, your vault",
-    detail: "Only your owner wallet can withdraw funds or change vault rules.",
+    label: "Only you can withdraw",
+    detail: "Agents can trade. They can never withdraw or change your limits.",
     icon: "wallet",
   },
   {
     id: "limits",
     label: "Limits enforced on-chain",
-    detail: "Price check on by default.",
+    detail: "Per trade, in total, how often, until when. Your vault checks every trade.",
     icon: "shield",
   },
   {
     id: "signed",
-    label: "Every action signed",
+    label: "Signed reports you can check",
     detail: "Every report is signed. Your browser checks the signature.",
     icon: "permit",
   },
   {
     id: "revoke",
-    label: "Revoke anytime",
-    detail: "Stop any agent permanently in one owner transaction whenever you want.",
+    label: "Stop any agent anytime",
+    detail: "One transaction from your wallet. Its next trade fails.",
     icon: "lock",
   },
 ] as const;

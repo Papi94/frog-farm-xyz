@@ -13,6 +13,7 @@ import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
 import { FlowDoneScene } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
+import { useCreateVaultNeedsGas, ZeroGasNotice } from "@/components/ZeroGasNotice";
 import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading } from "@/components/ui";
 import { chainConfigs } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
@@ -46,9 +47,11 @@ export function DeployScreen() {
     unconfirmedDeploy && unconfirmedDeploy.chainId === config.id && unconfirmedDeploy.owner === account ? unconfirmedDeploy : undefined;
 
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
+  // Creating a vault costs a network fee, so say so before the wallet opens rather than after it fails.
+  const zeroGas = useCreateVaultNeedsGas(config, account);
 
   const create = () => {
-    if (!config.factory || !account || !canSign || createdHere || unconfirmedHere) return;
+    if (!config.factory || !account || !canSign || zeroGas || createdHere || unconfirmedHere) return;
     setCreatedField(undefined);
     setReview({ chain: config.id, request: createVaultRequest(config.factory, account) });
   };
@@ -97,7 +100,7 @@ export function DeployScreen() {
       <PageHeading
         eyebrow="Vault"
         title="Create a vault"
-        description="A vault holds your funds on-chain. Only its owner wallet can withdraw or set trading permissions."
+        description="A vault holds your money on-chain. Only you can withdraw or change its limits."
       />
       <div className="flow-two-columns">
         <section className="vault-ledger ledger-form">
@@ -109,15 +112,6 @@ export function DeployScreen() {
           </header>
           <div className="stack ledger-form-body">
             <PlantProgressStepper status={createdHere ? "confirmed" : review ? "signing" : "idle"} planted={Boolean(createdHere)} />
-            <div className="game-modal-intro">
-              <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
-              <p className="game-modal-lead">
-                {createdHere
-                  ? `Your new vault is live on ${config.name}. Next, view your vaults, deposit tokens, or set Farmhand permissions.`
-                  : "Your vault starts empty, with no swap adapters enabled and no Farmhands hired. Every vault is identified cleanly by its address and network."}
-              </p>
-            </div>
-
             {!config.factory && (
               <Notice kind="warning">
                 <strong>Not deployed on {config.name} yet.</strong> Switch to a live testnet to create a vault on-chain.
@@ -141,24 +135,7 @@ export function DeployScreen() {
               </Notice>
             )}
 
-            <details className="game-fine-print">
-              <summary>
-                <Icon name="eye" /> Read the fine print · {config.name} deployment record
-              </summary>
-              <div className="game-fine-print-body">
-                <Kv
-                  rows={[
-                    ["Owner wallet", account ? <AddressText key="o" config={config} address={account} /> : "Connect a wallet"],
-                    ["Chain ID", String(config.id)],
-                    ["Factory", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not deployed yet"],
-                    ["Function", "createVault(owner)"],
-                    ["Sequencer uptime feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this network"],
-                    ["Starting state", "Empty · 0 adapters · 0 permits"],
-                  ]}
-                />
-              </div>
-            </details>
-
+            {zeroGas && <ZeroGasNotice config={config} />}
             <div className="flow-form-submit">
               <p>
                 <Icon name="eye" /> Review the exact factory call before signing.
@@ -178,15 +155,42 @@ export function DeployScreen() {
               ) : (
                 <button
                   type="button"
-                  className="game-btn game-btn-gold"
+                  className={`game-btn ${zeroGas ? "game-btn-wood" : "game-btn-gold"}`}
                   onClick={create}
-                  disabled={!canSign || !config.factory || Boolean(createdHere) || Boolean(unconfirmedHere)}
+                  disabled={!canSign || !config.factory || zeroGas || Boolean(createdHere) || Boolean(unconfirmedHere)}
                 >
                   <Icon name="sprout" />{" "}
                   {createdHere ? "Vault created" : unconfirmedHere ? "Vault creation pending check" : `Create vault on ${config.name}`}
                 </button>
               )}
             </div>
+            <details className="game-fine-print">
+              <summary>
+                <Icon name="eye" /> Read the fine print · {config.name} deployment record
+              </summary>
+              <div className="game-fine-print-body">
+                <Kv
+                  rows={[
+                    ["Owner wallet", account ? <AddressText key="o" config={config} address={account} /> : "Connect a wallet"],
+                    ["Chain ID", String(config.id)],
+                    ["Factory", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not deployed yet"],
+                    ["Function", "createVault(owner)"],
+                    ["Sequencer uptime feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this network"],
+                    ["Starting state", "Empty · 0 adapters · 0 permits"],
+                  ]}
+                />
+              </div>
+            </details>
+            <div className="game-modal-intro">
+              <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
+              <p className="game-modal-lead">
+                {createdHere
+                  ? `Your new vault is live on ${config.name}. Next, view your vaults, deposit tokens, or set Farmhand permissions.`
+                  : "Your vault starts empty, with no swap adapters enabled and no Farmhands hired. Every vault is identified cleanly by its address and network."}
+              </p>
+            </div>
+
+
             {unconfirmedHere && !review && (
               <Notice kind="warning">
                 <strong>Vault creation broadcast is still unconfirmed.</strong> Check transaction{" "}

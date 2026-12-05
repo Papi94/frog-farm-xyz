@@ -23,6 +23,15 @@ describe("Cloudflare static export configuration", () => {
     expect(content).not.toContain("'unsafe-eval'");
   });
 
+  it("allows only the Cloudflare Web Analytics beacon beyond the existing sources", () => {
+    const content = readFileSync(fileURLToPath(new URL("../../public/_headers", import.meta.url)), "utf8");
+    const csp = content.match(/Content-Security-Policy: (.*)/)![1];
+    const directive = (name: string) => csp.split(";").map((d) => d.trim()).find((d) => d.startsWith(`${name} `))!;
+    expect(directive("script-src")).toBe("script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://static.cloudflareinsights.com");
+    expect(directive("connect-src")).toContain("https://cloudflareinsights.com");
+    expect(directive("default-src")).toBe("default-src 'self'");
+  });
+
   it("normalizes trailing-slash route paths cleanly for AppShell active checks", () => {
     expect(normalizeRoutePath("/")).toBe("/");
     expect(normalizeRoutePath(null)).toBe("/");

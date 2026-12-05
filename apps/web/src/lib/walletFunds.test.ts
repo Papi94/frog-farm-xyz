@@ -625,7 +625,7 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
 
     const connectedHtml = renderToStaticMarkup(createElement(ConnectStepsBar, { connected: true }));
     expect(connectedHtml).toMatch(/class="ff-connect-step is-done">.*?<svg[^>]*>.*?Connect wallet<\/span><\/li>/);
-    expect(connectedHtml).toMatch(/class="ff-connect-step is-current" aria-current="step">.*?Create vault<\/span><\/li>/);
+    expect(connectedHtml).toMatch(/class="ff-connect-step is-current" aria-current="step">.*?Create your vault<\/span><\/li>/);
     expect(connectedHtml).not.toContain("style=");
 
     const flowsCss = readFileSync(path.join(REPO_ROOT, "apps/web/src/styles/flows.css"), "utf8");

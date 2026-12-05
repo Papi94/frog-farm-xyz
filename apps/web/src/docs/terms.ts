@@ -13,7 +13,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Vault",
     whereInApp: "Vault, Create vault",
-    meaning: "Your own personal smart contract that holds your tokens. Only your wallet can withdraw.",
+    meaning: "Your own personal smart contract that holds your tokens. Only you can withdraw.",
   },
   {
     term: "Your own agent",
@@ -38,12 +38,12 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Withdraw funds",
     whereInApp: "Owner controls, Withdraw",
-    meaning: "Move tokens out of your vault back to your wallet. Only your owner wallet can call this.",
+    meaning: "Move tokens out of your vault back to your wallet. Only you can do this.",
   },
   {
     term: "The price check",
     whereInApp: "Vault, Protections tab",
-    meaning: "A vault rule that blocks any swap filling worse than Chainlink less your allowed spread. By default that is up to 2% below Chainlink for the pair, 1% per token. On by default for each token.",
+    meaning: "An extra vault rule against bad fills. It refuses a swap that fills more than your allowed spread below the Chainlink price. The default is 2% for the pair, 1% per token. On by default. Your limits apply whether it is on or off.",
   },
   {
     term: "Protections",
