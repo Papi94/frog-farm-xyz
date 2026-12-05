@@ -527,10 +527,10 @@ export function InboxView({
                   : undefined;
           const primaryCtaLabel =
             payload.kind === "permit.revoke"
-              ? "Stop agent in MetaMask"
+              ? "Stop agent in your wallet"
               : payload.kind === "permit.change"
-                ? "Update limits in MetaMask"
-                : "Approve limits in MetaMask";
+                ? "Update limits in your wallet"
+                : "Approve limits in your wallet";
           const showTighten = canTighten && (tightenOpen ?? (defaultTightenOpen || isDangerous || Boolean(tightened)));
 
           const grantDetails =
@@ -839,7 +839,7 @@ export function InboxView({
                 )}
 
                 <WalletPreview
-                  heading="Before MetaMask opens"
+                  heading="Before your wallet opens"
                   whatThisDoes={whatThisDoes}
                   targetAddress={transaction.to}
                   targetLabel="your vault"

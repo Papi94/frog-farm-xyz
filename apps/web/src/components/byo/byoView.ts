@@ -8,6 +8,7 @@ import {
   type ReportField,
 } from "@/components/plan";
 import { durationLabel, type StatusKind } from "@/components/ui";
+import { getChainConfig } from "@/config/chains";
 import {
   parseProposalPayload,
   type GrantFields,
@@ -681,10 +682,11 @@ export function readManifestNetworks(): ManifestChainStatus[] {
   const order = [296, 84532, 8453, 295];
   const sorted = [...chains].sort((a, b) => order.indexOf(a.chainId) - order.indexOf(b.chainId));
   return sorted.map((entry) => {
+    const displayName = getChainConfig(entry.chainId)?.name ?? entry.name;
     if (entry.status === "live") {
       return {
         chainId: entry.chainId,
-        name: entry.name,
+        name: displayName,
         statusLabel: "Live now",
         statusKind: "success",
         note: "Pairing, trading, and signed check-ins active on testnet.",
@@ -693,7 +695,7 @@ export function readManifestNetworks(): ManifestChainStatus[] {
     if (entry.status === "live-limited") {
       return {
         chainId: entry.chainId,
-        name: entry.name,
+        name: displayName,
         statusLabel: "Limited pools",
         statusKind: "warning",
         note: "Pairing works; testnet pools often diverge from Chainlink feeds.",
@@ -701,7 +703,7 @@ export function readManifestNetworks(): ManifestChainStatus[] {
     }
     return {
       chainId: entry.chainId,
-      name: entry.name,
+      name: displayName,
       statusLabel: "Not deployed yet",
       statusKind: "neutral",
       note: "Mainnet vaults await audit and release sign-off.",
@@ -742,18 +744,37 @@ export function readManifestMeta() {
   };
 }
 
-export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform) {
+/** OpenCode invocations documented in examples/byo-agents/README.md (Quickstart: OpenCode). */
+export const OPENCODE_START_COMMAND = "opencode --standalone";
+export const OPENCODE_HEADLESS_COMMAND = 'opencode run --standalone "Run one tick."';
+
+export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform, chainId = 296) {
   const vaultArg = vault ?? "0xVAULT";
+  const chainArg = String(chainId);
   const buildCommand = formatByoBuildCommand(manifest.binary.source.build, platform);
   const buildLine = /^GOTOOLCHAIN=/.test(buildCommand)
     ? `cd backend && ${buildCommand}`
     : `cd backend && GOTOOLCHAIN=${manifest.binary.source.goToolchain} ${buildCommand}`;
+  const opencodeJson = JSON.stringify(
+    {
+      mcp: {
+        frogfarm: {
+          type: "local",
+          command: [`/abs/path/${manifest.binary.name}`, "mcp", "--chain", chainArg, "--vault", vaultArg, "--practice"],
+          enabled: true,
+        },
+      },
+    },
+    null,
+    2,
+  );
+
   const claudeMcp = JSON.stringify(
     {
       mcpServers: {
         frogfarm: {
           command: `/abs/path/${manifest.binary.name}`,
-          args: ["mcp", "--chain", "296", "--vault", vaultArg, "--practice"],
+          args: ["mcp", "--chain", chainArg, "--vault", vaultArg, "--practice"],
         },
       },
     },
@@ -764,21 +785,21 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
   const codexToml = [
     "[mcp_servers.frogfarm]",
     `command = "/abs/path/${manifest.binary.name}"`,
-    `args = ["mcp", "--chain", "296", "--vault", "${vaultArg}", "--practice"]`,
+    `args = ["mcp", "--chain", "${chainArg}", "--vault", "${vaultArg}", "--practice"]`,
   ].join("\n");
 
   const manualCli = [
     `# Build ${manifest.binary.name} v${manifest.releaseVersion} from source`,
     buildLine,
     `# Check balances, prices, and live permissions`,
-    `./${manifest.binary.name} status --chain 296 --vault ${vaultArg}`,
+    `./${manifest.binary.name} status --chain ${chainArg} --vault ${vaultArg}`,
     `# List exact input schemas for all 11 tools`,
     `./${manifest.binary.name} tools`,
     `# Build a pairing or permission link`,
-    `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain 296 --vault ${vaultArg}`,
+    `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain ${chainArg} --vault ${vaultArg}`,
   ].join("\n");
 
-  return { claudeMcp, codexToml, manualCli };
+  return { opencodeJson, claudeMcp, codexToml, manualCli };
 }
 
 /** Confirmation state bound to a specific verified link/revision key so it resets immediately on link swap. */
@@ -868,12 +889,12 @@ export function checkPreSignProposalDrift(
   if (digestChanged || stateChangedChanged || riskChanged || grantChanged || txChanged) {
     const notice =
       stateChangedChanged && fresh.stateChanged
-        ? "The vault changed since you reviewed this request. Check the updated details and confirm again before MetaMask opens."
+        ? "The vault changed since you reviewed this request. Check the updated details and confirm again before your wallet opens."
         : riskChanged
-          ? "The risk level changed before signing. Check the updated details and confirm again before MetaMask opens."
+          ? "The risk level changed before signing. Check the updated details and confirm again before your wallet opens."
           : grantChanged || txChanged
-            ? "The effective limits or transaction changed before signing. Check the updated details and confirm again before MetaMask opens."
-            : "This request changed before signing. Review the updated details and confirm again before MetaMask opens.";
+            ? "The effective limits or transaction changed before signing. Check the updated details and confirm again before your wallet opens."
+            : "This request changed before signing. Review the updated details and confirm again before your wallet opens.";
     return { outcome: "changed", notice, fresh };
   }
 
@@ -925,7 +946,7 @@ export function checkPreSignPairingDrift(
     return {
       outcome: "changed",
       notice:
-        "Vault state or pairing details changed before signing. Check the 4-word code and updated details, then confirm again before MetaMask opens.",
+        "Vault state or pairing details changed before signing. Check the 4-word code and updated details, then confirm again before your wallet opens.",
       fresh,
     };
   }

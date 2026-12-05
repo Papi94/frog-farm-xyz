@@ -530,7 +530,7 @@ function OptionalGasCard({
       </div>
 
       <WalletPreview
-        heading="Before MetaMask opens"
+        heading="Before your wallet opens"
         whatThisDoes={
           parsedAmount
             ? `Sends ${gasAmount.trim()} ${config.nativeSymbol} from your wallet to your agent operator wallet for swap gas.`
@@ -1275,13 +1275,13 @@ export function PairAgentView({
                       <div className="byo-step-copy">
                         <h3>Review and sign one transaction</h3>
                         <p className="small muted">
-                          Simulated on-chain before MetaMask opens. Nothing is signed until you confirm in your wallet.
+                          Simulated on-chain before your wallet opens. Nothing is signed until you confirm in your wallet.
                         </p>
                       </div>
                     </div>
 
                     <WalletPreview
-                      heading="Before MetaMask opens"
+                      heading="Before your wallet opens"
                       whatThisDoes={whatThisDoes}
                       targetAddress={transaction.to}
                       targetLabel="your vault"
@@ -1685,7 +1685,7 @@ export function PairAgentScreen() {
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
           recheckNotice:
-            "Active permissions on your vault changed before signing. Review the updated replacement details and confirm again before MetaMask opens.",
+            "Active permissions on your vault changed before signing. Review the updated replacement details and confirm again before your wallet opens.",
         },
       });
       return;

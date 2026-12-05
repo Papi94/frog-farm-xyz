@@ -28,6 +28,8 @@ import {
   ByoBadge,
   ByoCard,
   ByoPanel,
+  OPENCODE_HEADLESS_COMMAND,
+  OPENCODE_START_COMMAND,
   PAIR_FRAGMENT_SESSION_KEY,
   buildByoSetupSnippets,
   checkPreSignPairingDrift,
@@ -103,26 +105,54 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).not.toContain("money-tile-head");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("Bring your own agent");
-    expect(text).toContain("Live on Hedera Testnet");
+    expect(text).toContain("Live on Hedera testnet");
     expect(text).toContain("SETUP · CONNECT YOUR AGENT");
-    expect(text).toContain("Hedera Testnet");
+    expect(text).toContain("OpenCode");
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>OpenCode<\/button>/);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>Claude Code<\/button>/);
+    expect(text).toContain("Hedera testnet");
     expect(text).toContain("Base Sepolia");
-    expect(text).toContain("Hedera Mainnet");
+    expect(text).toContain("Hedera mainnet");
     expect(text).toContain("frogfarm-agent");
     expect(text).toContain("Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets.");
     expect(text).toContain("Use a new, dedicated, low-balance address, never your owner wallet, and start on testnet.");
     expect(html).toContain(`/agents/pair?vault=${vault}`);
     expect(html).toContain(`/inbox?vault=${vault}`);
     expect(html).toContain(`/permissions?vault=${vault}&amp;operator=custom`);
+
+    // OpenCode hint stays locked to the exact commands documented in examples/byo-agents/README.md
+    const byoReadme = readFileSync(path.join(REPO_ROOT, "examples/byo-agents/README.md"), "utf8");
+    const openCodeSection = byoReadme.split("## Quickstart: OpenCode")[1]?.split("## Quickstart: Claude Code")[0] ?? "";
+    const startCmdMatch = openCodeSection.match(/```sh\s*\n\s*(opencode [^\n]+)\n/);
+    const headlessCmdMatch = openCodeSection.match(/use `(opencode run [^`]+)`/);
+    expect(startCmdMatch?.[1]?.trim()).toBe(OPENCODE_START_COMMAND);
+    expect(headlessCmdMatch?.[1]?.trim()).toBe(OPENCODE_HEADLESS_COMMAND);
+    expect(text).toContain(startCmdMatch![1].trim());
+    expect(text).toContain(headlessCmdMatch![1].trim());
   });
 
-  it("matches the pinned skill's frogfarm-agent MCP and CLI commands exactly in setup snippets", () => {
+  it("matches the pinned skill's frogfarm-agent MCP and CLI commands and passes the active live chain ID into all snippets", () => {
     const installDoc = readFileSync(
       path.join(REPO_ROOT, "apps/web/public/agents/v1/0.1.0/references/install.md"),
       "utf8",
     );
     const vault = byoVectors.vault;
     const snippets = buildByoSetupSnippets(vault);
+
+    const parsedOpenCode = JSON.parse(snippets.opencodeJson) as {
+      mcp: { frogfarm: { type: string; command: string[]; enabled: boolean } };
+    };
+    expect(parsedOpenCode.mcp.frogfarm.type).toBe("local");
+    expect(parsedOpenCode.mcp.frogfarm.command).toEqual([
+      "/abs/path/frogfarm-agent",
+      "mcp",
+      "--chain",
+      "296",
+      "--vault",
+      vault,
+      "--practice",
+    ]);
+    expect(parsedOpenCode.mcp.frogfarm.enabled).toBe(true);
 
     const parsedMcp = JSON.parse(snippets.claudeMcp) as {
       mcpServers: { frogfarm: { command: string; args: string[] } };
@@ -141,6 +171,35 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(snippets.manualCli).toContain("call propose_permission");
     expect(snippets.manualCli).not.toContain("propose permission");
     expect(installDoc).toContain("frogfarm-agent call propose_permission");
+
+    // Non-296 live BYO chains (e.g. Base Sepolia 84532) receive their chain ID across every host snippet and ByoPanel
+    const sepoliaSnippets = buildByoSetupSnippets(vault, undefined, 84532);
+    const parsedSepoliaOpenCode = JSON.parse(sepoliaSnippets.opencodeJson) as {
+      mcp: { frogfarm: { command: string[] } };
+    };
+    expect(parsedSepoliaOpenCode.mcp.frogfarm.command).toEqual([
+      "/abs/path/frogfarm-agent",
+      "mcp",
+      "--chain",
+      "84532",
+      "--vault",
+      vault,
+      "--practice",
+    ]);
+    const parsedSepoliaClaude = JSON.parse(sepoliaSnippets.claudeMcp) as {
+      mcpServers: { frogfarm: { args: string[] } };
+    };
+    expect(parsedSepoliaClaude.mcpServers.frogfarm.args).toEqual(["mcp", "--chain", "84532", "--vault", vault, "--practice"]);
+    expect(sepoliaSnippets.codexToml).toContain(`args = ["mcp", "--chain", "84532", "--vault", "${vault}", "--practice"]`);
+    expect(sepoliaSnippets.manualCli).toContain(`./frogfarm-agent status --chain 84532 --vault ${vault}`);
+    expect(sepoliaSnippets.manualCli).toContain(`--chain 84532 --vault ${vault}`);
+    expect(sepoliaSnippets.manualCli).not.toContain("--chain 296");
+
+    const sepoliaPanelText = stripTags(
+      renderToStaticMarkup(createElement(ByoPanel, { vault: vault as Address, chainId: 84532 })),
+    );
+    expect(sepoliaPanelText).toContain('"--chain", "84532"');
+    expect(sepoliaPanelText).not.toContain('"--chain", "296"');
 
     // Manual CLI build command must not leak literal <os>/<arch> placeholders or duplicate GOTOOLCHAIN
     expect(snippets.manualCli).not.toContain("<os>");
@@ -271,7 +330,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     expect(text).not.toContain("Clamped to");
     expect(text).not.toContain("Adapter: OracleSwapAdapter");
     expect(text).not.toContain("atomic transaction");
-    expect(text).toContain("Before MetaMask opens");
+    expect(text).toContain("Before your wallet opens");
     expect(text).toContain("about 0.47 HBAR");
     expect(text).not.toContain("Network fee estimated when your wallet opens");
     // Live audit #1: named replaced permissions appear in main text, not only fine print
@@ -919,7 +978,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(text).toContain("The vault changed since your agent asked.");
     expect(text).toContain("I checked my current vault balances and limits");
     expect(text).toContain("Tick the updated vault state box above first.");
-    expect(text).toContain("Update limits in MetaMask");
+    expect(text).toContain("Update limits in your wallet");
     expect(text).toContain("Hide limit editor");
     expect(text).not.toContain("Tighten and sign");
     expect(text).toContain("Dismiss");
@@ -929,12 +988,12 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(text).not.toContain("Gross ceiling");
     expect(text).not.toContain("Clamped to");
     expect(text).not.toContain("Adapter: OracleSwapAdapter");
-    expect(text).toContain("Before MetaMask opens");
+    expect(text).toContain("Before your wallet opens");
     expect(text).toContain("about 0.52 HBAR");
     expect(text).toContain("authorized agent reporter");
 
     // Primary CTA is disabled until stateChanged checkbox is checked.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in MetaMask/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in your wallet/);
 
     // Confirmed limit change offers View activity rather than Pair another link (P5).
     const confirmedHtml = renderToStaticMarkup(
@@ -959,7 +1018,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(confirmedText).not.toContain("Pair another link");
   });
 
-  it("renders permit.revoke with Stop agent in MetaMask, WHY YOUR AGENT ASKED, Withdraw after confirm, and zero grant # jargon", async () => {
+  it("renders permit.revoke with Stop agent in your wallet, WHY YOUR AGENT ASKED, Withdraw after confirm, and zero grant # jargon", async () => {
     const vec = vectorCase("proposal-permit-revoke-reason");
     const hash = new URL(vec.link!).hash;
     const verified = await verifyProposalRequest(decodeFragment(hash), byoVectors.chainId);
@@ -1004,7 +1063,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(text).toContain("Routine");
     expect(text).toContain("WHY YOUR AGENT ASKED");
     expect(text).not.toContain("TYPED REASON");
-    expect(text).toContain("Stop agent in MetaMask");
+    expect(text).toContain("Stop agent in your wallet");
     expect(text).toContain("Dismiss");
     expect(text).not.toMatch(/grant\s*#/i);
 
@@ -1060,9 +1119,9 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     const tamperedText = stripTags(tamperedHtml);
     expect(tamperedText).toContain("This link was changed.");
     expect(tamperedText).toContain("Frog Farm will not build this.");
-    expect(tamperedText).not.toContain("Update limits in MetaMask");
-    expect(tamperedText).not.toContain("Stop agent in MetaMask");
-    expect(tamperedText).not.toContain("Approve limits in MetaMask");
+    expect(tamperedText).not.toContain("Update limits in your wallet");
+    expect(tamperedText).not.toContain("Stop agent in your wallet");
+    expect(tamperedText).not.toContain("Approve limits in your wallet");
 
     const blockedHtml = renderToStaticMarkup(
       createElement(InboxView, {
@@ -1084,9 +1143,9 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     const blockedText = stripTags(blockedHtml);
     expect(blockedText).toContain("Blocked");
     expect(blockedText).toContain("Frog Farm will not build this.");
-    expect(blockedText).not.toContain("Update limits in MetaMask");
-    expect(blockedText).not.toContain("Stop agent in MetaMask");
-    expect(blockedText).not.toContain("Approve limits in MetaMask");
+    expect(blockedText).not.toContain("Update limits in your wallet");
+    expect(blockedText).not.toContain("Stop agent in your wallet");
+    expect(blockedText).not.toContain("Approve limits in your wallet");
   });
 
   it("keeps every Blocked view completely button-free on both PairAgentView and InboxView across all BlockCodes", () => {
@@ -1591,7 +1650,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
       }),
     );
     expect(mainnetUnboundedInboxHtml).toContain("notice-danger");
-    expect(mainnetUnboundedInboxHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in MetaMask/);
+    expect(mainnetUnboundedInboxHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in your wallet/);
     expect(mainnetUnboundedInboxHtml).not.toContain('placeholder="I understand"');
     const mainnetUnboundedInboxText = stripTags(mainnetUnboundedInboxHtml);
     expect(mainnetUnboundedInboxText).toContain("Blocked on mainnet");
@@ -1634,7 +1693,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
       }),
     );
     expect(unknownBoundInboxHtml).toContain("notice-danger");
-    expect(unknownBoundInboxHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in MetaMask/);
+    expect(unknownBoundInboxHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in your wallet/);
     const unknownBoundInboxText = stripTags(unknownBoundInboxHtml);
     expect(unknownBoundInboxText).toContain("Price bound unknown");
     expect(unknownBoundInboxText).not.toContain("Chainlink checked");

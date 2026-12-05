@@ -1033,7 +1033,7 @@ describe("MoneyActions & WalletPreview", () => {
     expect(text).toContain("What can I do with my money right now?");
     expect(text).toContain("Withdraw $155.22 of tWBTC");
     expect(text).toContain("Stop buying");
-    expect(text).toContain("Before MetaMask opens:");
+    expect(text).toContain("Before your wallet opens:");
     expect(text).toContain("about 0.06 HBAR");
     expect(text).toContain("Owner wallet only");
   });
@@ -1111,12 +1111,87 @@ describe("MoneyActions & WalletPreview", () => {
     );
     const text = stripTags(html);
 
-    expect(text).toContain("Before MetaMask opens");
+    expect(text).toContain("Before your wallet opens");
     expect(text).toContain("Transaction request · Interacting with your vault");
     expect(text).toContain("0.00293 tWBTC to 0 tWBTC");
     expect(text).toContain("about 0.06 HBAR");
-    expect(text).toContain("You cancelled in MetaMask. Nothing was sent.");
+    expect(text).toContain("You cancelled in your wallet. Nothing was sent.");
     expect(text).toContain("add tUSDC to your wallet");
+  });
+
+  it("aligns Worth today and PlanResults vault-level Chainlink time badges and prefixes single-asset feeds", () => {
+    const oldestTs = "1796409408"; // 18:36 UTC
+    const assetTs = "1796437842"; // 02:30 UTC
+    const wvBase = loadSummaryFixture("weathervane-sell-only");
+    const wvSummary: VaultSummaryV1 = {
+      ...wvBase,
+      money: {
+        ...wvBase.money,
+        pricing: { ...wvBase.money.pricing, oldestPriceAt: oldestTs },
+      },
+      plan: wvBase.plan
+        ? {
+            ...wvBase.plan,
+            assets: wvBase.plan.assets.map((entry) => ({
+              ...entry,
+              price: entry.price ? { ...entry.price, updatedAt: assetTs } : null,
+            })),
+          }
+        : null,
+    };
+
+    const tilesText = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: wvSummary })));
+    const wvResultsText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: wvSummary })));
+    expect(tilesText).toContain("Chainlink · 18:36 UTC");
+    expect(wvResultsText).toContain("Chainlink · 18:36 UTC");
+    expect(wvResultsText).not.toContain("Chainlink · 02:30 UTC");
+
+    const tdBase = loadSummaryFixture("trench-digger-take-profit");
+    const tdSummary: VaultSummaryV1 = {
+      ...tdBase,
+      money: {
+        ...tdBase.money,
+        pricing: { ...tdBase.money.pricing, oldestPriceAt: oldestTs },
+      },
+      plan: tdBase.plan
+        ? {
+            ...tdBase.plan,
+            assets: tdBase.plan.assets.map((entry) => ({
+              ...entry,
+              price: entry.price ? { ...entry.price, updatedAt: assetTs } : null,
+            })),
+          }
+        : null,
+    };
+    const tdResultsText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: tdSummary })));
+    expect(tdResultsText).toContain("tWBTC Chainlink · 02:30 UTC");
+
+    // When vault oldestPriceAt is absent, vault-level badges show unavailable rather than a single asset's timestamp.
+    const wvNullOldestSummary: VaultSummaryV1 = {
+      ...wvSummary,
+      money: {
+        ...wvSummary.money,
+        pricing: { ...wvSummary.money.pricing, oldestPriceAt: null },
+      },
+    };
+    const wvNullResultsText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: wvNullOldestSummary })),
+    );
+    expect(wvNullResultsText).toContain("Chainlink · unavailable");
+    expect(wvNullResultsText).not.toContain("tWBTC Chainlink · 02:30 UTC");
+
+    // Single-asset tiles still carry the asset's Chainlink timestamp even when vault oldestPriceAt is null.
+    const tdNullOldestSummary: VaultSummaryV1 = {
+      ...tdSummary,
+      money: {
+        ...tdSummary.money,
+        pricing: { ...tdSummary.money.pricing, oldestPriceAt: null },
+      },
+    };
+    const tdNullResultsText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: tdNullOldestSummary })),
+    );
+    expect(tdNullResultsText).toContain("tWBTC Chainlink · 02:30 UTC");
   });
 });
 

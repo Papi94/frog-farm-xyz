@@ -153,7 +153,7 @@ describe("Shared UI primitives unification (U2 + U3)", () => {
       }),
     );
     expect(walletHtml).toContain("ff-wallet-strip");
-    expect(walletHtml).toContain("Before MetaMask opens:");
+    expect(walletHtml).toContain("Before your wallet opens:");
   });
 
   it("keeps primitives.css built strictly from existing design tokens with zero hardcoded hex, rgba, or box-shadow", () => {

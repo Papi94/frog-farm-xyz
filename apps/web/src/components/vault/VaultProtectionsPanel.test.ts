@@ -342,7 +342,7 @@ describe("VaultProtectionsView", () => {
         }),
       ),
     );
-    expect(readyHtml).toContain("Before MetaMask opens");
+    expect(readyHtml).toContain("Before your wallet opens");
     expect(readyHtml).toContain("Read the fine print · exact decoded call");
     expect(readyHtml).toContain(built.plan!.data);
     expect(readyHtml).toContain("0.0004 ETH");

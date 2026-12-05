@@ -523,8 +523,12 @@ export function PlanResults({
   const { buyGrant, sellGrant } = grantsForPlanAsset(plan, planAsset);
   const planFills = fillsForPlanAsset(fills, plan, planAsset);
 
-  const priceBadgeText = price
-    ? `Chainlink · ${formatUtcTime(price.updatedAt)}`
+  const oldestVaultPriceAt = summary.money.pricing.oldestPriceAt;
+  const vaultPriceBadgeText = oldestVaultPriceAt
+    ? `Chainlink · ${formatUtcTime(oldestVaultPriceAt)}`
+    : "Chainlink · unavailable";
+  const assetPriceBadgeText = price
+    ? `${assetSymbol} Chainlink · ${formatUtcTime(price.updatedAt)}`
     : "Chainlink · unavailable";
   const priceAgeText = price ? formatAgeRelative(price.updatedAt, referenceTime) : "";
 
@@ -534,7 +538,7 @@ export function PlanResults({
       ? stance.reason === "stale"
         ? "Chainlink · stale"
         : "Chainlink · unavailable"
-      : priceBadgeText;
+      : vaultPriceBadgeText;
 
   const hasHoldingComparison =
     summary.money.planTradesEffectUsdE6 !== null &&
@@ -670,7 +674,7 @@ export function PlanResults({
         <MetricTile
           key="td-value"
           label="CURRENT VALUE"
-          badge={<span className="badge badge-info">{priceBadgeText}</span>}
+          badge={<span className="badge badge-info">{assetPriceBadgeText}</span>}
           value={formatUsdE8(book.valueE8)}
         >
           <p className="small muted">
@@ -731,7 +735,7 @@ export function PlanResults({
       <MetricTile
         key="wv-result"
         label="RESULT SINCE HIRE"
-        badge={<span className="badge badge-info">{priceBadgeText}</span>}
+        badge={<span className="badge badge-info">{vaultPriceBadgeText}</span>}
         value={formatDirectionUsdE6(book.resultSinceHireUsdE6)}
       >
         <p className="small muted">
@@ -947,7 +951,7 @@ export function PlanResults({
                       <span className="badge">
                         Sell {plan.settings.exit.sellSharePct}% · then {plan.settings.exit.after}
                       </span>
-                      <span className="badge badge-info">{priceBadgeText}</span>
+                      <span className="badge badge-info">{assetPriceBadgeText}</span>
                     </div>
                   </div>
 
