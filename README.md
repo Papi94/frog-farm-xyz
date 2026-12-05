@@ -10,9 +10,9 @@ Live on Hedera testnet and Base Sepolia. Test tokens have no real value. Agents 
 
 **Try it at [frogfarm.xyz](https://frogfarm.xyz):**
 
-1. Open [frogfarm.xyz](https://frogfarm.xyz) and connect your wallet on Hedera testnet. If the wallet is empty, Frog Farm offers free test funds.
+1. Open [frogfarm.xyz](https://frogfarm.xyz), choose Hedera testnet in the network menu, and connect your wallet. If the wallet has no HBAR or test tokens, a **Get test funds** pop-up offers free HBAR, tUSDC and tWBTC. You can reopen it from the wallet menu.
 2. Create a vault and deposit test tUSDC.
-3. Hire the Weathervane Farmhand, or open **Agents** and pair your own agent. Its trades and signed reports appear on **Activity**.
+3. Open **Agents**. Hire Weathervane under **Ready-made**, or pair your own agent under **Set up**. Trades and signed reports appear on the vault's **Activity** tab.
 
 Demo video: VIDEO_LINK_TBD
 
@@ -61,10 +61,6 @@ Not built: decision records on HCS, paying for data through x402, and ERC-8004 o
 
 On Hedera testnet, swaps go through the demo `OracleSwapAdapter` ([`contracts/src/demo`](contracts/src/demo)). Hedera testnet has no BTC liquidity we control, so the adapter fills from its own inventory of owner-minted test tokens at the Chainlink price less 0.5 percent. The vault's permission, rate limit and price checks are the same code as on Base Sepolia. Deployments: [`deploy/records/296`](deploy/records/296). Factory `0x6b78579c70ea83507a79FC7c8ca881c7aC19272F`, `OracleSwapAdapter` `0xcfe85927E3A426608A8a69B5e907aF6349E172Ee`, tUSDC `0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb`, tWBTC `0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1`, faucet `0xc55a74307c32ba9a4E23b7DAf75536bA09e306cf`.
 
-## Trust model
-
-<!-- TODO(trust-model): checked facts from staging-folder/scoping/VERIFICATION.md go here: audit status, testnets only, proxy and upgrade path, admin powers, pause, fees, and whether Frog Farm can move funds, each with an explorer link. -->
-
 ## Guardrails
 
 The vault contract enforces the first five, including on the deployed testnet vaults, so they hold even if the agent, its operator key or our backend is compromised. The sixth is in the hardened contract on `main` and applies only to vaults from a factory deployed after it. Operators can act only through `execute`, on a typed adapter the owner enabled.
@@ -79,7 +75,7 @@ The vault contract enforces the first five, including on the deployed testnet va
 
 ## Try to break it
 
-These calls simulate trades as the house operator `0x8959…d05b` against grant 1 on the Weathervane vault on Hedera testnet. Grant 1 lets that operator swap tUSDC for tWBTC, at most 100 tUSDC per trade, until 3 January 2027. `cast call` only simulates, so nothing is signed or sent. Each revert below was checked against the live vault on 5 December 2026.
+These calls simulate actions as the house operator `0x8959…d05b` against grant 1 on the Weathervane vault on Hedera testnet. Grant 1 lets that operator swap tUSDC for tWBTC, at most 100 tUSDC per trade, until 3 January 2027. `cast call` only simulates, so nothing is signed or sent. Each revert below was checked against the live vault on 5 December 2026.
 
 ```sh
 RPC=https://testnet.hashio.io/api
@@ -89,6 +85,9 @@ TUSDC=0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb
 TWBTC=0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1
 TWETH=0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7
 EXEC="execute(uint256,uint256,uint256,bytes,uint256)"
+
+# The grant: operator, adapter, tokenIn, tokenOut, per-trade cap, budget, spent, expiry, revoked, trades per window, window seconds, ...
+cast call $VAULT "getGrant(uint256)((address,address,address,address,uint256,uint256,uint256,uint64,bool,uint32,uint32,uint64,uint32))" 1 --rpc-url $RPC
 
 # Over the per-trade cap, 100.000001 tUSDC: reverts with AmountAboveTradeLimit(), data 0xeeaec8a6
 cast call $VAULT "$EXEC" 1 100000001 0 $(cast concat-hex $TUSDC $TWBTC) 1900000000 --from $OP --rpc-url $RPC
@@ -103,7 +102,7 @@ cast call $VAULT "withdraw(address,address,uint256)" $TUSDC $OP 1 --from $OP --r
 cast call $VAULT "$EXEC(uint256)" 1 10000000 0 $(cast concat-hex $TUSDC $TWBTC) 1900000000 --from $OP --rpc-url $RPC
 ```
 
-The rate limit is checked before the route, so if grant 1 has used its 4 trades in the current 6-hour window, the second call reverts with `RateLimited(uint256)` instead.
+`execute` checks the rate limit before the route, so if grant 1 has used its 4 trades in the current 6-hour window, the second call reverts with `RateLimited(uint256)` instead ([`FrogVault.sol#L303-L309`](contracts/src/FrogVault.sol#L303-L309)).
 
 ## How the agents decide
 
@@ -145,6 +144,7 @@ curl -fsSO https://frogfarm.xyz/agents/v1/manifest.json
 curl -fsSO https://frogfarm.xyz/agents/v1/manifest.json.sig
 curl -fsSO https://frogfarm.xyz/agents/v1/allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I frogfarm-agent-release-testnet -n frogfarm-agent-manifest -s manifest.json.sig < manifest.json
+jq '.binary.source.commit, .binary.source.build, .binary.sha256' manifest.json
 ```
 
 ## Uniswap integration
