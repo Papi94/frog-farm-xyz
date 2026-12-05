@@ -28,7 +28,7 @@ export const BYO_TRUST_PILLARS: readonly TrustPillar[] = [
   {
     id: "limits",
     label: "Limits enforced on-chain",
-    detail: "Per-trade caps, total budgets, rate windows, and price checks hold in the contract.",
+    detail: "Limits enforced on-chain; Chainlink price check on by default.",
     icon: "shield",
   },
   {

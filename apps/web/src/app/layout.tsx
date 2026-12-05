@@ -18,7 +18,7 @@ import "@/styles/requests-inbox.css";
 
 export const metadata: Metadata = {
   title: "Frog Farm · Bring your own trading agent",
-  description: "Run your own trading agent on your own on-chain vault. Limited, revocable permissions enforced on-chain, plus ready-made agents you can hire or copy.",
+  description: "Run your own trading agent on your own on-chain vault. Limited, revocable permissions enforced on-chain, plus ready-made agents you can hire on testnet.",
   icons: { icon: { url: "/art/favicon.svg", type: "image/svg+xml" } },
 };
 

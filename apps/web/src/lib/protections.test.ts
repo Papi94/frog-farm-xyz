@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { baseConfig, hederaTestnetConfig } from "@/config/chains";
 import type { VaultState } from "./chainReads";
 import { DEFAULT_GUARD_CONFIG, GUARD_BOUNDS, validateGuardConfig } from "./guardSettings";
+import { ORACLE_CHECK_REQUIRED_TEXT } from "./priceCheck";
 import {
   ALWAYS_ON_PROTECTIONS,
   CHAINLINK_OFF_GUARDED_LINE,
@@ -109,6 +110,7 @@ describe("protections formatting and parsing", () => {
     expect(ALWAYS_ON_PROTECTIONS).toHaveLength(5);
     expect(CHAINLINK_OFF_LINE).toBe(CHAINLINK_OFF_GUARDED_LINE);
     expect(chainlinkOffLine({ guardActive: true, testnet: false })).toBe(CHAINLINK_OFF_GUARDED_LINE);
+    expect(chainlinkOffLine({ guardActive: true, testnet: false, oracleRequired: true })).toBe(ORACLE_CHECK_REQUIRED_TEXT);
     expect(chainlinkOffLine({ guardActive: false, testnet: true })).toBe(CHAINLINK_OFF_PLAIN_TESTNET_LINE);
     expect(chainlinkOffLine({ guardActive: false, testnet: true })).not.toContain("and the pool safety checks");
     expect(chainlinkOffLine({ guardActive: false, testnet: false })).toBe(CHAINLINK_OFF_PLAIN_MAINNET_LINE);

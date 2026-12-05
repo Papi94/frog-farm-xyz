@@ -258,3 +258,19 @@ func TestPriceCheckOffNoteIsReported(t *testing.T) {
 		t.Fatalf("reasons %s", hs["1"][0]["reasons"])
 	}
 }
+
+// The runner's oracle-check-required hold, for a price-check-off swap through a guarded adapter that requires the
+// oracle, is reported with the shared simulation line's code, not as a generic runner-check.
+func TestOracleCheckRequiredHoldIsShared(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	rec := sdkHold(t, decision.Strategy{Name: "trench-digger", Version: "2.0.0"}, "oracle-check-required", sdk.Outcome{Action: sdk.ActionBuy})
+	r.Enqueue(rec)
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	hs := holdsV2(t, got)
+	if len(rejects) != 0 || len(hs["1"]) != 1 || string(hs["1"][0]["reasons"]) != `[{"code":"oracle-check-required","fields":[]}]` {
+		t.Fatalf("holds %v rejects %v", hs, rejects)
+	}
+}

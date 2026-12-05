@@ -334,6 +334,28 @@
   color: var(--ff-ink);
 }
 
+.ff-agents-subnav-link.is-disabled {
+  background: transparent;
+  font-family: inherit;
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.ff-agents-subnav-link.is-disabled:hover {
+  background: transparent;
+  color: var(--ff-sage-ink);
+}
+
+.ff-subnav-unavailable-note {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ff-linen-deep);
+  background: var(--ff-parchment);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
 /* --- Agents Hub & Templates Layout --- */
 
 .ff-agents-page {
@@ -454,12 +476,17 @@
   background: var(--surface);
 }
 
-.ff-agents-quick-tile[aria-disabled="true"] {
+.ff-agents-quick-tile[aria-disabled="true"],
+.ff-agents-quick-tile--disabled {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
   opacity: 0.78;
-  cursor: default;
+  cursor: not-allowed;
 }
 
-.ff-agents-quick-tile[aria-disabled="true"]:hover {
+.ff-agents-quick-tile[aria-disabled="true"]:hover,
+.ff-agents-quick-tile--disabled:hover {
   border-color: var(--ff-linen-deep);
   background: var(--ff-parchment);
 }

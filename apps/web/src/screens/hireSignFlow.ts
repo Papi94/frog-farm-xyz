@@ -1,8 +1,11 @@
-import type { HireReviewSnapshot } from "@/components/HireWorkspace";
+import type { Hex } from "viem";
+import type { HireCompletionState, HireReviewSnapshot } from "@/components/HireWorkspace";
 import { isMetaMaskCancelError } from "@/components/HireWorkspace";
 import type { HireReview } from "@/farmhands/settings/prepare";
+import type { GrantView } from "@/lib/chainReads";
 import type { checkHostedHireGuard } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
+import type { HireFarmhandId } from "@/lib/hireSettings";
 import type { SetupPreview } from "@/lib/preview";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import type { TxOutcome } from "@/lib/tx";
@@ -181,4 +184,44 @@ export async function executeHireSign(input: ExecuteHireSignInput): Promise<Exec
   }
 
   return { status: "not-sent" };
+}
+
+/**
+ * Builds the confirmed completion state when an unconfirmed hire transaction is later verified on-chain.
+ * Sets `hireConfirmedAtMs` for hosted Farmhands so C3's verified first-check fast poll starts cleanly.
+ */
+export function buildConfirmedFromUnconfirmed(input: {
+  completion: Extract<HireCompletionState, { kind: "unconfirmed" }>;
+  landed: readonly GrantView[];
+  farmhand: HireFarmhandId;
+  settingsSchemaId?: string;
+  settingsHash?: Hex;
+  assetCount: number;
+  nowMs?: number;
+}): Extract<HireCompletionState, { kind: "confirmed" }> {
+  const farmhandSlug =
+    input.farmhand === "weathervane" || input.farmhand === "trench-digger" ? input.farmhand : undefined;
+  return {
+    kind: "confirmed",
+    hash: input.completion.hash,
+    grants: input.landed.map((g) => ({
+      grantId: g.id,
+      operator: g.operator,
+      tokenIn: g.tokenIn,
+      tokenOut: g.tokenOut,
+      maxAmountPerTrade: g.maxAmountPerTrade,
+      totalBudget: g.totalBudget,
+      expiry: g.expiry,
+      windowSeconds: g.windowSeconds,
+      maxExecutionsPerWindow: g.maxExecutionsPerWindow,
+    })),
+    operatorName: input.completion.operatorName,
+    farmhandSlug,
+    isKnownFarmhand: input.completion.isKnownFarmhand,
+    settingsSchemaId: input.settingsSchemaId,
+    settingsHash: input.settingsHash,
+    settingsBound: false,
+    hireConfirmedAtMs: farmhandSlug ? (input.nowMs ?? Date.now()) : undefined,
+    assetCount: input.assetCount,
+  };
 }

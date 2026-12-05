@@ -20,7 +20,7 @@ import {
   type VaultOrigin,
   type VaultState,
 } from "./chainReads";
-import { legacyActivityItems, readActivityReceipts, settingsActivity, useActivity as useGroupedActivity } from "./indexer/activity";
+import { legacyActivityEvidence, readActivityReceipts, settingsActivity, useActivity as useGroupedActivity } from "./indexer/activity";
 import type { DepositAssetOption } from "./depositForm";
 import { shortAddress } from "./format";
 import { readIndexerJson } from "./reports/indexer";
@@ -74,13 +74,14 @@ export function useActivity(config: ChainConfig, vault: Address | undefined) {
     queryFn: ({ signal }) => readActivityReceipts(client!, vault!, settings, signal),
   });
   const block = BigInt(activity.indexedBlock ?? 0);
-  const items = activity.data && vault ? legacyActivityItems(activity.data, vault, receipts.data ?? []) : undefined;
+  const projected = activity.data && vault ? legacyActivityEvidence(activity.data, vault, receipts.isError ? undefined : receipts.data) : undefined;
   const blocks = activity.data?.items.flatMap((item) => "block" in item ? [BigInt(item.block)] : []) ?? [];
   const fromBlock = blocks.reduce((oldest, current) => current < oldest ? current : oldest, block);
   const toBlock = blocks.reduce((newest, current) => current > newest ? current : newest, block);
   const error = activity.error ?? (activity.unavailableMessage ? new Error(activity.unavailableMessage) : null);
-  return { ...activity, data: items ? { items, fromBlock, toBlock, inboundTransfersPartial: activity.data?.nextCursor !== null } : undefined,
+  return { ...activity, data: projected ? { ...projected, fromBlock, toBlock, inboundTransfersPartial: activity.data?.nextCursor !== null } : undefined,
     error, isError: Boolean(error), isPending: activity.isPending || (receipts.isPending && receipts.isFetching),
+    settingsReceiptsLoading: receipts.isPending && receipts.isFetching,
     isFetching: activity.isFetching || receipts.isFetching,
     refetch: async () => {
       const result = await activity.refetch();
@@ -144,8 +145,9 @@ export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, 
     initialData: scanned,
     queryFn: async ({ signal }) => {
       if (scanned) return scanned;
-      const hintBlock = await readIndexerVaultCreatedBlock(config, vault!, signal);
-      return verifyVaultOrigin(client!, config, vault!, hintBlock !== undefined ? { hintBlock } : undefined);
+      return verifyVaultOrigin(client!, config, vault!, {
+        hintBlock: () => readIndexerVaultCreatedBlock(config, vault!, signal),
+      });
     },
   });
 }

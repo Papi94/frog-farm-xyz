@@ -52,7 +52,7 @@ Rules that compare settings with the permit run only when a permit is given. The
   "stableDecimals": 6,
   "grants": [
     {
-      "grantId": "1", "in": "0x...", "out": "0x...",
+      "grantId": "1", "adapter": "0x...", "in": "0x...", "out": "0x...",
       "maxAmountPerTrade": "10000000", "totalBudget": "200000000",
       "expiry": 1799971200, "revoked": false,
       "maxExecutionsPerWindow": 1, "windowSeconds": 21600
@@ -64,13 +64,14 @@ Rules that compare settings with the permit run only when a permit is given. The
       "maxSpreadBps": 100, "maxStaleness": 90000,
       "feedUpdatedAt": 1798761000, "feedAnswer": "5000000000000"
     }
-  ]
+  ],
+  "guardedAdapters": ["0x..."]
 }
 ```
 
 Amounts are raw token units as decimal strings. `stableDecimals` may be absent when the caller has not read the stable's decimals (the indexer does not); `amount-precision` and `amount-above-cap` are then skipped. The runner always supplies it.
 
-`tokens` is optional. When present, it is the vault's setting for each token (`getToken`, or the latest `TokenSet`), and the token rules below run for the stable and every asset; a token missing from the list is not allowed. `feedUpdatedAt` and `feedAnswer` (the feed's `latestRoundData` at `now`) are optional together; without them only the token settings are checked. The indexer passes its token settings without feed readings, and the runner passes the live ones. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
+`tokens` is optional. When present, it is the vault's setting for each token (`getToken`, or the latest `TokenSet`), and the token rules below run for the stable and every asset; a token missing from the list is not allowed. `feedUpdatedAt` and `feedAnswer` (the feed's `latestRoundData` at `now`) are optional together; without them only the token settings are checked. The indexer passes its token settings without feed readings, and the runner passes the live ones. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator. `grants[].adapter` and `guardedAdapters` are optional and feed only `unbounded-price`. `guardedAdapters` lists the chain's guarded adapters whose `oracleRequired()` profile is false: they enforce a TWAP price bound on-chain and accept swaps with a token's price check off. A guarded adapter in its production profile refuses those swaps, so callers leave it out: the runner reads each profile on-chain, and the indexer takes it from its config. A missing adapter counts as a plain one, so the rule fails closed.
 
 ### Rule issues
 
@@ -98,6 +99,7 @@ Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Is
 | 18 | `staleness-above-default` | all, permit with `tokens` | `maxStaleness` is 0 or above 90000 s, the 24 h heartbeat plus one hour. | same |
 | 19 | `feed-stale` | all, permit with feed readings | `now − feedUpdatedAt` is above `maxStaleness`, or `feedUpdatedAt` is after `now`. | same |
 | 20 | `feed-answer-invalid` | all, permit with feed readings | The feed's answer is zero or negative. | same |
+| 21 | `unbounded-price` | all, permit with `tokens`, mainnet chains only | The stable or the asset has the price check off, and the asset's live buy grant, or its live sell grant when the Farmhand sells (as for `sell-not-granted`), goes through an adapter that is not in `guardedAdapters`. Then nothing on-chain bounds the fill price: the vault only requires a non-zero minimum, and the runner's quote bound is client-side. Reported once per asset. Mainnet means any `chainId` other than 296, 84532, and 31337; on those testnets the web app shows a plain warning instead. | the asset's path |
 
 `maxBuysPerDay` and `cooldownHours` apply per asset, because each asset has its own buy grant and rate limit. Context-free rules do not check `cooldownHours` against `maxBuysPerDay`; the tighter of the two applies.
 

@@ -53,6 +53,9 @@ const (
 	CodeStalenessAboveDefault = "staleness-above-default"
 	CodeFeedStale             = "feed-stale"
 	CodeFeedAnswerInvalid     = "feed-answer-invalid"
+	// CodeUnboundedPrice: on a mainnet, a grant with a price-check-off token goes through a plain adapter, so nothing
+	// on-chain bounds its price (rule 21).
+	CodeUnboundedPrice = "unbounded-price"
 
 	// Binding: whether a transaction proves the vault owner sent the settings.
 	CodeTxFailed     = "tx-failed"

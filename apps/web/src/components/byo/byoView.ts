@@ -1,4 +1,4 @@
-import { formatUnits, type Address } from "viem";
+import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import manifest from "../../../public/agents/v1/manifest.json";
 import {
   formatCatalogField,
@@ -15,16 +15,30 @@ import {
   type ProposalPayload,
   type ProposalReason,
 } from "@/lib/byo/bundle";
-import type { GrantTightening } from "@/lib/byo/proposal";
+import type { GrantTightening, reviewPairingFragment, reviewProposalFragment } from "@/lib/byo/proposal";
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { parseAmount, shortAddress } from "@/lib/format";
 import type { ProposalsPageProposal } from "@/lib/indexer/generated";
+import {
+  ORACLE_CHECK_REQUIRED_TEXT,
+  UNBOUNDED_PRICE_MAINNET_TEXT,
+  UNBOUNDED_PRICE_TESTNET_TEXT,
+  type PriceBound,
+} from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import { decodePayloadBytes } from "@/lib/reports/payload";
 
-/** Mandatory plain-language notice shown wherever owners set up or pair a BYO agent. */
-export const BYO_NO_LIABILITY_NOTICE =
-  "Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets. You choose, create, and secure them, and you are responsible for them. Permissions limit what your agent can do with your vault. They do not protect the agent's own wallet, its gas, or anything else that wallet holds. Frog Farm accepts no liability for losses caused by a wallet, key, signer, or agent you bring. Use a new, dedicated, low-balance address, never your owner wallet, and start on testnet.";
+/** Mandatory plain-language notice parts shown wherever owners set up or pair a BYO agent. */
+export const BYO_NO_LIABILITY_PARTS = {
+  custody:
+    "Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets. You choose, create, and secure them, and you are responsible for them.",
+  liability:
+    "Permissions limit what your agent can do with your vault. They do not protect the agent's own wallet, its gas, or anything else that wallet holds. Frog Farm accepts no liability for losses caused by a wallet, key, signer, or agent you bring.",
+  action:
+    "Use a new, dedicated, low-balance address, never your owner wallet, and start on testnet.",
+} as const;
+
+export const BYO_NO_LIABILITY_NOTICE = `${BYO_NO_LIABILITY_PARTS.custody} ${BYO_NO_LIABILITY_PARTS.liability} ${BYO_NO_LIABILITY_PARTS.action}`;
 
 export const BYO_WORST_CASE_LINE =
   "Worst case through these limits is your total budget times the combined spread, plus any drop in what it buys, plus gas you send to the agent.";
@@ -77,7 +91,7 @@ export interface BlockExplanation {
   needsWalletOrNetwork: boolean;
 }
 
-export function describeBlockCode(code: BlockCode): BlockExplanation {
+export function describeBlockCode(code: BlockCode, options?: { targetChainName?: string }): BlockExplanation {
   if (isTamperedCode(code)) {
     const detailByCode: Partial<Record<BlockCode, string>> = {
       "bad-signature": "The signature in this link is invalid. Frog Farm will not build this. Ask your agent to create a fresh link.",
@@ -121,6 +135,20 @@ export function describeBlockCode(code: BlockCode): BlockExplanation {
       return {
         heading: "Frog Farm will not build this.",
         detail: "These token settings do not keep the Chainlink price check enabled within the default spread.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "unbounded-price":
+      return {
+        heading: "No on-chain price bound on mainnet.",
+        detail: UNBOUNDED_PRICE_MAINNET_TEXT,
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "oracle-check-required":
+      return {
+        heading: "Price check required on this route.",
+        detail: ORACLE_CHECK_REQUIRED_TEXT,
         isTampered: false,
         needsWalletOrNetwork: false,
       };
@@ -176,7 +204,7 @@ export function describeBlockCode(code: BlockCode): BlockExplanation {
     case "unsupported-deployment":
       return {
         heading: "Frog Farm will not build this.",
-        detail: "Bring your own agent is not deployed on this network yet. Switch to a live testnet.",
+        detail: "Bring your own agent is not deployed on this network yet. Pick a live testnet in the top bar.",
         isTampered: false,
         needsWalletOrNetwork: true,
       };
@@ -190,7 +218,9 @@ export function describeBlockCode(code: BlockCode): BlockExplanation {
     case "chain-mismatch":
       return {
         heading: "Frog Farm will not build this.",
-        detail: "This link was signed for a different network. Switch networks to review it.",
+        detail: options?.targetChainName
+          ? `This link was signed for ${options.targetChainName}. Pick ${options.targetChainName} in the top bar, then reopen this link.`
+          : "This link was signed for a different network. Pick that network in the top bar, then reopen this link.",
         isTampered: false,
         needsWalletOrNetwork: true,
       };
@@ -204,7 +234,7 @@ export function describeBlockCode(code: BlockCode): BlockExplanation {
     case "owner-mismatch":
       return {
         heading: "Frog Farm will not build this.",
-        detail: "Connect the wallet that owns this vault to review and sign.",
+        detail: "The connected wallet does not own this vault. Pick the vault owner wallet in your browser wallet, then reopen this link.",
         isTampered: false,
         needsWalletOrNetwork: true,
       };
@@ -253,7 +283,7 @@ export function describeBlockCode(code: BlockCode): BlockExplanation {
     case "state-unavailable":
       return {
         heading: "Frog Farm will not build this.",
-        detail: "Could not read the current vault state from the network right now. Retry in a moment.",
+        detail: "Could not read the current vault state from the network right now. Reload this page in a moment.",
         isTampered: false,
         needsWalletOrNetwork: true,
       };
@@ -276,6 +306,63 @@ export function riskStatusKind(risk: Risk | "Blocked"): StatusKind {
     case "Dangerous":
     case "Blocked":
       return "danger";
+  }
+}
+
+export interface PriceBoundDisplay {
+  label: string;
+  kind: StatusKind;
+  tileNote: string;
+  finePrint: string;
+  warningText?: string;
+}
+
+/**
+ * Translates lib/byo's PriceBound ("vault-floor" | "guard-twap" | "unbounded") into honest, chain-aware badge
+ * and warning copy. Fails closed when `bound` is absent rather than claiming Chainlink protection.
+ */
+export function describePriceBound(bound?: PriceBound, testnet = true): PriceBoundDisplay {
+  switch (bound) {
+    case "unbounded":
+      if (!testnet) {
+        return {
+          label: "No on-chain price bound",
+          kind: "danger",
+          tileNote: "Unbounded on-chain · blocked on mainnet",
+          finePrint: "Unbounded on-chain · blocked on mainnet",
+          warningText: UNBOUNDED_PRICE_MAINNET_TEXT,
+        };
+      }
+      return {
+        label: "No on-chain price bound",
+        kind: "warning",
+        tileNote: "Unbounded on-chain · testnet only",
+        finePrint: "Unbounded on-chain · testnet only",
+        warningText: UNBOUNDED_PRICE_TESTNET_TEXT,
+      };
+    case "guard-twap":
+      return {
+        label: "Guarded TWAP",
+        kind: "info",
+        tileNote: "Guarded adapter TWAP slippage floor",
+        finePrint: "Guarded adapter TWAP slippage floor",
+      };
+    case "vault-floor":
+      return {
+        label: "Chainlink checked",
+        kind: "neutral",
+        tileNote: "Chainlink price check active",
+        finePrint: "Vault Chainlink price floor",
+      };
+    default:
+      return {
+        label: "Price bound unknown",
+        kind: "danger",
+        tileNote: "Price bound could not be verified",
+        finePrint: "Price bound could not be verified",
+        warningText:
+          "Frog Farm could not confirm what bounds fills on-chain for this request. Reopen the link before signing.",
+      };
   }
 }
 
@@ -622,11 +709,31 @@ export function readManifestNetworks(): ManifestChainStatus[] {
   });
 }
 
+export interface ByoBuildPlatform {
+  os: "darwin" | "linux" | "windows";
+  arch: "arm64" | "amd64";
+}
+
+/**
+ * Formats the manifest's reproducible `go build` command without literal `<os>`/`<arch>` placeholders.
+ * Defaults to the native build command from `references/install.md` (Go targets the current machine),
+ * or substitutes explicit `GOOS`/`GOARCH` when a platform is provided.
+ */
+export function formatByoBuildCommand(
+  buildTemplate = manifest.binary.source.build,
+  platform?: ByoBuildPlatform,
+): string {
+  if (platform) {
+    return buildTemplate.replace("<os>", platform.os).replace("<arch>", platform.arch);
+  }
+  return buildTemplate.replace(/\s*GOOS=<os>\s+GOARCH=<arch>\s*/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export function readManifestMeta() {
   return {
     releaseVersion: manifest.releaseVersion,
     binaryName: manifest.binary.name,
-    buildCommand: manifest.binary.source.build,
+    buildCommand: formatByoBuildCommand(manifest.binary.source.build),
     goToolchain: manifest.binary.source.goToolchain,
     skillBasePath: manifest.skill.basePath,
     skillSha256: manifest.skill.files["SKILL.md"],
@@ -635,13 +742,17 @@ export function readManifestMeta() {
   };
 }
 
-export function buildByoSetupSnippets(vault?: string) {
-  const vaultArg = vault ?? "0xYOUR_VAULT_ADDRESS";
+export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform) {
+  const vaultArg = vault ?? "0xVAULT";
+  const buildCommand = formatByoBuildCommand(manifest.binary.source.build, platform);
+  const buildLine = /^GOTOOLCHAIN=/.test(buildCommand)
+    ? `cd backend && ${buildCommand}`
+    : `cd backend && GOTOOLCHAIN=${manifest.binary.source.goToolchain} ${buildCommand}`;
   const claudeMcp = JSON.stringify(
     {
       mcpServers: {
         frogfarm: {
-          command: "frogfarm-agent",
+          command: `/abs/path/${manifest.binary.name}`,
           args: ["mcp", "--chain", "296", "--vault", vaultArg, "--practice"],
         },
       },
@@ -652,18 +763,298 @@ export function buildByoSetupSnippets(vault?: string) {
 
   const codexToml = [
     "[mcp_servers.frogfarm]",
-    'command = "frogfarm-agent"',
+    `command = "/abs/path/${manifest.binary.name}"`,
     `args = ["mcp", "--chain", "296", "--vault", "${vaultArg}", "--practice"]`,
   ].join("\n");
 
   const manualCli = [
     `# Build ${manifest.binary.name} v${manifest.releaseVersion} from source`,
-    `cd backend && ${manifest.binary.source.build}`,
-    `# Inspect vault in practice mode`,
-    `./frogfarm-agent status --chain 296 --vault ${vaultArg} --json`,
-    `# Create a pairing link with Careful limits`,
-    `./frogfarm-agent propose permission --chain 296 --vault ${vaultArg}`,
+    buildLine,
+    `# Check balances, prices, and live permissions`,
+    `./${manifest.binary.name} status --chain 296 --vault ${vaultArg}`,
+    `# List exact input schemas for all 11 tools`,
+    `./${manifest.binary.name} tools`,
+    `# Build a pairing or permission link`,
+    `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain 296 --vault ${vaultArg}`,
   ].join("\n");
 
   return { claudeMcp, codexToml, manualCli };
+}
+
+/** Confirmation state bound to a specific verified link/revision key so it resets immediately on link swap. */
+export interface ScopedState<T> {
+  key: string;
+  value: T;
+}
+
+export function resolveScopedValue<T>(record: ScopedState<T>, activeKey: string, fallback: T): T {
+  return record.key === activeKey ? record.value : fallback;
+}
+
+export interface PreparedByoTx {
+  chainId: number;
+  account: Address;
+  to: Address;
+  data: Hex;
+  value: 0n;
+}
+
+export function sameGrantFields(a?: GrantFields, b?: GrantFields): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.adapter.toLowerCase() === b.adapter.toLowerCase() &&
+    a.tokenIn.toLowerCase() === b.tokenIn.toLowerCase() &&
+    a.tokenOut.toLowerCase() === b.tokenOut.toLowerCase() &&
+    a.maxAmountPerTrade === b.maxAmountPerTrade &&
+    a.totalBudget === b.totalBudget &&
+    a.expiry === b.expiry &&
+    a.maxExecutionsPerWindow === b.maxExecutionsPerWindow &&
+    a.windowSeconds === b.windowSeconds &&
+    a.routeHashes.length === b.routeHashes.length &&
+    a.routeHashes.every((hash, i) => hash.toLowerCase() === b.routeHashes[i]?.toLowerCase())
+  );
+}
+
+export function samePreparedTx(a: PreparedByoTx, b: PreparedByoTx): boolean {
+  return (
+    a.chainId === b.chainId &&
+    a.account.toLowerCase() === b.account.toLowerCase() &&
+    a.to.toLowerCase() === b.to.toLowerCase() &&
+    a.data.toLowerCase() === b.data.toLowerCase() &&
+    a.value === b.value
+  );
+}
+
+export type ProposalReviewResult = Awaited<ReturnType<typeof reviewProposalFragment>>;
+export type PairingReviewResult = Awaited<ReturnType<typeof reviewPairingFragment>>;
+
+export type PreSignProposalCheck =
+  | { outcome: "blocked"; code: BlockCode }
+  | {
+      outcome: "changed";
+      notice: string;
+      fresh: Exclude<ProposalReviewResult, { risk: "Blocked" }>;
+    }
+  | {
+      outcome: "unchanged";
+      transaction: PreparedByoTx;
+    };
+
+/**
+ * Compare the proposal review the owner confirmed against a fresh pre-sign re-review.
+ * If stateChanged, risk, effective grant, digest, or built transaction differs, stop and require confirmation again.
+ */
+export function checkPreSignProposalDrift(
+  current: {
+    digest: string;
+    stateChanged: boolean;
+    risk: Risk;
+    effectiveGrant?: GrantFields;
+    transaction: PreparedByoTx;
+  },
+  fresh: ProposalReviewResult,
+): PreSignProposalCheck {
+  if (fresh.risk === "Blocked") {
+    return { outcome: "blocked", code: fresh.code };
+  }
+
+  const digestChanged = fresh.verified.digest.toLowerCase() !== current.digest.toLowerCase();
+  const stateChangedChanged = fresh.stateChanged !== current.stateChanged;
+  const riskChanged = fresh.risk !== current.risk;
+  const grantChanged = !sameGrantFields(fresh.grant, current.effectiveGrant);
+  const txChanged = !samePreparedTx(fresh.transaction, current.transaction);
+
+  if (digestChanged || stateChangedChanged || riskChanged || grantChanged || txChanged) {
+    const notice =
+      stateChangedChanged && fresh.stateChanged
+        ? "The vault changed since you reviewed this request. Check the updated details and confirm again before MetaMask opens."
+        : riskChanged
+          ? "The risk level changed before signing. Check the updated details and confirm again before MetaMask opens."
+          : grantChanged || txChanged
+            ? "The effective limits or transaction changed before signing. Check the updated details and confirm again before MetaMask opens."
+            : "This request changed before signing. Review the updated details and confirm again before MetaMask opens.";
+    return { outcome: "changed", notice, fresh };
+  }
+
+  return { outcome: "unchanged", transaction: fresh.transaction };
+}
+
+export type PreSignPairingCheck =
+  | { outcome: "blocked"; code: BlockCode }
+  | { outcome: "replace-changed"; activeGrantIds: readonly bigint[] }
+  | {
+      outcome: "changed";
+      notice: string;
+      fresh: Extract<PairingReviewResult, { transaction: PreparedByoTx }>;
+    }
+  | {
+      outcome: "unchanged";
+      transaction: PreparedByoTx;
+    };
+
+/**
+ * Compare the pairing review the owner confirmed against a fresh pre-sign re-review.
+ * If active grants to replace, risk, effective grant, digest, or built transaction differs, stop and require confirmation again.
+ */
+export function checkPreSignPairingDrift(
+  current: {
+    digest: string;
+    risk: Risk;
+    effectiveGrant: GrantFields;
+    transaction: PreparedByoTx;
+  },
+  fresh: PairingReviewResult,
+): PreSignPairingCheck {
+  if (fresh.risk === "Blocked") {
+    if (fresh.code === "replace-required" && fresh.activeGrantIds) {
+      return { outcome: "replace-changed", activeGrantIds: fresh.activeGrantIds };
+    }
+    return { outcome: "blocked", code: fresh.code };
+  }
+  if (!fresh.transaction || !fresh.grant) {
+    return { outcome: "blocked", code: "payload-invalid" };
+  }
+
+  const digestChanged = fresh.pairing.digest.toLowerCase() !== current.digest.toLowerCase();
+  const riskChanged = fresh.risk !== current.risk;
+  const grantChanged = !sameGrantFields(fresh.grant, current.effectiveGrant);
+  const txChanged = !samePreparedTx(fresh.transaction, current.transaction);
+
+  if (digestChanged || riskChanged || grantChanged || txChanged) {
+    return {
+      outcome: "changed",
+      notice:
+        "Vault state or pairing details changed before signing. Check the 4-word code and updated details, then confirm again before MetaMask opens.",
+      fresh,
+    };
+  }
+
+  return { outcome: "unchanged", transaction: fresh.transaction };
+}
+
+/** Format on-chain permission IDs into plain English without hash jargon. */
+export function formatPermissionIds(ids: readonly bigint[]): string {
+  const list = ids.map((id) => id.toString());
+  if (list.length === 0) return "current permissions";
+  if (list.length === 1) return `permission ${list[0]}`;
+  if (list.length === 2) return `permissions ${list[0]} and ${list[1]}`;
+  return `permissions ${list.slice(0, -1).join(", ")}, and ${list[list.length - 1]}`;
+}
+
+/** Plain sentence naming both the active plan and exact permissions replaced in the same transaction. */
+export function formatReplacedPlanSentence(
+  activePlanLabel: string | undefined,
+  replacingGrantIds: readonly bigint[],
+): string {
+  const permText = formatPermissionIds(replacingGrantIds);
+  const trimmed = activePlanLabel?.trim();
+  if (!trimmed || trimmed.toLowerCase() === "your current plan") {
+    return `Ends your current plan: ${permText}`;
+  }
+  if (trimmed.toLowerCase() === "your current agent") {
+    return `Ends your current agent plan: ${permText}`;
+  }
+  return `Ends your current ${trimmed} plan: ${permText}`;
+}
+
+export interface NativeCurrencySpec {
+  symbol: string;
+  decimals: number;
+}
+
+/** Threshold below which an agent operator wallet should be shown a gas top-up suggestion. */
+export function lowOperatorGasThreshold(currency: NativeCurrencySpec): bigint {
+  return currency.symbol === "HBAR"
+    ? parseUnits("1", currency.decimals)
+    : parseUnits("0.002", currency.decimals);
+}
+
+/** Format a native gas balance concisely for UI display (e.g. "0 HBAR", "2 HBAR", "0.25 HBAR"). */
+export function formatNativeBalance(balanceWei: bigint, currency: NativeCurrencySpec): string {
+  if (balanceWei <= 0n) return `0 ${currency.symbol}`;
+  const raw = formatUnits(balanceWei, currency.decimals);
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return `< 0.0001 ${currency.symbol}`;
+  if (num < 0.0001) return `< 0.0001 ${currency.symbol}`;
+  const decimals = num < 1 ? 4 : 3;
+  const fixed = num.toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "");
+  return `${fixed} ${currency.symbol}`;
+}
+
+export interface OperatorGasBalanceStatus {
+  status: "unknown" | "low" | "funded";
+  balanceLabel?: string;
+  thresholdLabel: string;
+}
+
+/** Classify whether an agent operator wallet already holds enough gas or needs a low-gas top-up suggestion. */
+export function describeOperatorGasBalance(
+  balanceWei: bigint | undefined,
+  currency: NativeCurrencySpec,
+): OperatorGasBalanceStatus {
+  const threshold = lowOperatorGasThreshold(currency);
+  const thresholdLabel = formatNativeBalance(threshold, currency);
+  if (balanceWei === undefined) {
+    return { status: "unknown", thresholdLabel };
+  }
+  const balanceLabel = formatNativeBalance(balanceWei, currency);
+  return {
+    status: balanceWei < threshold ? "low" : "funded",
+    balanceLabel,
+    thresholdLabel,
+  };
+}
+
+export const PAIR_FRAGMENT_SESSION_KEY = "frogfarm:byo-pair-fragment";
+export const INBOX_FRAGMENT_SESSION_KEY = "frogfarm:byo-inbox-fragment";
+
+type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** Persist a BYO link fragment in sessionStorage so connecting or switching pages never loses it. */
+export function saveByoFragment(
+  storageKey: string,
+  fragment: string,
+  storage?: Pick<SessionStorageLike, "setItem">,
+): void {
+  if (!fragment.startsWith("#") || fragment.length <= 1) return;
+  try {
+    storage?.setItem(storageKey, fragment);
+  } catch {
+    // sessionStorage may be unavailable in restricted contexts.
+  }
+}
+
+/** Clear a persisted BYO link fragment from sessionStorage after signing or explicit reset. */
+export function clearByoFragment(
+  storageKey: string,
+  storage?: Pick<SessionStorageLike, "removeItem">,
+): void {
+  try {
+    storage?.removeItem(storageKey);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/**
+ * Resolve the initial BYO fragment from location.hash, falling back to sessionStorage
+ * when location.hash is empty (for example after returning from a separate connect screen).
+ */
+export function readInitialByoFragment(
+  storageKey: string,
+  locationHash: string,
+  storage?: Pick<SessionStorageLike, "getItem" | "setItem">,
+): string {
+  if (locationHash.startsWith("#") && locationHash.length > 1) {
+    saveByoFragment(storageKey, locationHash, storage);
+    return locationHash;
+  }
+  try {
+    const stored = storage?.getItem(storageKey) ?? "";
+    if (stored.startsWith("#") && stored.length > 1) return stored;
+  } catch {
+    // Ignore storage errors.
+  }
+  return "";
 }

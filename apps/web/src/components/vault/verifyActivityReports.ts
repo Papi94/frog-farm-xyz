@@ -153,16 +153,17 @@ export async function verifyActivityReports(
 
   await Promise.all(
     uniqueGrantIds.map(async (grantIdStr) => {
+      const grantId = BigInt(grantIdStr);
+      const hints = buildRevocationHints(items, grantId);
       const cacheKey = evidenceCacheKey(config, vault, grantIdStr);
       const cached = readCachedEvidence(cacheKey, nowMs);
-      if (cached) {
+      // Bypass a cached non-revoked snapshot immediately when newer activity already shows a revocation hint.
+      if (cached && !(hints.length > 0 && cached.evidence && cached.evidence.revokedAt == null)) {
         grantCache.set(grantIdStr, { evidence: cached.evidence, current: cached.current });
         return;
       }
       try {
-        const grantId = BigInt(grantIdStr);
         const indexer = reportClient(base, vault, grantId);
-        const hints = buildRevocationHints(items, grantId);
         const [evidence, activeReporter] = await Promise.all([
           readGrantEvidence(client, config, vault, grantId, hints, signal),
           indexer.authorization(signal),
@@ -224,13 +225,10 @@ export async function verifyActivityReports(
           expectedSettingsHash = config.farmhandOperator ? null : undefined;
         }
 
-        const evidence: GrantEvidence = {
-          ...baseEvidence,
-        };
         const result = await verifyReport(
           request,
           covered,
-          evidence,
+          baseEvidence,
           now,
           current,
           async () => expectedSettingsHash,

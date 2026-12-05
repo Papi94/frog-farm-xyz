@@ -61,8 +61,14 @@ contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
     error InsufficientOutput(uint256 amountOut, uint256 minAmountOut);
     error InsufficientInventory(uint256 available, uint256 amountOut);
     error InputShortfall(uint256 received, uint256 amountIn);
+    error UnsupportedChain(uint256 chainId);
 
+    /// @dev Demo only: deploys on Hedera testnet (296), Base Sepolia (84532), and a local chain (31337), never on a
+    /// mainnet, since its owner controls the feeds, the spread, and the inventory.
     constructor(address owner_, address sequencerUptimeFeed_, uint16 spreadBps_) Ownable(owner_) {
+        if (block.chainid != 296 && block.chainid != 84_532 && block.chainid != 31_337) {
+            revert UnsupportedChain(block.chainid);
+        }
         sequencerUptimeFeed = sequencerUptimeFeed_;
         _setSpread(spreadBps_);
     }
@@ -104,12 +110,15 @@ contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
         PriceFloor.checkSequencer(sequencerUptimeFeed);
         (uint256 priceIn, uint8 feedDecimalsIn) = PriceFloor.readPrice(fIn.feed, fIn.maxStaleness);
         (uint256 priceOut, uint8 feedDecimalsOut) = PriceFloor.readPrice(fOut.feed, fOut.maxStaleness);
-        uint256 decimalsIn = IERC20Metadata(tokenIn).decimals();
-        uint256 decimalsOut = IERC20Metadata(tokenOut).decimals();
+        uint8 decimalsIn = IERC20Metadata(tokenIn).decimals();
+        uint8 decimalsOut = IERC20Metadata(tokenOut).decimals();
+        PriceFloor.checkTokenDecimals(tokenIn, decimalsIn);
+        PriceFloor.checkTokenDecimals(tokenOut, decimalsOut);
 
-        // value = amountIn * priceIn / 10^(decimalsIn + feedDecimalsIn), paid out in tokenOut at priceOut.
-        uint256 fairOut = Math.mulDiv(
-            amountIn, priceIn * 10 ** (decimalsOut + feedDecimalsOut), priceOut * 10 ** (decimalsIn + feedDecimalsIn)
+        // value = amountIn * priceIn / 10^(decimalsIn + feedDecimalsIn), paid out in tokenOut at priceOut. Full
+        // precision, without overflowing intermediate products.
+        uint256 fairOut = PriceFloor.convert(
+            amountIn, priceIn, uint256(decimalsIn) + feedDecimalsIn, priceOut, uint256(decimalsOut) + feedDecimalsOut
         );
         amountOut = Math.mulDiv(fairOut, BPS - spreadBps, BPS);
     }

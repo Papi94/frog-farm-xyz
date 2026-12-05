@@ -118,7 +118,7 @@ export function ReportEntry({ row, state, config, rows, onProof, walletSession, 
         {record && result.status !== "failed" && (
           <p className="report-meta">
             #{record.report.sequence} · <time dateTime={formatUtc(BigInt(record.report.issuedAt))}>{formatUtc(BigInt(record.report.issuedAt)).replace("T", " ").replace("Z", " UTC")}</time>
-            {result.status === "stale" && <> · {formatDuration(Number(result.ageSeconds))} old</>}
+            {result.status === "stale" && <> · Last checked {formatDuration(result.ageSeconds)} ago</>}
           </p>
         )}
         {row.gap !== undefined && <p className="report-meta">{row.gap.toString()} {row.gap === 1n ? "sequence number" : "sequence numbers"} missing before this report.</p>}

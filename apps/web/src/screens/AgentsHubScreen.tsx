@@ -48,7 +48,7 @@ export function AgentsHubView({
 
   return (
     <div className="ff-agents-page">
-      <AgentsSubnav active="hub" vault={vault} />
+      <AgentsSubnav active="hub" vault={vault} chainId={config.id} chainName={config.name} />
 
       <PageHeading
         eyebrow="Bring your own agent"
@@ -116,13 +116,20 @@ export function AgentsHubView({
                 </span>
               </Link>
             ) : (
-              <div className="ff-agents-quick-tile" aria-disabled="true">
-                <span className="ff-agents-quick-icon"><Icon name="permit" /></span>
+              <button
+                type="button"
+                disabled
+                className="ff-agents-quick-tile ff-agents-quick-tile--disabled"
+                aria-describedby="pair-unavailable-note"
+              >
+                <span className="ff-agents-quick-icon" aria-hidden="true"><Icon name="permit" /></span>
                 <span>
                   <strong>Pair your agent · {byo.badgeLabel}</strong>
-                  <small>Switch to Hedera testnet to pair and trade, or Base Sepolia for pairing and simulation.</small>
+                  <small id="pair-unavailable-note">
+                    Use Hedera testnet or Base Sepolia to pair and trade.
+                  </small>
                 </span>
-              </div>
+              </button>
             )}
             <Link href={templatesHref} className="ff-agents-quick-tile">
               <span className="ff-agents-quick-icon"><Icon name="book" /></span>
@@ -196,7 +203,7 @@ export function AgentsHubView({
             <span className="barn-kicker">STARTER TEMPLATES</span>
             <h2 id="agents-templates-preview-title">OpenCode, Claude Code, and swappable strategies</h2>
             <p className="muted">
-              Every template starts in practice mode with shell variable placeholders and zero stored secrets.
+              Every host starter begins in practice mode with shell variable placeholders and zero stored secrets.
             </p>
           </div>
           <Link href={templatesHref} className="game-btn game-btn-gold game-btn-sm">

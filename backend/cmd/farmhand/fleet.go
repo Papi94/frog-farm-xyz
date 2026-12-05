@@ -216,7 +216,7 @@ func runFleet(args []string) (err error) {
 	}
 
 	idx := settings.IndexerClient{BaseURL: strings.TrimRight(cfg.IndexerURL, "/")}
-	verifier := settings.EthChain{RPC: rc, Operator: operator}
+	verifier := settings.EthChain{RPC: rc, Operator: operator, GuardedAdapters: cfg.Chain.Uniswap.GuardedAdapters}
 	if settings.IsHedera(cfg.Chain.ChainID) {
 		verifier.Mirror = settings.NewMirrorClient(cfg.Chain.ChainID, cfg.Chain.MirrorURL)
 	}

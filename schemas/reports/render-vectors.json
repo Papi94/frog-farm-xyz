@@ -441,6 +441,22 @@
         ]
       },
       "want": "Did not cross-check the tWBTC price with Chainlink. It has no feed and its price check is off."
+    },
+    {
+      "name": "not-priced",
+      "description": "A token with the price check off and no usable feed is not priced, never valued at 0.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "not-priced",
+        "fields": [
+          {
+            "key": "token",
+            "kind": "symbol",
+            "value": "tUSDC"
+          }
+        ]
+      },
+      "want": "tUSDC has no price feed, so its value is not priced."
     }
   ]
 }

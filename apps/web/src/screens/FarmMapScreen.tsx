@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
 import { art, type ArtAsset } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { FaucetCard } from "@/components/FaucetCard";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { ConnectWalletModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
@@ -31,10 +32,12 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
+import { dripConfig } from "@/lib/drip";
 import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
+import { useVaultSummary } from "@/lib/indexer/summary";
 import { deriveJourney, type JourneySummary } from "@/lib/journey";
 import { isLivePermit } from "@/lib/policy";
 import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
@@ -64,6 +67,28 @@ export function vaultHasFunds(state?: VaultState): boolean {
     state.tokens.some((t) => t.balance !== undefined && t.balance > 0n) ||
     (state.nativeBalance !== undefined && state.nativeBalance > 0n)
   );
+}
+
+export type HomeFaucetPlacement = "empty-inline" | "planted-card" | "none";
+
+/**
+ * Decides where, if anywhere, Home mounts a single faucet card.
+ * Guarantees at most one Home faucet card and hides it while the create-vault modal
+ * is open (the modal shows its own low-gas prompt when needed).
+ */
+export function homeFaucetPlacement(opts: {
+  isEmptyState: boolean;
+  isScanning: boolean;
+  plantOpen: boolean;
+  account?: Address;
+  listLength: number;
+  config: ChainConfig;
+}): HomeFaucetPlacement {
+  if (opts.plantOpen || opts.isScanning) return "none";
+  if (opts.isEmptyState) {
+    return opts.account || Boolean(dripConfig(opts.config)) ? "empty-inline" : "none";
+  }
+  return opts.account && opts.listLength > 0 ? "planted-card" : "none";
 }
 
 export function FarmMapScreen() {
@@ -115,6 +140,14 @@ export function FarmMapScreen() {
 
   const isScanning = Boolean(account && config.factory && list.length === 0 && (owned.isFetching || checkingRemembered) && !owned.error);
   const isEmptyState = !config.factory || !account || (list.length === 0 && !isScanning && !owned.error);
+  const faucetPlacement = homeFaucetPlacement({
+    isEmptyState,
+    isScanning,
+    plantOpen,
+    account,
+    listLength: list.length,
+    config,
+  });
 
   return (
     <div className="farm-home">
@@ -167,6 +200,7 @@ export function FarmMapScreen() {
           config={config}
           liveChains={liveChains}
           vault={selected?.vault ?? rememberedVault}
+          showFaucet={faucetPlacement === "empty-inline"}
           onConnect={() => setConnectOpen(true)}
           onPlant={() => setPlantOpen(true)}
           onSwitchLive={(chain) => {
@@ -231,6 +265,7 @@ export function FarmMapScreen() {
               </button>
             </div>
           </header>
+          {faucetPlacement === "planted-card" && <FaucetCard variant="card" />}
           {view === "list" ? (
             <div className="meadow-list-grid">
               {list.map((entry, index) => (
@@ -347,7 +382,11 @@ function FarmJourney({
   if (journey.complete && !expanded) {
     const completeDetail = config.routeUnavailable
       ? `Test prices on ${config.name} are off · Trades blocked`
-      : "Vault funded & Farmhand active";
+      : config.hostedRunnerLive
+        ? "Vault funded · Hosted runner live"
+        : config.testnet
+          ? "Vault funded · Waiting for runner to start"
+          : "Vault funded & Farmhand active";
     return (
       <div className="quest-complete-bar">
         <button
@@ -415,6 +454,8 @@ export function HomeHeroStage({
   config,
   liveChains,
   vault,
+  showFaucet,
+  faucetSlot,
   onConnect,
   onPlant,
   onSwitchLive,
@@ -423,8 +464,11 @@ export function HomeHeroStage({
   config: ChainConfig;
   liveChains: ChainConfig[];
   vault?: Address;
+  showFaucet?: boolean;
+  faucetSlot?: ReactNode;
   onConnect: () => void;
   onPlant: () => void;
+  onFence?: () => void;
   onSwitchLive: (chain: ChainConfig) => void;
 }) {
   const hasFactory = Boolean(config.factory);
@@ -432,6 +476,7 @@ export function HomeHeroStage({
   const pairHref = vaultHref("/agents/pair", vault);
   const readyMadeHref = vaultHref("/farmhands", vault);
   const templatesHref = vaultHref("/agents/templates", vault);
+  const shouldShowFaucet = Boolean(showFaucet);
 
   const heading = "Bring your own agent";
 
@@ -541,6 +586,8 @@ export function HomeHeroStage({
             ))}
           </ol>
 
+          {shouldShowFaucet && (faucetSlot ?? <FaucetCard variant="inline" />)}
+
           <TrustStrip vault={vault} compact />
         </div>
 
@@ -632,6 +679,9 @@ export function HomeHeroStage({
   );
 }
 
+/** Compatibility alias for tests and callers importing the pre-BYO home hero name. */
+export const EmptyMeadowStage = HomeHeroStage;
+
 function focusAdjacentPlot(event: KeyboardEvent<HTMLDivElement>) {
   if (!(event.target instanceof HTMLButtonElement)) return;
   const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[event.key];
@@ -662,6 +712,28 @@ function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error:
   return { config, name, origin, unverified, verified: origin.data?.status === "verified", status, scene, info };
 }
 
+function useFieldCurrentSettings(config: ChainConfig, vault: Address, state: VaultState | undefined) {
+  const liveGrantIds = state
+    ? state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((g) => g.id)
+    : undefined;
+  const hasLiveGrants = Boolean(liveGrantIds && liveGrantIds.length > 0);
+  const summaryQuery = useVaultSummary(config, hasLiveGrants ? vault : undefined);
+  const summaryPlan = summaryQuery.data?.plan;
+  const activeHostedPlanId = summaryPlan?.kind === "hosted" ? summaryPlan.planId : undefined;
+  const expectedFarmhand =
+    summaryPlan?.kind === "hosted" &&
+    summaryPlan.settingsStatus === "verified" &&
+    (summaryPlan.farmhand === "weathervane" || summaryPlan.farmhand === "trench-digger")
+      ? summaryPlan.farmhand
+      : undefined;
+  return useCurrentFarmhandSettings(config, vault, {
+    transactionHash: activeHostedPlanId,
+    expectedFarmhand,
+    liveGrantIds,
+    enabled: hasLiveGrants && (!config.indexerUrl || !summaryQuery.isPending),
+  });
+}
+
 function FieldPlot({
   entry,
   state,
@@ -676,13 +748,7 @@ function FieldPlot({
   onSelect: () => void;
 }) {
   const { config, name, scene, info, verified } = useFieldDisplay(entry, state, error);
-  const liveGrantIds = state
-    ? state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((g) => g.id)
-    : undefined;
-  const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault, {
-    liveGrantIds,
-    enabled: Boolean(liveGrantIds && liveGrantIds.length > 0),
-  });
+  const currentSettingsQuery = useFieldCurrentSettings(config, entry.vault, state);
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const operatorSummary = describeVaultOperators(
     config,
@@ -775,7 +841,13 @@ export function describeVaultOperators(
   if (allHosted || anyHosted) {
     const identity = resolveHostedFarmhand(settingsState, pose);
     if (allHosted) {
-      const statusPrefix = config.routeUnavailable ? `Can't trade on ${config.name} · ` : "";
+      const statusPrefix = config.routeUnavailable
+        ? `Can't trade on ${config.name} · `
+        : config.hostedRunnerLive
+          ? "Runner live · "
+          : config.testnet
+            ? "Waiting for runner · "
+            : "";
       return {
         label: identity.name,
         detail: `${statusPrefix}Operator ${shortAddress(operators[0])}`,
@@ -802,13 +874,7 @@ export function describeVaultOperators(
 
 function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, origin, verified, unverified, info } = useFieldDisplay(entry, state, error);
-  const liveGrantIds = state
-    ? state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((g) => g.id)
-    : undefined;
-  const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault, {
-    liveGrantIds,
-    enabled: Boolean(liveGrantIds && liveGrantIds.length > 0),
-  });
+  const currentSettingsQuery = useFieldCurrentSettings(config, entry.vault, state);
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const usd = state ? farmUsd(state) : undefined;
   const permits = verified && state ? inspectorPermits(state) : [];
@@ -992,13 +1058,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
 
 function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, origin, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
-  const liveGrantIds = state
-    ? state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((g) => g.id)
-    : undefined;
-  const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault, {
-    liveGrantIds,
-    enabled: Boolean(liveGrantIds && liveGrantIds.length > 0),
-  });
+  const currentSettingsQuery = useFieldCurrentSettings(config, entry.vault, state);
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const usd = state ? farmUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];

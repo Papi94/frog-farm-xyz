@@ -11,7 +11,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/agents/pair", title: "Pair your agent", description: "Review a signed pairing link, match the 4-word code, and set on-chain limits.", icon: "permit" },
   { path: "/agents/templates", title: "Agent templates", description: "OpenCode and Claude Code starters plus swappable trading strategies.", icon: "book" },
   { path: "/inbox", title: "Agent requests", description: "Approve or decline signed permission requests from your own agent.", icon: "journal" },
-  { path: "/farmhands", title: "Ready-made agents · Weathervane & Trench Digger", description: "Built-in Farmhands you can hire directly or copy as templates.", icon: "seed" },
+  { path: "/farmhands", title: "Ready-made agents · Weathervane & Trench Digger", description: "Built-in Farmhands you can hire on testnet or compare with simplified starter templates.", icon: "seed" },
   { path: "/", title: "Home · bring your own agent", description: "Connect your trading agent or view your vaults and balances.", icon: "leaf" },
   { path: "/vault", title: "Vault · your funds & protections", description: "Deposit, balances, protections, permissions, agent status, and activity.", icon: "layers" },
   { path: "/deploy", title: "Create vault", description: "Deploy a new personal FrogVault, or add an existing factory-verified vault.", icon: "plus" },
@@ -23,6 +23,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/adapters", title: "Swap adapters", description: "DEX swap adapters, routes, and price check details.", icon: "tools" },
   { path: "/settings", title: "Settings & networks", description: "Display preferences, motion, and live network contracts.", icon: "settings" },
   { path: "/connect", title: "Wallet & network", description: "Connect an injected browser wallet and choose a supported network.", icon: "wallet" },
+  { path: "/faucet", title: "Test funds · faucet", description: "Send testnet HBAR and demo tokens to any wallet address.", icon: "sprout" },
   { path: "/docs", title: "Docs", description: "How Frog Farm works: vaults, agents, permissions, and the price check.", icon: "book" },
   { path: "/farm", title: "All vaults", description: "Map and list view of every vault your wallet owns.", icon: "grid" },
 ];

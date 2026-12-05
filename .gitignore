@@ -41,6 +41,10 @@ id_ed25519*
 
 # Local agent tooling
 .claude/
+# The Claude Code BYO template ships its permission rules; local settings there stay ignored.
+!/examples/byo-agents/claude-code/.claude/
+/examples/byo-agents/claude-code/.claude/*
+!/examples/byo-agents/claude-code/.claude/settings.json
 
 # Other build and debug outputs
 coverage.out

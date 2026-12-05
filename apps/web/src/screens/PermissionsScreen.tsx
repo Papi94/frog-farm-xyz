@@ -67,6 +67,7 @@ import {
   type WizardTokenRow,
 } from "@/lib/wizard";
 import {
+  buildConfirmedFromUnconfirmed,
   buildCustomBuiltReview,
   buildHostedBuiltReview,
   executeHireSign,
@@ -346,7 +347,7 @@ function HireController({
           plan: summaryPlan,
           stableAddress: draft.stableAddress,
         }) ??
-        "buy";
+        "swap";
       return {
         side: resolvedSide,
         amountInLabel,
@@ -903,6 +904,7 @@ function HireController({
         settingsSchemaId: bundle?.schemaId,
         settingsHash: reviewedTx?.settingsHash ?? bundle?.hash,
         settingsBound,
+        hireConfirmedAtMs: isHostedBasket && reviewedTx ? Date.now() : undefined,
         assetCount: draft.basket.length,
       });
       void scope.state.refetch();
@@ -944,32 +946,22 @@ function HireController({
             settingsBound = false;
           }
         }
+        const nowMs = Date.now();
         setCompletion({
-          kind: "confirmed",
-          hash: completion.hash,
-          confirmedAtMs: Date.now(),
-          grants: landed.map((g) => ({
-            grantId: g.id,
-            operator: g.operator,
-            tokenIn: g.tokenIn,
-            tokenOut: g.tokenOut,
-            maxAmountPerTrade: g.maxAmountPerTrade,
-            totalBudget: g.totalBudget,
-            expiry: g.expiry,
-            windowSeconds: g.windowSeconds,
-            maxExecutionsPerWindow: g.maxExecutionsPerWindow,
-          })),
-          operatorName: completion.operatorName,
-          farmhandSlug:
-            draft.farmhand === "weathervane" || draft.farmhand === "trench-digger"
-              ? draft.farmhand
-              : undefined,
-          isKnownFarmhand: completion.isKnownFarmhand,
-          settingsSchemaId: bundle?.schemaId,
-          settingsHash: verifiedHash,
+          ...buildConfirmedFromUnconfirmed({
+            completion,
+            landed,
+            farmhand: draft.farmhand,
+            settingsSchemaId: bundle?.schemaId,
+            settingsHash: verifiedHash,
+            assetCount: draft.basket.length,
+            nowMs,
+          }),
+          confirmedAtMs: nowMs,
           settingsBound,
-          assetCount: draft.basket.length,
         });
+        void completeHosted.refetch();
+        void currentSettingsQuery.refetch();
       }
     } finally {
       setCheckingAgain(false);

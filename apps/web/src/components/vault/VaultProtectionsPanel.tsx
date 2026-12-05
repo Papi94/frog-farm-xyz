@@ -147,7 +147,11 @@ export function VaultProtectionsView({
   const enabledChainlinkCount = activeTokens.filter((row) => row.chainlinkEnabled).length;
   const guardActive = guardProbe.status === "active";
   const hasSequencerFeed = config.sequencerUptimeFeed !== null;
-  const offLine = chainlinkOffLine({ guardActive, testnet: config.testnet });
+  const offLine = chainlinkOffLine({
+    guardActive,
+    testnet: config.testnet,
+    oracleRequired: guardProbe.status === "active" && Boolean(guardProbe.profile?.oracleRequired),
+  });
   const hostedLimitExceededSymbols = tokensExceedingHostedFarmhandLimits(config, draft);
 
   const currentDataKey = plan ? `${plan.to.toLowerCase()}:${plan.data}` : "";
