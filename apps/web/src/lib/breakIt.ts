@@ -75,7 +75,8 @@ export async function findAllowedRoute(client: BreakClient, vault: Address, gran
  * the chain has one, else the reverse direction.
  */
 export function disallowedRoute(config: ChainConfig, grant: GrantView, allowed: Hex | undefined): Hex {
-  const other = config.tokens.find((t) => !same(t.address, grant.tokenIn) && !same(t.address, grant.tokenOut))?.address;
+  // Owner-only tokens, such as Aave's test reserve, are not part of Frog Farm's demo pair, so they are never the target.
+  const other = config.tokens.find((t) => !t.ownerOnly && !same(t.address, grant.tokenIn) && !same(t.address, grant.tokenOut))?.address;
   const [from, to] = other ? [grant.tokenIn, other] : [grant.tokenOut, grant.tokenIn];
   const encoding = allowed ? inferRouteEncoding(allowed) : config.adapters.find((a) => same(a.address, grant.adapter))?.routeEncoding;
   if (encoding === "token-pair") return encodeTokenPair(from, to);
