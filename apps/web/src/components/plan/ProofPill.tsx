@@ -47,7 +47,7 @@ export interface ProofPillProps {
  *
  * Security invariants:
  * - Never fabricates `verified: true`.
- * - Absent, pending, or failed proofs render a neutral "Not verified yet" pill and NEVER render
+ * - Absent, pending, or failed proofs render a neutral "Checking signature…" pill and NEVER render
  *   the "Matches your signed settings" chip, even when report and plan settings hashes are identical.
  * - Authenticated owner proofs are suppressed unless the current wallet session matches payloadSessionAddress.
  */
@@ -79,8 +79,8 @@ export function ProofPill({
     : isWithheld
       ? "Signed · private details withheld for vault owner"
       : isFailed
-        ? `Not verified yet: ${effectiveProof.failureCode}`
-        : "Not verified yet";
+        ? "Signature did not verify"
+        : "Checking signature…";
 
   const settingsSummary = !isVerified
     ? isWithheld
@@ -101,7 +101,7 @@ export function ProofPill({
     rows.push(["Grant", <span key="grant" className="mono">#{effectiveProof.grantId}</span>]);
   }
   if (effectiveProof?.sequence) {
-    rows.push(["Check sequence", <span key="seq" className="mono">{effectiveProof.sequence}</span>]);
+    rows.push(["Report sequence", <span key="seq" className="mono">{effectiveProof.sequence}</span>]);
   }
   if (effectiveProof?.reporter) {
     rows.push(["Reporter", <AddressText key="rep" config={config} address={effectiveProof.reporter} />]);
@@ -152,7 +152,9 @@ export function ProofPill({
             ? `Signed by ${signerLabel}`
             : isWithheld
               ? "Signed · details private"
-              : "Not verified yet"}
+              : isFailed
+                ? "Signature did not verify"
+                : "Checking signature…"}
         </span>
       </button>
 
@@ -164,10 +166,10 @@ export function ProofPill({
       )}
 
       {open && (
-        <Modal title="Signed check proof" onClose={() => setOpen(false)}>
+        <Modal title="Signed report proof" onClose={() => setOpen(false)}>
           <p className="muted">
-            Every status line from this check is signed with EIP-712 and verified in your browser. Dollar totals always
-            come straight from on-chain events.
+            Every line in this report is signed with EIP-712 and checked in your browser. Dollar totals come from
+            on-chain events.
           </p>
           <Kv rows={rows} />
         </Modal>

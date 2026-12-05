@@ -181,3 +181,39 @@ describe("GrantCard check-off eligibility", () => {
     expect(text).toContain(ORACLE_CHECK_REQUIRED_TEXT);
   });
 });
+
+describe("GrantCard on the vault Permissions tab (VP1)", () => {
+  it("leads with the agent's name, plain limits, one pair price check source, and a worst case from the grant", () => {
+    const html = renderToStaticMarkup(
+      createElement(GrantCard, {
+        grant: makeGrant(),
+        state: makeState(false),
+        config: { ...baseConfig, guardedAdapters: [] },
+        owner: { name: "Weathervane", role: "sell" },
+        venueNote: "Demo venue. Fills from our inventory at the oracle price less 50 bps. Not a DEX.",
+      }),
+    );
+    const text = stripTags(html);
+    expect(text.startsWith("Weathervane · sell permission")).toBe(true);
+    expect(text).toContain("Up to 10 USDC per trade for WBTC. Up to 200 USDC in total.");
+    expect(text).toContain("Up to 4 trades every 6 hours. Ends");
+    // 200 USDC left at a 2% pair floor: at most 4 USDC lost to bad fills.
+    expect(text).toContain(
+      "If this agent's key is stolen: at most 200 USDC more can be traded, at no worse than 2% under Chainlink, so at most 4 USDC lost to bad fills",
+    );
+    expect(text).toContain("It cannot withdraw or change its limits.");
+    expect(text).toContain("Demo venue. Fills from our inventory at the oracle price less 50 bps. Not a DEX.");
+    // Grant details open by default, with the technical terms one click down.
+    expect(html).toContain('<details class="read-permit-details" open="">');
+    expect(text).toContain("Operator");
+    expect(text).toContain("A window starts at the first trade after the last window ends, so up to 8 can land close together");
+  });
+
+  it("keeps the contract sentence for other screens", () => {
+    const text = stripTags(
+      renderToStaticMarkup(createElement(GrantCard, { grant: makeGrant(), state: makeState(false), config: baseConfig })),
+    );
+    expect(text).toContain("Grant #1");
+    expect(text).toContain("The operator may");
+  });
+});

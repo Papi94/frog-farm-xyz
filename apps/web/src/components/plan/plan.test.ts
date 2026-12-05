@@ -167,7 +167,9 @@ describe("catalogAdapter over schemas/reports/render-vectors.json", () => {
     expect(renderedByName.get("wv-cooldown")).toContain("Held back a tWBTC buy.");
     expect(renderedByName.get("wv-trend-negative-bps")).toContain("50-day trend for tWBTC is off");
     expect(renderedByName.get("wv-trend-negative-bps")).toContain("$52,976.10");
-    expect(renderedByName.get("wv-trend-negative-bps")).toContain("-2.12%");
+    // The trend line states both prices and never a signed percentage such as "-2.12% against the average".
+    expect(renderedByName.get("wv-trend-negative-bps")).not.toContain("-2.12%");
+    expect(renderedByName.get("wv-trend-negative-bps")).toContain("tWBTC closed at $52,976.10.");
     expect(renderedByName.get("wv-trend-negative-bps")).toContain("$54,123.00");
     expect(renderedByName.get("wv-parked-holding-amount")).toContain("0.00293 tWBTC");
     expect(renderedByName.get("wv-model-veto-prob")).toContain("41% against the 55% bar");
@@ -370,8 +372,11 @@ describe("ProofPill & runtime verifier boundary", () => {
     );
     expect(matchedHtml).toContain("Signed by Trench Digger");
     expect(matchedHtml).toContain("Matches your signed settings");
-    expect(matchedHtml).toContain("Signed check proof");
-    expect(matchedHtml).toContain("Dollar totals always come straight from on-chain events.");
+    expect(matchedHtml).toContain("Signed report proof");
+    expect(matchedHtml).toContain("Dollar totals come from on-chain events.");
+    // Technical terms stay one click down, in the proof dialog.
+    expect(matchedHtml).toContain("<dt>Operator</dt>");
+    expect(matchedHtml).toContain("<dt>Grant</dt>");
     assertCopyRules(matchedHtml, "ProofPill:matched");
 
     // Verified + mismatched hash => signed pill without match chip.
@@ -395,7 +400,7 @@ describe("ProofPill & runtime verifier boundary", () => {
         defaultOpen: true,
       }),
     );
-    expect(noProofHtml).toContain("Not verified yet");
+    expect(noProofHtml).toContain("Checking signature…");
     expect(noProofHtml).toContain("plan-proof-pill is-pending");
     expect(noProofHtml).not.toContain("Matches your signed settings");
     expect(noProofHtml).toContain("Not confirmed until signature verifies");
@@ -410,8 +415,9 @@ describe("ProofPill & runtime verifier boundary", () => {
         defaultOpen: true,
       }),
     );
-    expect(failedProofHtml).toContain("Not verified yet");
-    expect(failedProofHtml).toContain("Not verified yet: bad-signature");
+    expect(failedProofHtml).toContain("Signature did not verify");
+    // The raw failure code never reaches the page.
+    expect(failedProofHtml).not.toContain("bad-signature");
     expect(failedProofHtml).not.toContain("Matches your signed settings");
     assertCopyRules(failedProofHtml, "ProofPill:failed-proof");
 
@@ -423,7 +429,7 @@ describe("ProofPill & runtime verifier boundary", () => {
         reportSettingsHash: tdPlan.settings?.hash,
       }),
     );
-    expect(pendingProofHtml).toContain("Not verified yet");
+    expect(pendingProofHtml).toContain("Checking signature…");
     expect(pendingProofHtml).not.toContain("Matches your signed settings");
     assertCopyRules(pendingProofHtml, "ProofPill:pending-proof");
   });
@@ -558,7 +564,8 @@ describe("Heartbeat", () => {
     expect(liveHtml).toContain("Up 3.47% on tWBTC. Selling 50% at +10%.");
     expect(liveHtml).toContain("Checked 6 times since");
     expect(liveHtml).toContain("Matches your signed settings");
-    expect(liveHtml).toContain("Checks before every trade: 1 of 1 passed");
+    expect(liveHtml).toContain("The check before trading passed");
+    expect(liveHtml).not.toContain("Checks before every trade");
     assertCopyRules(liveHtml, "Heartbeat:live");
 
     // Item 1 regression inside Heartbeat: matching settingsHash + unverified/absent/failed proof => NO match chip!
@@ -571,7 +578,7 @@ describe("Heartbeat", () => {
         farmhand: "trench-digger",
       }),
     );
-    expect(unverifiedMatchHashHtml).toContain("Not verified yet");
+    expect(unverifiedMatchHashHtml).toContain("Checking signature…");
     expect(unverifiedMatchHashHtml).not.toContain("Matches your signed settings");
 
     const failedMatchHashHtml = renderToStaticMarkup(
@@ -583,7 +590,7 @@ describe("Heartbeat", () => {
         farmhand: "trench-digger",
       }),
     );
-    expect(failedMatchHashHtml).toContain("Not verified yet");
+    expect(failedMatchHashHtml).toContain("Signature did not verify");
     expect(failedMatchHashHtml).not.toContain("Matches your signed settings");
 
     const buyHtml = renderToStaticMarkup(
@@ -596,7 +603,9 @@ describe("Heartbeat", () => {
       }),
     );
     expect(buyHtml).toContain('data-sprite-state="acting"');
-    expect(buyHtml).toContain("Bought 50 tUSDC of tWBTC.");
+    // Spend reads as "Spent X on asset", never "X tUSDC of tWBTC".
+    expect(buyHtml).toContain("Spent 50 tUSDC on tWBTC.");
+    expect(buyHtml).not.toContain("tUSDC of tWBTC");
     assertCopyRules(buyHtml, "Heartbeat:buying");
 
     const sellHtml = renderToStaticMarkup(
@@ -635,7 +644,7 @@ describe("Heartbeat", () => {
       }),
     );
     expect(startingHtml).toContain('data-sprite-state="checking"');
-    expect(startingHtml).toContain("Your permissions are live. Your money is in your vault. Waiting for the first signed check.");
+    expect(startingHtml).toContain("Your permissions are live. Your money is in your vault. Waiting for the first signed report.");
     assertCopyRules(startingHtml, "Heartbeat:starting");
 
     const byoQuietHtml = renderToStaticMarkup(
@@ -662,9 +671,9 @@ describe("Heartbeat", () => {
         planState: "running",
       }),
     );
-    expect(runningLiveNoReportHtml).toContain("Last signed check at 12:50 UTC.");
+    expect(runningLiveNoReportHtml).toContain("Last signed report at 12:50 UTC.");
     expect(runningLiveNoReportHtml).toContain("Latest check details are not available yet.");
-    expect(runningLiveNoReportHtml).not.toContain("Waiting for the first signed check");
+    expect(runningLiveNoReportHtml).not.toContain("Waiting for the first signed report");
     assertCopyRules(runningLiveNoReportHtml, "Heartbeat:running-live-null-report");
 
     const runningPendingProofHtml = renderToStaticMarkup(
@@ -676,7 +685,7 @@ describe("Heartbeat", () => {
         planState: "running",
       }),
     );
-    expect(runningPendingProofHtml).toContain("Checking the latest signed check…");
+    expect(runningPendingProofHtml).toContain("Checking the latest signed report…");
     expect(runningPendingProofHtml).not.toContain("Latest check details are not available yet.");
     assertCopyRules(runningPendingProofHtml, "Heartbeat:running-live-pending-proof");
 
@@ -750,7 +759,7 @@ describe("PlanStory", () => {
     // Take-profit status sentence appears ONCE; liveness line appears ONCE; watch[0] trigger appears ONCE (owned by WatchLine).
     const tpLine = "Up 3.47% on tWBTC. Selling 50% at +10%.";
     expect(tdStoryHtml.split(tpLine).length - 1).toBe(1);
-    expect(tdStoryHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
+    expect(tdStoryHtml.split("Last signed report at 12:50 UTC.").length - 1).toBe(1);
     expect(tdStoryHtml.split("Buys 50 tUSDC if the price falls to $51,958.00.").length - 1).toBe(1);
     // Right now beat must not repeat header badge ("Running") verbatim.
     const rightNowMatch = tdStoryHtml.match(/data-beat="right-now"[\s\S]*?<strong class="ff-plan-path-value">([^<]+)<\/strong>/);
@@ -769,8 +778,8 @@ describe("PlanStory", () => {
         nowSeconds: summaryTrenchDiggerTp.asOf.time,
       }),
     );
-    expect(noReportRunningHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
-    expect(noReportRunningHtml).not.toContain("Waiting for the first signed check");
+    expect(noReportRunningHtml.split("Last signed report at 12:50 UTC.").length - 1).toBe(1);
+    expect(noReportRunningHtml).not.toContain("Waiting for the first signed report");
     assertCopyRules(noReportRunningHtml, "PlanStory:no-report-liveness");
 
     const wvStoryHtml = renderToStaticMarkup(
@@ -828,7 +837,7 @@ describe("PlanStory", () => {
     expect(byoChainNoteHtml).toContain("Your own agent");
     expect(byoChainNoteHtml).toContain("Farmhands can&#x27;t trade on this network yet. Your vault still holds your tokens.");
     expect(
-      byoChainNoteHtml.split("Your permissions are live. Your money is in your vault. Waiting for the first signed check.")
+      byoChainNoteHtml.split("Your permissions are live. Your money is in your vault. Waiting for the first signed report.")
         .length - 1,
     ).toBe(1);
     assertCopyRules(byoChainNoteHtml, "PlanStory:byo-starting");
@@ -887,7 +896,7 @@ describe("PlanStory", () => {
       createElement(PlanStory, { plan: parkedPlan, latestReport: null, nowSeconds: summaryWeathervaneSellOnly.asOf.time }),
     );
     expect(parkedHtml).toContain(
-      "Weathervane is parked. It makes no trades until you review it and let it trade again.",
+      "A safeguard stopped Weathervane. It makes no trades until you review it and let it trade again.",
     );
     expect(parkedHtml).not.toContain("Your permissions are live. Your money is in your vault.");
     assertCopyRules(parkedHtml, "PlanStory:parked-fallback");
@@ -1059,7 +1068,7 @@ describe("SignedFlowState HireWakeupScene", () => {
       }),
     );
     expect(fallbackHtml).toContain('data-wakeup-state="fallback"');
-    expect(fallbackHtml).toContain("Your permissions are live. Your money is in your vault. Waiting for the first signed check.");
+    expect(fallbackHtml).toContain("Your permissions are live. Your money is in your vault. Waiting for the first signed report.");
     expect(fallbackHtml).toContain("Check again");
     assertCopyRules(fallbackHtml, "HireWakeupScene:fallback");
 
@@ -1101,8 +1110,8 @@ describe("SignedFlowState HireWakeupScene", () => {
     );
     expect(liveWakeupHtml).toContain('data-wakeup-state="live"');
     expect(liveWakeupHtml).toContain("Trench Digger is live");
-    expect(liveWakeupHtml).toContain("Last signed check at 12:50 UTC.");
-    expect(liveWakeupHtml).not.toContain("Waiting for the first signed check.");
+    expect(liveWakeupHtml).toContain("Last signed report at 12:50 UTC.");
+    expect(liveWakeupHtml).not.toContain("Waiting for the first signed report.");
     expect(liveWakeupHtml).toContain("Matches your signed settings");
     expect(liveWakeupHtml).toContain("Buys 50 tUSDC if the price falls to $51,958.00.");
     expect(liveWakeupHtml).not.toContain("Check again");

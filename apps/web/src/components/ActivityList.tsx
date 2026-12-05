@@ -82,10 +82,10 @@ export function groupActivityByAction(
       const pairs = [...new Set(grants.map((g) => `${meta(g.args.tokenIn as Address).symbol} to ${meta(g.args.tokenOut as Address).symbol}`))];
       summary = {
         title: revokes.length > 0
-          ? `You updated permissions · ${grants.length} ${grants.length === 1 ? "permission" : "permissions"}`
-          : `You set permissions · ${grants.length} ${grants.length === 1 ? "permission" : "permissions"}`,
+          ? `You updated ${grants.length} ${grants.length === 1 ? "permission" : "permissions"}`
+          : `You signed ${grants.length} ${grants.length === 1 ? "permission" : "permissions"}`,
         summary: pairs.length > 0
-          ? `${pairs.join(", ")}. Expand contract details to inspect each on-chain step.`
+          ? `${pairs.join(", ")}.`
           : `${entry.items.length} on-chain setup steps confirmed in one transaction.`,
         label: revokes.length > 0 ? "Updated" : "Hired",
         kind: "info",
@@ -153,11 +153,6 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
   const tx = open?.transactionHash ? explorerUrl(config, "tx", open.transactionHash) : undefined;
   return (
     <>
-      <FarmhandReports query={reports} rows={reportRows} state={state} config={config}
-        grant={grant} onGrant={permit === undefined && state.grants.length > 1
-          ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
-        changePage={onPage} onProof={setProof}
-        walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
       {groups.length ? <section className="vault-ledger" aria-label="On-chain activity">
         <header className="vault-ledger-rail">
           <h2><Icon name="journal" /> Vault activity</h2>
@@ -187,6 +182,13 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
                       <Icon name="chevron" />
                     </span>
                   </button>
+                  {only.kind === "Executed" && only.transactionHash && explorerUrl(config, "tx", only.transactionHash) && (
+                    <p className="small" style={{ margin: "0 16px 8px 62px" }}>
+                      <a className="text-link mono" href={explorerUrl(config, "tx", only.transactionHash)} target="_blank" rel="noreferrer">
+                        Transaction {only.transactionHash.slice(0, 10)}… in block {group.blockNumber?.toString() ?? "pending"} ↗
+                      </a>
+                    </p>
+                  )}
                   {groupNotes.map(({ row }) => <div key={row.record?.signature} className="report-execution">
                     <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)}
                       walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
@@ -208,7 +210,13 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
                   </span>
                   <span className="ws-event-status">
                     <Status label={t.label} kind={t.kind} />
-                    <span>Block {group.blockNumber?.toString() ?? "pending"}</span>
+                    {group.transactionHash && explorerUrl(config, "tx", group.transactionHash) ? (
+                      <a className="text-link" href={explorerUrl(config, "tx", group.transactionHash)} target="_blank" rel="noreferrer">
+                        Block {group.blockNumber?.toString() ?? "pending"} ↗
+                      </a>
+                    ) : (
+                      <span>Block {group.blockNumber?.toString() ?? "pending"}</span>
+                    )}
                   </span>
                 </div>
                 <details style={{ padding: "0 16px 12px 62px" }}>
@@ -247,6 +255,12 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
           })}
         </ol>
       </section> : <EmptyState title="No matching activity" description="Try another activity type or search." />}
+      {/* Trades and vault events first; the agent's signed reports follow. */}
+      <FarmhandReports query={reports} rows={reportRows} state={state} config={config}
+        grant={grant} onGrant={permit === undefined && state.grants.length > 1
+          ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
+        changePage={onPage} onProof={setProof}
+        walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
       {permit === undefined && (
         <p className="small muted" style={{ marginTop: "12px" }}>
           Only ERC-20 token activity and vault actions appear here.

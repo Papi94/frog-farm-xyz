@@ -5274,18 +5274,6 @@ body {
   margin-top: auto;
 }
 
-.money-actions-footnote {
-  display: flex;
-  align-items: center;
-  gap: var(--pf-space-2);
-  margin: 0;
-}
-
-.money-actions-footnote .icon {
-  flex-shrink: 0;
-  color: var(--ff-pine);
-}
-
 @media (max-width: 640px) {
   .money-actions-grid {
     grid-template-columns: 1fr;

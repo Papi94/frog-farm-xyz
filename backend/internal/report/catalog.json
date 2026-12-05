@@ -562,7 +562,7 @@
       },
       "below-avg": {
         "group": "reason",
-        "template": "Bought {amount} of {asset}. {asset} is {below} below its {days} day average of {avg}.",
+        "template": "Spent {amount} on {asset}. {asset} is {below} below its {days} day average of {avg}.",
         "fields": [
           {
             "key": "amount",
@@ -588,7 +588,7 @@
       },
       "below-high": {
         "group": "reason",
-        "template": "Bought {amount} of {asset}. {asset} is {below} below its {days} day high of {high}.",
+        "template": "Spent {amount} on {asset}. {asset} is {below} below its {days} day high of {high}.",
         "fields": [
           {
             "key": "amount",
@@ -619,7 +619,7 @@
       },
       "cooldown": {
         "group": "reason",
-        "template": "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
+        "template": "The last buy was less than {every} ago. The next buy can happen after {next}.",
         "fields": [
           {
             "key": "every",
@@ -651,7 +651,7 @@
       },
       "dip-24h": {
         "group": "reason",
-        "template": "Bought {amount} of {asset}. {asset} dropped {drop} in 24 hours.",
+        "template": "Spent {amount} on {asset}. {asset} dropped {drop} in 24 hours.",
         "fields": [
           {
             "key": "amount",
@@ -1045,15 +1045,15 @@
       },
       "exit-final": {
         "group": "reason",
-        "template": "Sold the remaining {value} of {asset} to reach 100 percent {stable}. The {days}-day trend is off.",
+        "template": "Sold the last {asset}, worth {value}. Now 100 percent {stable}. The {days}-day trend is off.",
         "fields": [
-          {
-            "key": "value",
-            "kind": "amount"
-          },
           {
             "key": "asset",
             "kind": "symbol"
+          },
+          {
+            "key": "value",
+            "kind": "amount"
           },
           {
             "key": "stable",
@@ -1337,15 +1337,15 @@
       },
       "park-exit": {
         "group": "reason",
-        "template": "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
+        "template": "Sold {asset} worth {value} to move to cash. A safeguard stopped Weathervane, and it is set to move to cash before it stops.",
         "fields": [
-          {
-            "key": "value",
-            "kind": "amount"
-          },
           {
             "key": "asset",
             "kind": "symbol"
+          },
+          {
+            "key": "value",
+            "kind": "amount"
           }
         ]
       },
@@ -1438,7 +1438,7 @@
       },
       "trend": {
         "group": "reason",
-        "template": "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
+        "template": "The {days}-day trend for {asset} is {state}. {asset} closed at {close}. Its {days}-day average is {ma}.",
         "fields": [
           {
             "key": "days",
@@ -1457,10 +1457,6 @@
             "kind": "price-e8"
           },
           {
-            "key": "dist",
-            "kind": "bps"
-          },
-          {
             "key": "ma",
             "kind": "price-e8"
           }
@@ -1468,7 +1464,7 @@
       },
       "trend-buy": {
         "group": "reason",
-        "template": "Bought {amount} of {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
+        "template": "Spent {amount} on {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
         "fields": [
           {
             "key": "amount",
@@ -1490,15 +1486,15 @@
       },
       "trend-off": {
         "group": "reason",
-        "template": "Sold {value} of {asset}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
+        "template": "Sold {asset} worth {value}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
         "fields": [
-          {
-            "key": "value",
-            "kind": "amount"
-          },
           {
             "key": "asset",
             "kind": "symbol"
+          },
+          {
+            "key": "value",
+            "kind": "amount"
           },
           {
             "key": "dist",
@@ -1512,7 +1508,7 @@
       },
       "trend-on": {
         "group": "reason",
-        "template": "Bought {amount} of {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
+        "template": "Spent {amount} on {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
         "fields": [
           {
             "key": "amount",
@@ -1538,15 +1534,15 @@
       },
       "trend-sell": {
         "group": "reason",
-        "template": "Sold {value} of {asset}. The {days}-day trend is off, so Weathervane is moving to cash.",
+        "template": "Sold {asset} worth {value}. The {days}-day trend is off, so Weathervane is moving to cash.",
         "fields": [
-          {
-            "key": "value",
-            "kind": "amount"
-          },
           {
             "key": "asset",
             "kind": "symbol"
+          },
+          {
+            "key": "value",
+            "kind": "amount"
           },
           {
             "key": "days",
@@ -1556,15 +1552,15 @@
       },
       "trim": {
         "group": "reason",
-        "template": "Trimmed {value} of {asset} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
+        "template": "Sold {asset} worth {value} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
         "fields": [
-          {
-            "key": "value",
-            "kind": "amount"
-          },
           {
             "key": "asset",
             "kind": "symbol"
+          },
+          {
+            "key": "value",
+            "kind": "amount"
           },
           {
             "key": "target",
@@ -1707,12 +1703,12 @@
     },
     "liveness-first-check-pending": {
       "group": "plan",
-      "template": "Waiting for the first signed check.",
+      "template": "Waiting for the first signed report.",
       "fields": []
     },
     "liveness-late": {
       "group": "plan",
-      "template": "The check due at {nextCheckAt} is late.",
+      "template": "The report due at {nextCheckAt} is late.",
       "fields": [
         {
           "key": "nextCheckAt",
@@ -1722,7 +1718,7 @@
     },
     "liveness-live": {
       "group": "plan",
-      "template": "Last signed check at {lastCheckAt}.",
+      "template": "Last signed report at {lastCheckAt}.",
       "fields": [
         {
           "key": "lastCheckAt",
@@ -1732,7 +1728,7 @@
     },
     "liveness-quiet": {
       "group": "plan",
-      "template": "No signed check since {lastCheckAt}.",
+      "template": "No signed report since {lastCheckAt}.",
       "fields": [
         {
           "key": "lastCheckAt",
@@ -1764,6 +1760,218 @@
       "group": "plan",
       "template": "A token in the settings has the vault price check on but no price feed.",
       "fields": []
+    },
+    "plan-activity-agent-held": {
+      "group": "plan",
+      "template": "{agent} held",
+      "fields": [
+        {
+          "key": "agent",
+          "kind": "name"
+        }
+      ]
+    },
+    "plan-activity-agent-held-run": {
+      "group": "plan",
+      "template": "{agent} held {count} times since {since}",
+      "fields": [
+        {
+          "key": "agent",
+          "kind": "name"
+        },
+        {
+          "key": "count",
+          "kind": "count"
+        },
+        {
+          "key": "since",
+          "kind": "time"
+        }
+      ]
+    },
+    "plan-activity-agent-waited": {
+      "group": "plan",
+      "template": "{agent} waited",
+      "fields": [
+        {
+          "key": "agent",
+          "kind": "name"
+        }
+      ]
+    },
+    "plan-activity-reports-note": {
+      "group": "plan",
+      "template": "What the agent says it did. The chain is the final record.",
+      "fields": []
+    },
+    "plan-check-adapter-enabled": {
+      "group": "plan",
+      "template": "Trading route is turned on",
+      "fields": []
+    },
+    "plan-check-cooldown": {
+      "group": "plan",
+      "template": "Enough time since the last trade",
+      "fields": []
+    },
+    "plan-check-deadline-exceeds-permit": {
+      "group": "plan",
+      "template": "Trade deadline is before the permission ends",
+      "fields": []
+    },
+    "plan-check-gas-price": {
+      "group": "plan",
+      "template": "Network fee is known",
+      "fields": []
+    },
+    "plan-check-grant-configured": {
+      "group": "plan",
+      "template": "Permission is set",
+      "fields": []
+    },
+    "plan-check-grant-exists": {
+      "group": "plan",
+      "template": "Permission exists on-chain",
+      "fields": []
+    },
+    "plan-check-grant-not-expired": {
+      "group": "plan",
+      "template": "Permission has not ended",
+      "fields": []
+    },
+    "plan-check-grant-not-revoked": {
+      "group": "plan",
+      "template": "Permission is not revoked",
+      "fields": []
+    },
+    "plan-check-grant-operator": {
+      "group": "plan",
+      "template": "Permission names this agent",
+      "fields": []
+    },
+    "plan-check-grant-tokens": {
+      "group": "plan",
+      "template": "Tokens match the permission",
+      "fields": []
+    },
+    "plan-check-market-hours": {
+      "group": "plan",
+      "template": "Market is open",
+      "fields": []
+    },
+    "plan-check-max-trades-per-day": {
+      "group": "plan",
+      "template": "Under the daily trade limit",
+      "fields": []
+    },
+    "plan-check-min-confidence": {
+      "group": "plan",
+      "template": "Decision is clear enough",
+      "fields": []
+    },
+    "plan-check-oracle-floor": {
+      "group": "plan",
+      "template": "Price check minimum is set",
+      "fields": []
+    },
+    "plan-check-rate-limit": {
+      "group": "plan",
+      "template": "Under the trade pace limit",
+      "fields": []
+    },
+    "plan-check-route-allowed": {
+      "group": "plan",
+      "template": "Route is approved",
+      "fields": []
+    },
+    "plan-check-size": {
+      "group": "plan",
+      "template": "Trade fits your limits",
+      "fields": []
+    },
+    "plan-check-snapshot-binding": {
+      "group": "plan",
+      "template": "Vault data matches the chain",
+      "fields": []
+    },
+    "plan-check-token-allowed": {
+      "group": "plan",
+      "template": "Token is allowed in your vault",
+      "fields": []
+    },
+    "plan-check-token-feed": {
+      "group": "plan",
+      "template": "Price feed matches your vault",
+      "fields": []
+    },
+    "plan-check-token-oracle-checked": {
+      "group": "plan",
+      "template": "Price check is on for the token",
+      "fields": []
+    },
+    "plan-check-token-spread": {
+      "group": "plan",
+      "template": "Spread is within the Farmhand limit",
+      "fields": []
+    },
+    "plan-check-unknown": {
+      "group": "plan",
+      "template": "A check before trading",
+      "fields": []
+    },
+    "plan-checks-held": {
+      "group": "plan",
+      "template": "Held · {count} of {total} checks did not pass",
+      "fields": [
+        {
+          "key": "count",
+          "kind": "count"
+        },
+        {
+          "key": "total",
+          "kind": "count"
+        }
+      ]
+    },
+    "plan-checks-holding": {
+      "group": "plan",
+      "template": "Holding · no trade needed",
+      "fields": []
+    },
+    "plan-checks-passed": {
+      "group": "plan",
+      "template": "All {count} checks passed",
+      "fields": [
+        {
+          "key": "count",
+          "kind": "count"
+        }
+      ]
+    },
+    "plan-checks-passed-one": {
+      "group": "plan",
+      "template": "The check before trading passed",
+      "fields": []
+    },
+    "plan-checks-paused": {
+      "group": "plan",
+      "template": "Paused · no new buys for now",
+      "fields": []
+    },
+    "plan-checks-waiting": {
+      "group": "plan",
+      "template": "Waiting · no trade needed now",
+      "fields": []
+    },
+    "plan-checks-waiting-cooldown": {
+      "group": "plan",
+      "template": "Waiting · last buy was under {every} ago",
+      "fields": [
+        {
+          "key": "every",
+          "kind": "seconds"
+        }
+      ]
     },
     "plan-ended-budget-used": {
       "group": "plan",
@@ -1925,7 +2133,7 @@
     },
     "plan-parked": {
       "group": "plan",
-      "template": "{farmhand} is parked. It makes no trades until you review it and let it trade again.",
+      "template": "A safeguard stopped {farmhand}. It makes no trades until you review it and let it trade again.",
       "fields": [
         {
           "key": "farmhand",
@@ -1984,7 +2192,7 @@
     },
     "plan-starting": {
       "group": "plan",
-      "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed check.",
+      "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed report.",
       "fields": []
     },
     "schema-invalid": {

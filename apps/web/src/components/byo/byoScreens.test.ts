@@ -236,7 +236,8 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).toContain("plan-story");
     expect(html).toContain("ff-plan-path");
     expect(html).toContain("ff-metric-tile");
-    expect(html).toContain("ff-wallet-strip");
+    // The wallet strip shows only after a cancelled prompt; the vault drops the hand-holding line otherwise.
+    expect(html).not.toContain("ff-wallet-strip");
     expect(html.match(/class="ff-plan-path"/g)?.length).toBe(1);
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("Your own agent");

@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAddress, keccak256, toBytes, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
-import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
+import { useConfig, usePublicClient, useReadContracts, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
@@ -20,6 +20,7 @@ import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit"
 import { GrantReplacement } from "@/components/GrantReplacement";
 import { Icon } from "@/components/icons";
 import { formatFarmhandName } from "@/components/money/format";
+import { resolvePermissionOwner } from "@/components/money/planLimits";
 import type { HistoryRange, MoneyActionKind } from "@/components/money/types";
 import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
 import { proofSignerLabel } from "@/components/plan/catalogAdapter";
@@ -1199,7 +1200,13 @@ function VaultBody({
           ))}
         {tab === "permissions" &&
           (state ? (
-            <Permissions scope={scope} state={state} permit={permit} action={directLink ? action : undefined} />
+            <Permissions
+              scope={scope}
+              state={state}
+              permit={permit}
+              action={directLink ? action : undefined}
+              summary={summaryData}
+            />
           ) : scope.state.error ? (
             <ReadError
               title="Could not read the vault"
@@ -1624,7 +1631,7 @@ function Balances({
       <section className="card ws-vault-details">
         <div className="card-head">
           <div>
-            <span className="eyebrow">VAULT RECORD · LAND DEED</span>
+            <span className="eyebrow">CONTRACT DETAILS</span>
             <h2>Vault details &amp; swap adapters</h2>
           </div>
           <span className="ws-record-seal">
@@ -1657,7 +1664,7 @@ function Balances({
             <Status label={a.enabled ? "Enabled" : "Disabled"} kind={a.enabled ? "success" : "neutral"} />
             {a.enabled && (
               <button type="button" className="btn btn-danger btn-small" onClick={() => tx.open(a.address, false)}>
-                Disable tool
+                Disable adapter
               </button>
             )}
           </div>
@@ -1668,19 +1675,55 @@ function Balances({
   );
 }
 
+const ORACLE_SWAP_SPREAD_ABI = [
+  { type: "function", name: "spreadBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint16" }] },
+] as const;
+
+/** The demo swap venue in one line, with the adapter's spread read on-chain when available. */
+export function demoVenueNote(spreadBps: number | undefined): string {
+  return spreadBps === undefined
+    ? "Demo venue. Fills from our inventory at the oracle price less a set spread. Not a DEX."
+    : `Demo venue. Fills from our inventory at the oracle price less ${spreadBps} bps. Not a DEX.`;
+}
+
 function Permissions({
   scope,
   state,
   permit,
   action,
+  summary,
 }: {
   scope: VaultScope;
   state: VaultState;
   permit?: bigint;
   action?: PermitAction;
+  summary?: Parameters<typeof resolvePermissionOwner>[2];
 }) {
   const target = state.grants.find((grant) => grant.id === permit);
   const activeTarget = target && grantStatus(target, state.nowSeconds) === "active" ? target : undefined;
+  const oracleAdapters = scope.config.adapters.filter((adapter) => adapter.kind === "oracle-swap");
+  const adapterSpreads = useReadContracts({
+    contracts: oracleAdapters.map((adapter) => ({
+      address: adapter.address,
+      abi: ORACLE_SWAP_SPREAD_ABI,
+      functionName: "spreadBps",
+      chainId: scope.config.id,
+    })),
+    query: { enabled: oracleAdapters.length > 0 },
+  });
+  const venueNoteFor = (adapter: Address): string | undefined => {
+    const info = scope.config.adapters.find((entry) => entry.address.toLowerCase() === adapter.toLowerCase());
+    if (!info) return undefined;
+    if (info.kind === "oracle-swap") {
+      const index = oracleAdapters.indexOf(info);
+      const read = adapterSpreads.data?.[index];
+      const bps = read?.status === "success" ? Number(read.result) : undefined;
+      return demoVenueNote(bps);
+    }
+    return scope.config.testnet && info.kind === "uniswap-v3"
+      ? "Venue: our own Uniswap v3 test pool, kept near Chainlink by a keeper on testnet."
+      : undefined;
+  };
   const pauseTrigger = useRef<HTMLButtonElement | null>(null);
   const restorePauseFocus = useCallback(() => {
     if (pauseTrigger.current?.isConnected) pauseTrigger.current.focus();
@@ -1709,7 +1752,7 @@ function Permissions({
       <EmptyState
         eyebrow="No signed contracts yet"
         title="Hire your first Farmhand"
-        description="Start with Careful, Standard, or Busy limits and read the exact on-chain fine print before you seal the permit."
+        description="Start with Careful, Standard, or Busy limits and read the exact limits before you sign."
         art="permission-gate"
         actions={
           <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", scope.vault)}>
@@ -1731,6 +1774,8 @@ function Permissions({
       state={state}
       config={scope.config}
       selected={g.id === permit}
+      owner={resolvePermissionOwner(g.id, g.operator, summary, formatFarmhandName, scope.config.farmhandOperator)}
+      venueNote={venueNoteFor(g.adapter)}
       footer={
         <div className="read-permit-actions">
           {grantStatus(g, state.nowSeconds) === "active" && (
@@ -1787,19 +1832,19 @@ function Permissions({
 
       {state.omittedGrants > 0n && (
         <Notice kind="warning">
-          Showing the newest permits. {state.omittedGrants.toString()} older{" "}
-          {state.omittedGrants === 1n ? "permit is" : "permits are"} not listed here.{" "}
+          Showing the newest permissions. {state.omittedGrants.toString()} older{" "}
+          {state.omittedGrants === 1n ? "permission is" : "permissions are"} not listed here.{" "}
           <Link className="text-link" href={vaultHref("/revoke", scope.vault)}>
-            Look up and revoke an older permit by ID
+            Look up and revoke an older permission by number
           </Link>
           .
         </Notice>
       )}
       {action && !activeTarget && (
-        <Notice kind="warning">That permit isn&apos;t active or is outside the newest permits loaded here.</Notice>
+        <Notice kind="warning">That permission isn&apos;t active or is outside the newest permissions loaded here.</Notice>
       )}
       {changeGrant && (
-        <div ref={replacement} className="permit-replacement-focus" tabIndex={-1} role="region" aria-label="Change permit limits">
+        <div ref={replacement} className="permit-replacement-focus" tabIndex={-1} role="region" aria-label="Change permission limits">
           <GrantReplacement
             key={changeGrant.id.toString()}
             scope={scope}
@@ -1811,9 +1856,9 @@ function Permissions({
       )}
       {activeList.length > 0 && <div className="ws-grant-cards">{activeList.map(renderCard)}</div>}
       {retiredList.length > 0 && (
-        <section className="barn-retired-section" aria-label="Retired permits">
+        <section className="barn-retired-section" aria-label="Retired permissions">
           <div className="barn-retired-head">
-            <h3>{activeList.length > 0 ? `Retired permits · ${retiredList.length}` : "Retired permits · archived"}</h3>
+            <h3>{activeList.length > 0 ? `Retired permissions · ${retiredList.length}` : "Retired permissions · archived"}</h3>
             <span className="small muted">No remaining budget or trading authority</span>
           </div>
           <div className="ws-grant-cards">{retiredList.map(renderCard)}</div>

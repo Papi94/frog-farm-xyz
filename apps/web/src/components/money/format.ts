@@ -230,7 +230,7 @@ export function formatFarmhandName(
   if (kind === "byo") return "Your own agent";
   if (kind === "hosted") {
     if (settingsStatus === "missing" || settingsStatus === "invalid" || farmhand === null) {
-      return "Hosted plan";
+      return "Farmhand";
     }
   } else if (farmhand === null) {
     return "Your own agent";
@@ -298,10 +298,10 @@ export function describeSummaryStatus(
   const plan = summary.plan;
   if (!plan) return { label: "No active plan", kind: "neutral" };
   if (plan.kind === "hosted" && plan.settingsStatus === "missing") {
-    return { label: "Hosted plan · Settings missing", kind: "warning" };
+    return { label: "Farmhand · settings missing", kind: "warning" };
   }
   if (plan.kind === "hosted" && plan.settingsStatus === "invalid") {
-    return { label: "Hosted plan · Settings invalid", kind: "danger" };
+    return { label: "Farmhand · settings invalid", kind: "danger" };
   }
   const name = formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus);
   if (plan.state === "starting") return { label: `${name} · Waiting for first check`, kind: "info" };

@@ -11,22 +11,41 @@ import { Notice, Status } from "@/components/ui";
 import { MetricTile, MetricTileGrid } from "@/components/ui/MetricTile";
 import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
+import { vaultHref } from "@/components/FarmContext";
 import {
   describeSummaryStatus,
   formatAgeRelative,
-  formatAheadTrailingUsdE6,
   formatBpsPct,
   formatChainNote,
   formatDirectionUsdE6,
   formatExplorerAddressUrl,
+  formatFarmhandName,
   formatPartialPricingReason,
   formatPriceE8,
-  formatSignedUsdE6,
   formatTokenRaw,
   formatUsdE6,
   formatUtcTime,
 } from "./format";
+import { describePlanLimits, formatVsHoldingUsdE6 } from "./planLimits";
 import type { VaultSummaryV1 } from "./types";
+
+/** One configured Chainlink feed for a vault token. */
+export interface PriceFeedRef {
+  token: string;
+  address: string;
+  description: string;
+  heartbeatSeconds: number;
+}
+
+/** "24 hours", "1 hour" or "90 minutes". */
+function formatHeartbeat(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
 
 export interface MoneyTilesProps {
   summary: VaultSummaryV1;
@@ -55,6 +74,8 @@ export interface MoneyTilesProps {
   latestReportVault?: string | null;
   /** Owner wallet address when latestReport came from an authenticated include-mode read. */
   payloadSessionAddress?: Address | null;
+  /** The chain's configured price feeds, so each price names its feed, links it, and states its heartbeat. */
+  feeds?: readonly PriceFeedRef[];
   /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
   walletSession?: WalletSessionState;
 }
@@ -80,6 +101,7 @@ export function MoneyTiles({
   latestReportVault = null,
   payloadSessionAddress = null,
   walletSession,
+  feeds = [],
 }: MoneyTilesProps) {
   const basketTabsId = useId();
   const [selectedTokenKey, setSelectedTokenKey] = useState<string>(initialSelectedToken.toLowerCase());
@@ -96,22 +118,36 @@ export function MoneyTiles({
   const ownerUrl = formatExplorerAddressUrl(explorerBaseUrl, summary.owner);
 
   const oldestPriceAt = money.pricing.oldestPriceAt;
-  const priceTimeText = oldestPriceAt
-    ? `${formatUtcTime(oldestPriceAt)} · ${formatAgeRelative(oldestPriceAt, referenceTime)}`
-    : "Price time unavailable";
   const worthSourceBadge = oldestPriceAt
     ? `Chainlink · ${formatUtcTime(oldestPriceAt)}`
     : "Chainlink · partial";
 
+  // One result for the whole vault: worth today against net deposited.
   const gainLabel = formatDirectionUsdE6(money.gainLossUsdE6);
   const gainInline =
     money.gainLossBps !== null
-      ? `${gainLabel} · ${formatBpsPct(money.gainLossBps)}`
-      : gainLabel;
+      ? `${gainLabel} vs net deposited · ${formatBpsPct(money.gainLossBps)}`
+      : `${gainLabel} vs net deposited`;
 
-  const nonStableSpotPrices = money.byToken
+  // Each price carries its own feed, feed time and heartbeat, so one price never shows two ages.
+  const spotPrices = money.byToken
     .filter((token) => !/^t?usdc$/i.test(token.symbol) && token.priceE8 !== null && token.priceStatus === "fresh")
-    .map((token) => `${token.symbol} ${formatPriceE8(token.priceE8!)}`);
+    .map((token) => {
+      const feed = feeds.find((entry) => entry.token.toLowerCase() === token.token.toLowerCase());
+      const parts = [`${token.symbol} ${formatPriceE8(token.priceE8!)}`];
+      if (token.priceUpdatedAt) parts.push(`updated ${formatAgeRelative(token.priceUpdatedAt, referenceTime)}`);
+      if (feed) parts.push(`updates at least every ${formatHeartbeat(feed.heartbeatSeconds)}`);
+      return { key: token.token, feed, text: parts.join(" · ") };
+    });
+  const fallbackPriceLine = oldestPriceAt
+    ? `Chainlink prices ${formatUtcTime(oldestPriceAt)} · ${formatAgeRelative(oldestPriceAt, referenceTime)}`
+    : "Price time unavailable";
+  const vaultUrl = formatExplorerAddressUrl(explorerBaseUrl, summary.vault);
+
+  const agentName = summary.plan
+    ? formatFarmhandName(summary.plan.farmhand, summary.plan.kind, summary.plan.settingsStatus)
+    : null;
+  const limits = describePlanLimits(summary, nowSeconds);
 
   const depositedTokens = money.byToken.filter(
     (token) => BigInt(token.depositedRaw) > 0n || BigInt(token.withdrawnRaw) > 0n,
@@ -123,7 +159,6 @@ export function MoneyTiles({
     })
     .join(" · ");
 
-  const hasWithdrawn = BigInt(money.totalWithdrawnUsdE6) > 0n;
   const hasNativeBalance = BigInt(money.nativeExcluded.balanceRaw) > 0n;
   const showVaultBasketTabs = money.byToken.length >= 3;
   const basketChoices = showVaultBasketTabs
@@ -237,7 +272,7 @@ export function MoneyTiles({
   ) : null;
 
   const tiles = (
-    <MetricTileGrid columns={hasComparison ? 4 : 3} ariaLabel="Vault money summary">
+    <MetricTileGrid columns={hasComparison ? 3 : 2} ariaLabel="Vault money summary">
       <MetricTile
         label="NET DEPOSITED"
         badge={<span className="badge">On-chain</span>}
@@ -277,48 +312,27 @@ export function MoneyTiles({
         )}
       </MetricTile>
 
-      <MetricTile
-        label="TOTAL GAIN OR LOSS"
-        badge={<span className="badge badge-info">Chainlink estimate</span>}
-        value={gainLabel}
-      >
-        <p className="muted small">
-          {money.gainLossBps !== null
-            ? hasWithdrawn
-              ? `${formatBpsPct(money.gainLossBps)} · Total put in ${formatUsdE6(money.totalDepositedUsdE6)}`
-              : `${formatBpsPct(money.gainLossBps)} on ${formatUsdE6(money.totalDepositedUsdE6)} put in`
-            : "Percentage return needs a positive net deposit"}
-        </p>
-        <p className="muted small">Worth today minus net deposited</p>
-      </MetricTile>
-
       {hasComparison && (
         <MetricTile
-          label="VS HOLDING DEPOSITS"
+          label="COMPARED WITH JUST HOLDING"
           badge={<span className="badge">On-chain · Chainlink</span>}
           value={
             money.planTradesEffectUsdE6 !== null
-              ? formatAheadTrailingUsdE6(money.planTradesEffectUsdE6)
+              ? formatVsHoldingUsdE6(money.planTradesEffectUsdE6, formatUsdE6)
               : "Unavailable"
           }
         >
           <dl className="money-tile-split">
-            <div className="money-tile-split-row">
-              <dt className="muted small">Market move on deposits</dt>
-              <dd className="small">{formatSignedUsdE6(money.marketMoveUsdE6!)}</dd>
-            </div>
-            <div className="money-tile-split-row">
-              <dt className="muted small">Effect of plan trades</dt>
-              <dd className="small">
-                {money.planTradesEffectUsdE6 !== null ? formatSignedUsdE6(money.planTradesEffectUsdE6) : "Unavailable"}
-              </dd>
-            </div>
             {money.holdDepositsNowUsdE6 !== null && (
               <div className="money-tile-split-row">
-                <dt className="muted small">If deposits were held</dt>
+                <dt className="muted small">If you had just held</dt>
                 <dd className="small">{formatUsdE6(money.holdDepositsNowUsdE6)}</dd>
               </div>
             )}
+            <div className="money-tile-split-row">
+              <dt className="muted small">Worth today</dt>
+              <dd className="small">{formatUsdE6(money.worthTodayUsdE6)}</dd>
+            </div>
           </dl>
         </MetricTile>
       )}
@@ -353,7 +367,15 @@ export function MoneyTiles({
             <span className="barn-kicker">
               <Icon name="barn" /> YOUR VAULT
             </span>
-            <h1>{heading}</h1>
+            <h1>
+              {vaultUrl ? (
+                <a href={vaultUrl} target="_blank" rel="noreferrer" title={summary.vault}>
+                  {heading}
+                </a>
+              ) : (
+                heading
+              )}
+            </h1>
           </div>
           <div className="read-permit-badges">
             {originBadge}
@@ -377,9 +399,7 @@ export function MoneyTiles({
                 <Status label={gainInline} kind="neutral" />
               </div>
               <p className="barn-hero-caption">
-                Chainlink prices {priceTimeText}
-                {nonStableSpotPrices.length > 0 ? ` · ${nonStableSpotPrices.join(" · ")}` : ""}
-                {" · Block "}
+                {"Block "}
                 <span className="mono">{summary.asOf.block}</span>
                 {" · Owner "}
                 {ownerUrl ? (
@@ -423,6 +443,91 @@ export function MoneyTiles({
           )}
         </div>
 
+        <div className="stack" style={{ padding: "0 20px 16px" }}>
+          <p className="barn-hero-caption">
+            {spotPrices.length === 0
+              ? fallbackPriceLine
+              : spotPrices.map((price, index) => {
+                  const feedUrl = price.feed ? formatExplorerAddressUrl(explorerBaseUrl, price.feed.address) : undefined;
+                  const label = price.feed
+                    ? `${price.feed.description.replace(/ · testnet$/, "")}${summary.testnet ? " testnet feed" : " feed"}`
+                    : summary.testnet
+                      ? "Test price feed"
+                      : "Chainlink";
+                  return (
+                    <span key={price.key}>
+                      {index > 0 ? " · " : ""}
+                      {feedUrl ? (
+                        <a className="text-link" href={feedUrl} target="_blank" rel="noreferrer" title={price.feed!.address}>
+                          {label}
+                        </a>
+                      ) : (
+                        label
+                      )}
+                      {` · ${price.text}`}
+                    </span>
+                  );
+                })}
+            {summary.testnet ? ". Test prices can differ from real market prices." : ""}
+          </p>
+
+          {limits && agentName && (
+            <div className="barn-stock-preview" aria-label={`What ${agentName} can do`}>
+              <p className="small">
+                <strong>{agentName} can:</strong> {limits.can}.
+              </p>
+              <p className="small">
+                <strong>{agentName} cannot:</strong> {limits.cannot}.
+              </p>
+              <p className="small muted">
+                Used so far: {limits.used} ·{" "}
+                <Link className="text-link" href={`${vaultHref("/vault", summary.vault as `0x${string}`)}&tab=permissions`}>
+                  See limits
+                </Link>
+              </p>
+              {summary.plan && (
+                <details className="game-fine-print">
+                  <summary>Contract details</summary>
+                  <div className="game-fine-print-body">
+                    <p className="small">
+                      Operator{" "}
+                      {formatExplorerAddressUrl(explorerBaseUrl, summary.plan.operator) ? (
+                        <a
+                          className="mono text-link"
+                          href={formatExplorerAddressUrl(explorerBaseUrl, summary.plan.operator)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {summary.plan.operator}
+                        </a>
+                      ) : (
+                        <span className="mono">{summary.plan.operator}</span>
+                      )}
+                    </p>
+                    {limits.grants.map((line) => (
+                      <p key={line} className="small mono">
+                        {line}
+                      </p>
+                    ))}
+                    {summary.plan.settings && (
+                      <p className="small">
+                        Settings hash <span className="mono">{summary.plan.settings.hash}</span>
+                      </p>
+                    )}
+                    {summary.plan.latest && (
+                      <p className="small">
+                        Latest reason code <span className="mono">{summary.plan.latest.reasonCode}</span> · report #
+                        {summary.plan.latest.sequence}
+                      </p>
+                    )}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+
+        </div>
+
         {tiles}
 
         {basketSection}
@@ -431,9 +536,6 @@ export function MoneyTiles({
           <span className="small muted">
             Token amounts are measured on-chain at block {summary.asOf.block}. USD figures are estimates from Chainlink feeds.
           </span>
-          {summary.testnet && (
-            <strong className="small">Testnet values have no real dollar value.</strong>
-          )}
         </footer>
       </section>
 

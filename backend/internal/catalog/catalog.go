@@ -275,8 +275,13 @@ func Build(specs ...sdk.Spec) (Doc, error) {
 		}
 		d.Strategies[sp.Name] = m
 	}
-	for c, e := range planEntries {
-		d.Plan[c] = e
+	for _, m := range []map[string]Entry{planEntries, checkEntries, checkLabels} {
+		for c, e := range m {
+			if _, dup := d.Plan[c]; dup {
+				return Doc{}, fmt.Errorf("plan code %s listed twice", c)
+			}
+			d.Plan[c] = e
+		}
 	}
 	if err := d.Check(); err != nil {
 		return Doc{}, err

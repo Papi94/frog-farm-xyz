@@ -29,8 +29,8 @@ var planEntries = map[string]Entry{
 	"plan-exit-on-park-hold":                     entry("plan", "If {farmhand} parks at your loss stop, it stops trading and your {asset} stays in your vault.", "farmhand", "name", "asset", "symbol"),
 	"plan-exit-on-date":                          entry("plan", "The plan ends on {endsAt}. Your tokens stay in your vault until you withdraw.", "endsAt", "time"),
 	"plan-exit-until-stopped":                    entry("plan", "The plan runs until you stop it. Your tokens stay in your vault until you withdraw."),
-	"plan-parked":                                entry("plan", "{farmhand} is parked. It makes no trades until you review it and let it trade again.", "farmhand", "name"),
-	"plan-starting":                              entry("plan", "Your permissions are live. Your money is in your vault. Waiting for the first signed check."),
+	"plan-parked":                                entry("plan", "A safeguard stopped {farmhand}. It makes no trades until you review it and let it trade again.", "farmhand", "name"),
+	"plan-starting":                              entry("plan", "Your permissions are live. Your money is in your vault. Waiting for the first signed report."),
 	"plan-paused-cooldown":                       entry("plan", "Resting between buys"),
 	"plan-paused-cooldown-next":                  entry("plan", "Next buy after {next}", "next", "time"),
 	"plan-paused-news":                           entry("plan", "Waiting out a news event"),
@@ -81,9 +81,53 @@ var planEntries = map[string]Entry{
 	"wrong-target":                               entry("plan", "The hire transaction was not sent to this vault."),
 	"not-owner":                                  entry("plan", "The hire transaction was not sent by the vault owner."),
 	"no-owner-event":                             entry("plan", "The hire transaction has no owner action on this vault."),
-	"liveness-first-check-pending":               entry("plan", "Waiting for the first signed check."),
-	"liveness-live":                              entry("plan", "Last signed check at {lastCheckAt}.", "lastCheckAt", "time"),
-	"liveness-late":                              entry("plan", "The check due at {nextCheckAt} is late.", "nextCheckAt", "time"),
-	"liveness-quiet":                             entry("plan", "No signed check since {lastCheckAt}.", "lastCheckAt", "time"),
+	"liveness-first-check-pending":               entry("plan", "Waiting for the first signed report."),
+	"liveness-live":                              entry("plan", "Last signed report at {lastCheckAt}.", "lastCheckAt", "time"),
+	"liveness-late":                              entry("plan", "The report due at {nextCheckAt} is late.", "nextCheckAt", "time"),
+	"liveness-quiet":                             entry("plan", "No signed report since {lastCheckAt}.", "lastCheckAt", "time"),
 	"chain-no-trading":                           entry("chain", "Farmhands can't trade on this network yet. Your vault still holds your tokens."),
+}
+
+// checkEntries summarize a signed report's checks before trading, so the vault page never shows a bare pass count
+// or a raw code. A hold whose only unmet check is its own reason reads as a calm state, not a failure.
+var checkEntries = map[string]Entry{
+	"plan-checks-passed":           entry("plan", "All {count} checks passed", "count", "count"),
+	"plan-checks-passed-one":       entry("plan", "The check before trading passed"),
+	"plan-checks-holding":          entry("plan", "Holding · no trade needed"),
+	"plan-checks-waiting":          entry("plan", "Waiting · no trade needed now"),
+	"plan-checks-waiting-cooldown": entry("plan", "Waiting · last buy was under {every} ago", "every", "seconds"),
+	"plan-checks-paused":           entry("plan", "Paused · no new buys for now"),
+	"plan-checks-held":             entry("plan", "Held · {count} of {total} checks did not pass", "count", "count", "total", "count"),
+	"plan-check-unknown":           entry("plan", "A check before trading"),
+	"plan-activity-agent-held":     entry("plan", "{agent} held", "agent", "name"),
+	"plan-activity-agent-waited":   entry("plan", "{agent} waited", "agent", "name"),
+	"plan-activity-agent-held-run": entry("plan", "{agent} held {count} times since {since}", "agent", "name", "count", "count", "since", "time"),
+	"plan-activity-reports-note":   entry("plan", "What the agent says it did. The chain is the final record."),
+}
+
+// checkLabels name each runner check that passed, as plan-check-<name>. A failed check shows the report's own reason
+// instead, and a check without a label shows plan-check-unknown, never its raw name.
+var checkLabels = map[string]Entry{
+	"plan-check-snapshot-binding":        entry("plan", "Vault data matches the chain"),
+	"plan-check-market-hours":            entry("plan", "Market is open"),
+	"plan-check-cooldown":                entry("plan", "Enough time since the last trade"),
+	"plan-check-max-trades-per-day":      entry("plan", "Under the daily trade limit"),
+	"plan-check-min-confidence":          entry("plan", "Decision is clear enough"),
+	"plan-check-grant-configured":        entry("plan", "Permission is set"),
+	"plan-check-grant-exists":            entry("plan", "Permission exists on-chain"),
+	"plan-check-grant-operator":          entry("plan", "Permission names this agent"),
+	"plan-check-grant-not-revoked":       entry("plan", "Permission is not revoked"),
+	"plan-check-grant-not-expired":       entry("plan", "Permission has not ended"),
+	"plan-check-deadline-exceeds-permit": entry("plan", "Trade deadline is before the permission ends"),
+	"plan-check-grant-tokens":            entry("plan", "Tokens match the permission"),
+	"plan-check-adapter-enabled":         entry("plan", "Trading route is turned on"),
+	"plan-check-rate-limit":              entry("plan", "Under the trade pace limit"),
+	"plan-check-token-allowed":           entry("plan", "Token is allowed in your vault"),
+	"plan-check-token-oracle-checked":    entry("plan", "Price check is on for the token"),
+	"plan-check-token-spread":            entry("plan", "Spread is within the Farmhand limit"),
+	"plan-check-token-feed":              entry("plan", "Price feed matches your vault"),
+	"plan-check-size":                    entry("plan", "Trade fits your limits"),
+	"plan-check-route-allowed":           entry("plan", "Route is approved"),
+	"plan-check-oracle-floor":            entry("plan", "Price check minimum is set"),
+	"plan-check-gas-price":               entry("plan", "Network fee is known"),
 }

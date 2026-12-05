@@ -426,7 +426,7 @@ function ActivityRow({
         item.planKind === "byo"
           ? "Connected your own agent · Not run by Frog Farm"
           : unverified
-            ? "Hosted plan created on-chain"
+            ? "Farmhand plan created on-chain"
             : `Started ${displayName} plan`;
 
       return (
@@ -435,7 +435,7 @@ function ActivityRow({
             <div className="vault-feed-badges">
               <Status label={badgeLabel} kind={badgeKind} />
               <span className="badge">
-                On-chain · {item.grants.length} {item.grants.length === 1 ? "permit" : "permits"}
+                On-chain · {item.grants.length} {item.grants.length === 1 ? "permission" : "permissions"}
               </span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
@@ -638,14 +638,14 @@ export function VaultActivityFeed({
           <h2>
             <Icon name="activity" />{" "}
             {permit !== undefined
-              ? `Activity for permit #${permit.toString()}`
+              ? `Activity for permission #${permit.toString()}`
               : compact
                 ? "Recent activity"
                 : "Vault activity"}
           </h2>
           {!compact && (
             <p className="small muted">
-              On-chain deposits, withdrawals, trades, plan changes, and coalesced signed checks.
+              On-chain deposits, withdrawals, trades, plan changes, and signed reports.
             </p>
           )}
         </div>
@@ -709,10 +709,10 @@ export function VaultActivityFeed({
             eyebrow="No activity yet"
             title={
               permit !== undefined
-                ? `No activity recorded for permit #${permit.toString()} yet.`
+                ? `No activity recorded for permission #${permit.toString()} yet.`
                 : "No vault activity recorded yet."
             }
-            description="Deposits, withdrawals, plan changes, trades, and signed checks will appear here as they happen."
+            description="Deposits, withdrawals, plan changes, trades, and signed reports will appear here as they happen."
           />
         )}
 

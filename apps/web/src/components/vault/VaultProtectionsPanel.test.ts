@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
-import { baseConfig, hederaTestnetConfig } from "@/config/chains";
+import { baseConfig, baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
 import type { VaultState } from "@/lib/chainReads";
 import { DEFAULT_GUARD_CONFIG } from "@/lib/guardSettings";
 import {
@@ -171,9 +171,16 @@ describe("VaultProtectionsView", () => {
     expect(html).toContain("Standard");
     expect(html).toContain("Relaxed");
     expect(html).toContain("Custom");
-    expect(html).toContain("Never sell more than 1% below the Chainlink price.");
-    expect(html).toContain("Pair total is the sum of both sides.");
-    expect(html).toContain("Ignore prices older than 1500 minutes");
+    // One price check figure for the pair, from the same token settings the vault enforces.
+    expect(html).toContain("Price check: up to 2% below Chainlink for the pair.");
+    expect(html).toContain("adds up to 1% to the price check.");
+    expect(html).toContain("Refuse prices older than 25 hours.");
+    expect(html).toContain("This feed updates at least once a day.");
+    expect(html).toContain("Price check: up to 2% below Chainlink · 1% per token");
+    expect(html).not.toContain("up to 25%");
+    expect(html).not.toContain("Pair total");
+    expect(html).not.toContain("Vault invariants");
+    expect(html).not.toContain("Presets keep Chainlink");
     expect(html).toContain("Pause if the Base sequencer is down");
     expect(html).toContain("Max slippage");
     expect(html).toContain("Default is 0.5%, max is 5%.");
@@ -259,8 +266,8 @@ describe("VaultProtectionsView", () => {
 
     const relaxed = applyProtectionPreset(createProtectionsDraft(baseConfig, baseVault, activeGuard), "relaxed");
     const relaxedHtml = renderToStaticMarkup(createElement(VaultProtectionsView, baseViewProps({ draft: relaxed })));
-    expect(relaxedHtml).toContain("Above Farmhand limit");
-    expect(relaxedHtml).toContain("Hosted Farmhands hold above 1% spread while Chainlink is on");
+    expect(relaxedHtml).toContain("Farmhands won&#x27;t trade");
+    expect(relaxedHtml).not.toContain("Hosted Farmhands");
     expect(relaxedHtml).toContain("Hosted Farmhand limit warning");
   });
 
@@ -276,13 +283,31 @@ describe("VaultProtectionsView", () => {
       ),
     );
 
-    expect(html).toContain('data-testid="pool-safety-coming"');
-    expect(html).toContain(POOL_SAFETY_UNAVAILABLE_LINE);
-    expect(html).toContain("OracleSwapAdapter · testnet");
-    expect(html).toContain("Set Farmhand slippage limit in Hire");
+    // Hedera has no Uniswap route: the tab names the demo swap venue and never implies a Uniswap plan.
+    expect(html).toContain('data-testid="swap-venue"');
+    expect(html).toContain("Demo swap at the Chainlink price");
+    // The Custom card matches the per-token field range: 5% per token, 10% for the pair. Never 25%.
+    expect(html).toContain("Price check: up to 10% below Chainlink · 5% per token");
+    expect(html).toContain("0% to 5% for this token.");
+    expect(html).not.toContain("up to 25%");
+    expect(html).not.toContain('data-testid="pool-safety-coming"');
+    expect(html).not.toContain("Max slippage · Uniswap");
+    expect(html).not.toContain("Plain adapter");
     expect(html).not.toContain("Pause if the Base sequencer is down");
     expect(html).not.toContain("Check pool live price against recent average");
     expect(html).not.toContain("Max slippage quick choices");
+  });
+
+  it("says pool safety checks are not deployed yet on a Uniswap chain without the guarded adapter", () => {
+    const html = renderToStaticMarkup(
+      createElement(VaultProtectionsView, baseViewProps({ config: baseSepoliaConfig, guardProbe: comingGuard })),
+    );
+    expect(html).toContain('data-testid="pool-safety-coming"');
+    expect(html).toContain("Pool safety checks: not deployed yet.");
+    expect(html).not.toContain('data-testid="swap-venue"');
+    expect(html).not.toContain("Coming");
+    expect(html).toContain("Always on");
+    expect(html).toContain("5 vault rules");
   });
 
   it("renders TakeProfitBar as Not priced and names the token when valuation is not-priced", () => {

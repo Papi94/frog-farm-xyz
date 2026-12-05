@@ -559,9 +559,6 @@ export function EndStateCard({ summary, state, allowedActions, onAction, actionH
           </div>
         )}
 
-        {summary.testnet && (
-          <p className="small muted">Testnet values use Chainlink test feeds and have no real dollar value.</p>
-        )}
       </div>
     </article>
   );

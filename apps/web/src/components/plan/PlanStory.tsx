@@ -104,8 +104,8 @@ function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } 
 }
 
 function planKicker(plan: VaultPlanSummary): string {
-  if (plan.kind === "hosted" && plan.settingsStatus === "missing") return "Hosted plan · settings pending";
-  if (plan.kind === "hosted" && plan.settingsStatus === "invalid") return "Hosted plan · settings check";
+  if (plan.kind === "hosted" && plan.settingsStatus === "missing") return "Farmhand · settings pending";
+  if (plan.kind === "hosted" && plan.settingsStatus === "invalid") return "Farmhand · settings check";
   if (plan.state === "finished") return "Finished plan";
   if (plan.state === "parked") return "Parked plan";
   if (plan.kind === "byo") return "Your own agent plan";
@@ -211,6 +211,20 @@ function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: st
 }
 
 /**
+ * Counts the plan's own on-chain trades by side from its book: "2 sells so far", "1 buy so far", or
+ * "3 trades so far" when it both bought and sold. Null before the first trade.
+ */
+export function describeTradesSoFar(
+  book: { fills: number; bought: string; sold: string } | null,
+): string | undefined {
+  if (!book || book.fills <= 0) return undefined;
+  const bought = BigInt(book.bought) > 0n;
+  const sold = BigInt(book.sold) > 0n;
+  const noun = bought && !sold ? "buy" : sold && !bought ? "sell" : "trade";
+  return `${book.fills} ${noun}${book.fills === 1 ? "" : "s"} so far`;
+}
+
+/**
  * Resolves the "Right now" beat directly from plan state and budget progress without repeating
  * the header status badge, Heartbeat's liveness line, or WatchLine's watch[] triggers.
  */
@@ -231,15 +245,16 @@ function planRightNowBeat(
     return { value: "Paused at your loss stop" };
   }
   if (plan.state === "starting") {
-    return { value: "Awaiting first check" };
+    return { value: "Waiting for the first signed report" };
   }
 
   const primaryAsset = plan.assets[0];
   const buyGrant = plan.grants.find((g) => g.role === "buy");
   const spendSummary =
     buyGrant && primaryAsset
-      ? `${formatTokenAmount(BigInt(buyGrant.spentRaw), primaryAsset.stable.decimals, primaryAsset.stable.symbol)} of ${formatTokenAmount(BigInt(buyGrant.totalBudgetRaw), primaryAsset.stable.decimals, primaryAsset.stable.symbol)} budget used`
+      ? `${formatTokenAmount(BigInt(buyGrant.spentRaw), primaryAsset.stable.decimals, primaryAsset.stable.symbol)} of ${formatTokenAmount(BigInt(buyGrant.totalBudgetRaw), primaryAsset.stable.decimals, primaryAsset.stable.symbol)} buy budget used`
       : undefined;
+  const tradesSoFar = describeTradesSoFar(primaryAsset?.book ?? null);
 
   switch (plan.activity) {
     case "buying":
@@ -264,11 +279,8 @@ function planRightNowBeat(
       };
     default:
       return {
-        value: spendSummary ?? "Monitoring market rules",
-        detail:
-          spendSummary && primaryAsset?.book
-            ? `${primaryAsset.book.fills} on-chain ${primaryAsset.book.fills === 1 ? "fill" : "fills"}`
-            : undefined,
+        value: tradesSoFar ?? spendSummary ?? "Monitoring market rules",
+        detail: tradesSoFar ? spendSummary : undefined,
       };
   }
 }
@@ -364,7 +376,7 @@ export function PlanStory({
             tone={plan.state === "finished" ? "complete" : "progress"}
             label={`Day ${term.dayNow} of ${term.totalDays}`}
             rightHeader={`Ends ${term.endsLabel}`}
-            ariaLabel="Plan permit term progress"
+            ariaLabel="Plan permission term progress"
             ariaValueText={`Day ${term.dayNow} of ${term.totalDays}`}
           />
         )}

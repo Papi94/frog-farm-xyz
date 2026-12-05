@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { art } from "@/art/manifest";
-import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { Status } from "@/components/ui";
 import { shortAddress } from "@/lib/format";
@@ -290,20 +289,17 @@ export function MoneyActions({
           </p>
         )}
 
-        <WalletPreview
-          variant="strip"
-          whatThisDoes={`Every review states what changes on Vault ${shortAddress(summary.vault)} before you confirm.`}
-          targetAddress={summary.vault}
-          targetLabel="your vault"
-          estimatedFeeLabel={estimatedFeeLabel}
-          chainName={chainName}
-          cancelled={cancelled}
-        />
-
-        <p className="small muted money-actions-footnote">
-          <Icon name="shield" /> Frog Farm never advises when to withdraw, stop, or add funds. These controls show what each on-chain action changes on your vault.
-          {summary.testnet ? " Testnet values have no real dollar value." : ""}
-        </p>
+        {cancelled && (
+          <WalletPreview
+            variant="strip"
+            whatThisDoes={`Every review states what changes on Vault ${shortAddress(summary.vault)} before you confirm.`}
+            targetAddress={summary.vault}
+            targetLabel="your vault"
+            estimatedFeeLabel={estimatedFeeLabel}
+            chainName={chainName}
+            cancelled={cancelled}
+          />
+        )}
       </div>
     </section>
   );

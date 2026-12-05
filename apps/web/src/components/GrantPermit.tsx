@@ -5,6 +5,7 @@ import { formatUtc } from "@/lib/format";
 import { grantPermitProtection, protectionText, storedPermitSentence } from "@/lib/permit";
 import { grantAuthority, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
+import { formatBpsPercent, formatSecondsDuration, formatUtcDay } from "./plan/catalogAdapter";
 import { vaultHref } from "./FarmContext";
 import { BudgetMeter, ExecutionsMeter } from "./ui";
 
@@ -21,8 +22,42 @@ export function fieldHasUnprotectedPermit(state: VaultState) {
 }
 
 /** The same chain-read terms and usage appear on both a field and its vault. */
-export function GrantPermit({ grant, config, state, compact = false }: {
+/** Plain limit lines for one permission: per trade and total, then pace and end date. */
+export function permissionLimitLines(grant: GrantView, state: VaultState, config: ChainConfig): [string, string] {
+  const input = tokenMeta(state, grant.tokenIn, config);
+  const output = tokenMeta(state, grant.tokenOut, config);
+  const trades = Number(grant.maxExecutionsPerWindow) === 1 ? "trade" : "trades";
+  return [
+    `Up to ${amountText(grant.maxAmountPerTrade, input)} per trade for ${output.symbol}. Up to ${amountText(grant.totalBudget, input)} in total.`,
+    `Up to ${grant.maxExecutionsPerWindow} ${trades} every ${formatSecondsDuration(grant.windowSeconds)}. Ends ${formatUtcDay(grant.expiry.toString())}.`,
+  ];
+}
+
+/**
+ * The worst case if the agent's key is stolen, from the grant and the vault's own price check: what is left of
+ * the budget, traded at the floor. Rounded up so it never understates. Null when the price check is off or unknown.
+ */
+export function worstCaseLine(grant: GrantView, state: VaultState, config: ChainConfig): string | null {
+  const protection = grantPermitProtection(grant, state);
+  if (protection.kind !== "protected") return null;
+  const input = tokenMeta(state, grant.tokenIn, config);
+  const remaining = grant.totalBudget > grant.spent ? grant.totalBudget - grant.spent : 0n;
+  const bps = BigInt(protection.spreadBps);
+  const loss = (remaining * bps + 9_999n) / 10_000n;
+  const pct = formatBpsPercent(protection.spreadBps);
+  return `If this agent's key is stolen: at most ${amountText(remaining, input)} more can be traded, at no worse than ${pct} under Chainlink, so at most ${amountText(loss, input)} lost to bad fills, plus normal market moves. It cannot withdraw or change its limits.`;
+}
+
+/** How the fixed rate window works, so "4 per 6 hours" and a burst across two windows do not look contradictory. */
+export function rateWindowNote(grant: Pick<GrantView, "maxExecutionsPerWindow" | "windowSeconds">): string {
+  const max = Number(grant.maxExecutionsPerWindow);
+  return `${max} per ${formatSecondsDuration(grant.windowSeconds)}. A window starts at the first trade after the last window ends, so up to ${max * 2} can land close together across two windows.`;
+}
+
+export function GrantPermit({ grant, config, state, compact = false, plainLimits = false }: {
   grant: GrantView; config: ChainConfig; state: VaultState; compact?: boolean;
+  /** Shows the limits as short plain lines instead of the contract sentence, as on the vault's Permissions tab. */
+  plainLimits?: boolean;
 }) {
   const status = grantStatus(grant, state.nowSeconds);
   const authority = grantAuthority(grant);
@@ -41,6 +76,15 @@ export function GrantPermit({ grant, config, state, compact = false }: {
             <div><dt>Per-trade cap</dt><dd>{amountText(grant.maxAmountPerTrade, input)}</dd></div>
             <div><dt>Expiry UTC</dt><dd>{formatUtc(grant.expiry).replace("T", " ").replace(/Z$/, "")}</dd></div>
           </dl>
+        ) : plainLimits ? (
+          <>
+            {permissionLimitLines(grant, state, config).map((line, index) => (
+              <p key={index}>{index === 0 && retired && <strong>Retired: </strong>}{line}</p>
+            ))}
+            {!retired && worstCaseLine(grant, state, config) && (
+              <p className="small muted">{worstCaseLine(grant, state, config)}</p>
+            )}
+          </>
         ) : (
           <p>{retired && <strong>Retired contract: </strong>}{storedPermitSentence("The operator", grant, state, config)}</p>
         )}
@@ -58,7 +102,7 @@ export function GrantPermit({ grant, config, state, compact = false }: {
         </div>
       ) : (
         <div className="ws-grant-meter read-permit-meter">
-          <BudgetMeter used={authority.spent} limit={grant.totalBudget} decimals={input.decimals} symbol={input.symbol} label="Cumulative spend on this grant" />
+          <BudgetMeter used={authority.spent} limit={grant.totalBudget} decimals={input.decimals} symbol={input.symbol} label={plainLimits ? "Used" : "Cumulative spend on this grant"} />
           <ExecutionsMeter
             remaining={authority.remainingExecutions}
             max={grant.maxExecutionsPerWindow}

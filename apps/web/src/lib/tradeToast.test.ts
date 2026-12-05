@@ -161,7 +161,7 @@ describe("TradeToast formatting and explorer links", () => {
       resolveTradeToastAgentName({
         plan: { farmhand: "trench-digger", kind: "hosted", settingsStatus: "missing" },
       }),
-    ).toBe("Hosted plan");
+    ).toBe("Farmhand");
     expect(
       resolveTradeToastAgentName({
         plan: { farmhand: null, kind: "byo", settingsStatus: null },
@@ -671,7 +671,7 @@ describe("Browser Notification opt-in and on-chain verification gates", () => {
       readPermission: () => "granted",
     });
     expect(unverifiedSettingsRes).toBe("verified");
-    expect(unverifiedSettingsToasts).toEqual(["Hosted plan bought 0.0002 tWBTC for 10 tUSDC"]);
+    expect(unverifiedSettingsToasts).toEqual(["Farmhand bought 0.0002 tWBTC for 10 tUSDC"]);
     expect(unverifiedSettingsNotifs).toEqual([]);
 
     // 8. Source wiring checks: VaultScreen routes all trade toast enqueues through handleVaultHeartbeatExecution,

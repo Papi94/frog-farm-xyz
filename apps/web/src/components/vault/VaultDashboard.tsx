@@ -310,6 +310,18 @@ export function VaultMoneyHeader({
           depositHref={actionsDisabledByOrigin ? undefined : depositHref}
           withdrawHref={actionsDisabledByOrigin ? undefined : withdrawHref}
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
+          feeds={config.tokens.flatMap((token) =>
+            token.feed
+              ? [
+                  {
+                    token: token.address,
+                    address: token.feed.address,
+                    description: token.feed.description,
+                    heartbeatSeconds: token.feed.heartbeatSeconds,
+                  },
+                ]
+              : [],
+          )}
           originBadge={originBadge}
           latestReport={latestReport}
           latestReportGrantId={latestReportGrantId}
@@ -807,9 +819,9 @@ export function VaultOverviewContent({
             <Notice kind="info">
               <div className="vault-dash-notice-row">
                 <p>
-                  <strong>Live signed checks are not available yet.</strong>{" "}
+                  <strong>Signed reports are not available yet.</strong>{" "}
                   {heartbeat.unavailableMessage ??
-                    "Signed check proofs will appear here once the heartbeat endpoint is live."}
+                    "Signed reports will appear here once the agent sends its first one."}
                 </p>
                 {heartbeat.status !== "not-configured" && heartbeat.onRetry && (
                   <button

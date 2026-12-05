@@ -192,7 +192,7 @@ describe("U4 audit leftovers", () => {
     expect(grouped[1].items).toHaveLength(2);
     expect(grouped[1].summary.title).toBe("You stopped 2 permissions");
     expect(grouped[2].items).toHaveLength(4);
-    expect(grouped[2].summary.title).toBe("You set permissions · 1 permission");
+    expect(grouped[2].summary.title).toBe("You signed 1 permission");
     expect(grouped[2].summary.summary).toContain("tUSDC to tWBTC");
     expect(grouped[3].items).toHaveLength(1);
   });

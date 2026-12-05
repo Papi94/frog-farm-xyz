@@ -721,7 +721,6 @@ export function ValueChart({
         <footer className="money-chart-foot">
           <span className="small muted">
             Net deposited steps up on deposits and down on withdrawals.
-            {testnet ? " Testnet values use Chainlink test feeds and have no real dollar value." : ""}
           </span>
         </footer>
       </div>
