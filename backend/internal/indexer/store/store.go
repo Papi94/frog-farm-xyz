@@ -63,6 +63,7 @@ type record struct {
 	Proposal      *ProposalRecord      `json:"proposal,omitempty"`
 	Gas           *GasBatch            `json:"gas,omitempty"`
 	AdapterCode   *AdapterCodeBatch    `json:"adapterCode,omitempty"`
+	AdapterChange *AdapterChange       `json:"adapterChange,omitempty"`
 }
 
 const (
@@ -76,6 +77,7 @@ const (
 	recProposal      = "proposal"
 	recGas           = "gas"
 	recAdapterCode   = "adapterCode"
+	recAdapterChange = "adapterChange"
 )
 
 // ErrDuplicate is returned by CommitAuthorization and CommitReport for an identical resubmission of a stored record.
@@ -293,6 +295,8 @@ func (s *Store) applyRecord(rec record, first bool, n int64) error {
 		return s.st.applyGasRecord(rec.Gas)
 	case recAdapterCode:
 		return s.st.applyAdapterCodeRecord(rec.AdapterCode)
+	case recAdapterChange:
+		return s.st.applyAdapterChangeRecord(rec.AdapterChange)
 	default:
 		return errors.New("unknown record type")
 	}

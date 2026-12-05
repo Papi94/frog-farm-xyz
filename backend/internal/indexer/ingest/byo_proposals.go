@@ -181,7 +181,10 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome
 		return retry(CodeUnavailable, unavailableRetry)
 	}
 	if adapterCode != nil {
-		b.core.st.ObserveAdapterCode(v.Parsed.Adapter.Adapter, *adapterCode, receivedAt)
+		// The read matched the proposal's codehash, but it can still differ from an enabled baseline on another vault.
+		if _, err := b.core.st.ObserveAdapterCode(v.Parsed.Adapter.Adapter, *adapterCode, receivedAt); err != nil {
+			b.logger.Error("store commit failed for an adapter read")
+		}
 	}
 	return accepted(CodeAccepted)
 }

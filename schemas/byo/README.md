@@ -78,7 +78,7 @@ Verifiers return the first failing check's code. The vectors pin these codes.
 1. Strict JSON → `malformed`.
 2. `schemaVersion` (`malformed`); `chainId` → `chain-mismatch`.
 3. Field formats and signature format → `malformed`; non-zero addresses → `malformed`.
-4. `kind` is `permit.grant`, `permit.change`, `permit.revoke`, or `adapter.enable` → `unknown-kind`.
+4. `kind` is `permit.grant`, `permit.change`, `permit.revoke`, or `adapter.enable` → `unknown-kind`. An `adapter.enable` whose `proposer` is not the `operator` → `reporter-not-authorized`.
 5. `playbookHash` is zero → `nonzero-playbook`.
 6. `nonce >= 1` → `malformed`.
 7. `issuedAt < expiresAt <= issuedAt + 72 h` → `bad-expiry`.
@@ -118,7 +118,8 @@ The browser rebuilds the preimage by prepending each id or address to the raw `e
 
 An agent that built its own `ISwapAdapter` asks the owner to enable it with an `adapter.enable` proposal (BYO scope 7). The envelope, signer rules, nonces, quotas, and expiry are those of every proposal. The payload is evidence, never trust:
 
-- `codehash` is keccak256 of the adapter's runtime code, which `frogfarm-agent propose adapter` reads from the chain itself. The indexer reads the code again at ingest and refuses `adapter-no-code` or `adapter-codehash-mismatch`. Afterwards it re-reads the code every few minutes: a difference shows as `adapterWatch.status` `adapter-changed` on the proposal, and on `GET /v1/vaults/{v}/adapters` for adapters the vault has enabled.
-- Payload rules beyond the schema (`payload-invalid`): `chainId` and `vault` equal the request's; `adapter` is not the vault and not a pair token; pair tokens are not the vault; addresses are lowercase or EIP-55; `sourceUrl` is an https URL with a host and no credentials; `purpose` has no control, bidirectional-override, or angle-bracket characters.
+- `codehash` is keccak256 of the adapter's runtime code, which `frogfarm-agent propose adapter` reads from the chain itself. The indexer reads the code again at ingest and refuses `adapter-no-code` or `adapter-codehash-mismatch`. Afterwards it re-reads the code every few minutes. The first difference latches `adapter-changed`, on the proposal's `adapterWatch` and on `GET /v1/vaults/{v}/adapters` for adapters the vault has enabled. The flag stays set if the code changes back.
+- **Operator only.** A reporter speaks only for the grant it is authorized on, and `adapter.enable` is a vault-level request that names no grant. So only the operator may sign it; any other proposer is `reporter-not-authorized` (step 4), even with a valid authorization.
+- Payload rules beyond the schema (`payload-invalid`): `chainId` and `vault` equal the request's; `adapter` is not the vault and not a pair token; pair tokens are not the vault; addresses are lowercase or EIP-55; `sourceUrl` is an https URL with a host and no credentials; `purpose` is one plain-text line: no control characters (Unicode Cc), no format characters (Cf, which include every bidirectional mark, embedding, override and isolate such as U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069, zero-width characters and the BOM), no line or paragraph separators (U+2028, U+2029) and no angle brackets. The schema's pattern lists the Basic Multilingual Plane's Cf characters; verifiers reject all of them.
 - The browser re-runs every check itself (code and codehash, verified source, no proxy, no DELEGATECALL, CALLCODE, or SELFDESTRUCT, no owner or upgrade functions, the exact `swap` selector, and a simulated swap where the chain allows it) and builds `setAdapter(adapter, true)` only when they pass. A grant that uses the adapter is a separate `permit.grant` proposal.
 - Executed: the first indexed `AdapterSet(adapter, true)` on the vault after `basedOnBlock` and no later than `expiresAt`.

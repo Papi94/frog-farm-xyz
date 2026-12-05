@@ -30,18 +30,17 @@ type AdapterConfig struct {
 	Now         func() time.Time
 }
 
-// AdapterWatcher keeps the store's adapter codehash watch (store/adapters.go). For each newly enabled adapter it
-// records keccak256 of the runtime code at the enabling block, or at the latest block when the node has no state for
-// that block or returns no code there. Then it re-reads the code of every watched adapter each sync and reports the
-// hash; a difference from the recorded one is adapter-changed. It never writes to the chain.
+// AdapterWatcher keeps the store's adapter codehash watch (store/adapters.go). For each newly enabled adapter without
+// a baseline from an executed proposal it records keccak256 of the runtime code at the enabling block (empty code
+// included), or at the latest block only when the node cannot serve the enabling block. Then it re-reads the code of
+// every watched adapter each sync and reports the hash; the store latches a difference as adapter-changed and the
+// watcher logs it once. It never writes to the chain.
 type AdapterWatcher struct {
 	rpc    RawCaller
 	st     *store.Store
 	cfg    AdapterConfig
 	logger *slog.Logger
 	next   int
-	// changed remembers which adapters were last seen changed, so a change is logged once.
-	changed map[common.Address]common.Hash
 }
 
 // NewAdapterWatcher returns a watcher.
@@ -61,7 +60,7 @@ func NewAdapterWatcher(c RawCaller, st *store.Store, cfg AdapterConfig, logger *
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &AdapterWatcher{rpc: c, st: st, cfg: cfg, logger: logger, changed: map[common.Address]common.Hash{}}
+	return &AdapterWatcher{rpc: c, st: st, cfg: cfg, logger: logger}
 }
 
 // Run syncs every Poll until ctx ends.
@@ -106,8 +105,9 @@ func (w *AdapterWatcher) Sync(ctx context.Context) error {
 		}
 		code, err := w.code(ctx, t.Adapter, hexutil.EncodeUint64(t.EnabledBlock))
 		block := t.EnabledBlock
-		if err != nil || len(code) == 0 {
-			// No historical state, or no code at the enabling block: measure from the first block we can read.
+		if err != nil {
+			// No historical state: measure from the first block we can read. A successful read of no code is kept as
+			// the baseline (keccak256 of empty code), so code deployed after the enable is a change.
 			if block, err = latestBlock(); err != nil {
 				note(err)
 				continue
@@ -143,8 +143,13 @@ func (w *AdapterWatcher) Sync(ctx context.Context) error {
 			continue
 		}
 		h := crypto.Keccak256Hash(code)
-		w.st.ObserveAdapterCode(a, h, w.cfg.Now().Unix())
-		w.logChange(a, h)
+		latched, err := w.st.ObserveAdapterCode(a, h, w.cfg.Now().Unix())
+		if err != nil {
+			note(err)
+		}
+		if latched {
+			w.logger.Warn("adapter code changed since it was enabled or proposed", "adapter", a.Hex(), "codehash", h.Hex())
+		}
 	}
 	if len(watched) > 0 {
 		w.next = (w.next + n) % len(watched)
@@ -158,17 +163,4 @@ func (w *AdapterWatcher) code(ctx context.Context, a common.Address, block strin
 		return nil, err
 	}
 	return code, nil
-}
-
-// logChange warns once each time an adapter's code moves to a hash the store reports as changed.
-func (w *AdapterWatcher) logChange(a common.Address, h common.Hash) {
-	if !w.st.AdapterChanged(a, uint64(max(w.cfg.Now().Unix(), 0))) {
-		delete(w.changed, a)
-		return
-	}
-	if prev, ok := w.changed[a]; ok && prev == h {
-		return
-	}
-	w.changed[a] = h
-	w.logger.Warn("adapter code changed since it was enabled or proposed", "adapter", a.Hex(), "codehash", h.Hex())
 }

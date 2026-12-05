@@ -85,11 +85,11 @@
       }
     },
     "purpose": {
-      "description": "One plain-text line the owner reads: 'Your agent wants to add a new way to trade: <purpose>.' At most 140 characters, no control or bidirectional-override characters, no angle brackets. The UI shows it as text, never as markup.",
+      "description": "One plain-text line the owner reads: 'Your agent wants to add a new way to trade: <purpose>.' At most 140 characters. It has no control characters (Unicode Cc), no format characters (Cf, which include every bidirectional mark, embedding, override and isolate, zero-width characters and the BOM), no line or paragraph separators (U+2028, U+2029) and no angle brackets. The pattern lists the Basic Multilingual Plane's Cf characters; verifiers reject every Cf character, including those outside it. The UI shows the purpose as text, never as markup.",
       "type": "string",
       "minLength": 1,
       "maxLength": 140,
-      "pattern": "^[^\u0000-\u001f\u007f-\u009f<>\u202a-\u202e\u2066-\u2069]+$"
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb<>]+$"
     }
   },
   "if": {

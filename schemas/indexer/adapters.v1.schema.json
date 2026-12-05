@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:indexer:adapters:v1",
   "title": "Indexer read API: GET /v1/vaults/{vault}/adapters, version 1",
-  "description": "The adapters the vault has enabled (the latest AdapterSet for each is enabled = true), in the order each was first set, with the indexer's codehash watch (BYO scope 7). When an adapter is enabled, the indexer records keccak256 of its runtime code at the enabling block (or, when the node has no state for that block, at the first block it could read, codehashBlock); afterwards it re-reads the code every few minutes. status adapter-changed means the code differs from the recorded codehash, including when it is gone: the agent holds and the inbox offers setAdapter(adapter, false). The watch is advisory: the browser re-reads the code itself before it shows any adapter as safe. Codes and numbers only.",
+  "description": "The adapters the vault has enabled (the latest AdapterSet for each is enabled = true), in the order each was first set, with the indexer's codehash watch (BYO scope 7). The baseline codehash of an enable is, in order: the codehash of the adapter.enable proposal that enable executed (what the owner approved); else keccak256 of the runtime code at the enabling block, where no code gives keccak256 of empty code; else, only when the node cannot serve that block, the code at the first block it could read (codehashBlock). Afterwards the indexer re-reads the code every few minutes. The first read that differs from the baseline latches status adapter-changed, which stays set even if the code changes back and survives restarts; only disabling and re-enabling the adapter (a new baseline) clears it. The inbox then offers setAdapter(adapter, false). The watch is advisory: the browser re-reads the code itself before it shows any adapter as safe, and frogfarm-agent checks the code itself before it trades through a custom adapter. Codes and numbers only.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -98,7 +98,7 @@
           ]
         },
         "observedCodehash": {
-          "description": "keccak256 of the runtime code at the indexer's latest read, or null before it.",
+          "description": "keccak256 of the runtime code at the indexer's latest read since it started, or null before it. With a latched change it may equal codehash again.",
           "oneOf": [
             {
               "$ref": "#/$defs/bytes32"
@@ -120,7 +120,7 @@
           ]
         },
         "status": {
-          "description": "unchecked until both codehash and observedCodehash are known; then ok when they are equal and adapter-changed when they differ.",
+          "description": "unchecked until both codehash and observedCodehash are known and nothing is latched; ok while the reads match; adapter-changed once any read differed (latched, see above).",
           "enum": [
             "unchecked",
             "ok",

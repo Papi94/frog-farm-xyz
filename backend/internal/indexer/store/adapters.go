@@ -3,20 +3,24 @@ package store
 // Adapter codehash watch (agent-built adapters, BYO scope 7). The vault's adapter flags come from AdapterSet events.
 // When an adapter is enabled, the follower's adapter watcher (follow/adapters.go) reads its runtime code at the
 // enabling block and stores the codehash (an adapterCode record, so a restart never moves the baseline). It then
-// re-reads the code of every watched adapter every few minutes and reports what it saw (ObserveAdapterCode); those
-// reads are held in memory only, so after a restart an adapter is unchecked until the next read. An adapter whose
-// latest read differs from its recorded codehash is adapter-changed.
+// re-reads the code of every watched adapter every few minutes and reports what it saw (ObserveAdapterCode). The
+// latest reads are held in memory only. A read that differs from a baseline latches adapter-changed for that baseline
+// in an adapterChange record, so the flag survives a restart and stays set even if the code later changes back. Only
+// a new baseline clears it: the owner disables the adapter and enables it again.
+//
+// A baseline is, in order of preference: the codehash of the adapter.enable proposal the enabling AdapterSet executed
+// (what the owner approved, confirmed against the chain at ingest); else keccak256 of the code at the enabling block,
+// where no code gives keccak256 of empty code, so code deployed later is a change; else, only when the node cannot
+// serve that block at all, the code at the first block it can read (codehashBlock says which).
 //
 // Watched adapters are the ones a vault has enabled and the ones named by open adapter.enable proposals, whose
-// baseline is the codehash the agent signed (and the ingest confirmed against the chain).
+// baseline is the codehash the agent signed.
 
 import (
 	"errors"
 	"strconv"
 
 	"github.com/ethereum/go-ethereum/common"
-
-	"github.com/Papi94/frog-farm-xyz/backend/internal/byo"
 )
 
 // Adapter watch statuses, as proposals.v1 adapterWatch and adapters.v1 serve them.
@@ -73,6 +77,15 @@ type AdapterCodeBatch struct {
 	Items []AdapterCode `json:"items"`
 }
 
+// AdapterChange is an adapterChange record: a read of the adapter's code, keccak256 Codehash at unix time At, that
+// differed from at least one baseline. Applying it latches every enabled entry and adapter.enable proposal of the
+// adapter whose baseline differs from Codehash.
+type AdapterChange struct {
+	Adapter  common.Address `json:"adapter"`
+	Codehash common.Hash    `json:"codehash"`
+	At       int64          `json:"at"`
+}
+
 // AdapterCodeTask is an enabled adapter whose codehash is not recorded yet.
 type AdapterCodeTask struct {
 	Vault        common.Address
@@ -90,6 +103,8 @@ type adapterEntry struct {
 	enabledAt     uint64
 	codehash      *common.Hash
 	codehashBlock uint64
+	// changed is latched by the first differing read after the baseline; only a new enable clears it.
+	changed bool
 }
 
 // adapterEvent is one AdapterSet, kept for matching adapter.enable proposals.
@@ -142,6 +157,12 @@ func (v *vaultState) firstEnable(ps *proposalState) *ProposalExecution {
 	}
 	for _, ev := range v.adapters.events {
 		if ev.adapter == want.Adapter && ev.enabled && ev.block > ps.p.BasedOnBlock && ev.at <= ps.p.ExpiresAt {
+			// The owner approved this proposal's code: it is the baseline of the enable it executed, unless one is
+			// recorded already.
+			if e := v.adapters.entries[want.Adapter]; e != nil && e.enabled && e.enabledBlock == ev.block && e.codehash == nil {
+				h := want.Codehash
+				e.codehash, e.codehashBlock = &h, ev.block
+			}
 			return &ProposalExecution{TxHash: ev.tx, Block: ev.block, Time: strconv.FormatUint(ev.at, 10)}
 		}
 	}
@@ -166,6 +187,34 @@ func (st *state) applyAdapterCode(items []AdapterCode) []AdapterCode {
 		applied = append(applied, it)
 	}
 	return applied
+}
+
+// latchAdapter applies an adapterChange: every enabled entry with a baseline, and every adapter.enable proposal, of
+// the adapter whose baseline differs from the read is latched. It returns how many it latched that were not already.
+func (st *state) latchAdapter(c AdapterChange) int {
+	n := 0
+	for _, va := range st.vaultOrder {
+		v := st.vaults[va]
+		if e := v.adapters.entries[c.Adapter]; e != nil && e.enabled && e.codehash != nil && *e.codehash != c.Codehash && !e.changed {
+			e.changed = true
+			n++
+		}
+		for _, ps := range st.proposals.byVault[va] {
+			if a := ps.payload.Adapter; a != nil && a.Adapter == c.Adapter && a.Codehash != c.Codehash && !ps.adapterChanged {
+				ps.adapterChanged = true
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (st *state) applyAdapterChangeRecord(c *AdapterChange) error {
+	if c == nil || c.Adapter == (common.Address{}) {
+		return errors.New("empty adapterChange record")
+	}
+	st.latchAdapter(*c)
+	return nil
 }
 
 func (st *state) applyAdapterCodeRecord(b *AdapterCodeBatch) error {
@@ -256,22 +305,47 @@ func (s *Store) WatchedAdapters(now uint64) []common.Address {
 	return out
 }
 
-// ObserveAdapterCode records, in memory, keccak256 of adapter's runtime code read at unix time at. An older read
-// never replaces a newer one.
-func (s *Store) ObserveAdapterCode(adapter common.Address, codehash common.Hash, at int64) {
+// ObserveAdapterCode records keccak256 of adapter's runtime code read at unix time at. The read itself is held in
+// memory, and an older read never replaces a newer one. A read that differs from a baseline not latched yet is also
+// written as an adapterChange record and latches it; ObserveAdapterCode then reports true.
+func (s *Store) ObserveAdapterCode(adapter common.Address, codehash common.Hash, at int64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.st.adapterReads == nil {
 		s.st.adapterReads = map[common.Address]adapterRead{}
 	}
-	if prev, ok := s.st.adapterReads[adapter]; ok && prev.at > at {
-		return
+	if prev, ok := s.st.adapterReads[adapter]; !ok || prev.at <= at {
+		s.st.adapterReads[adapter] = adapterRead{codehash: codehash, at: at}
 	}
-	s.st.adapterReads[adapter] = adapterRead{codehash: codehash, at: at}
+	if !s.st.wouldLatch(adapter, codehash) {
+		return false, nil
+	}
+	c := AdapterChange{Adapter: adapter, Codehash: codehash, At: at}
+	if err := s.appendLocked(record{Type: recAdapterChange, AdapterChange: &c}); err != nil {
+		return false, err
+	}
+	return s.st.latchAdapter(c) > 0, nil
 }
 
-// watch fills the observed half of a watch on adapter against baseline (nil when not recorded yet).
-func (st *state) watch(adapter common.Address, baseline *common.Hash) (observed *common.Hash, checkedAt *string, status string) {
+// wouldLatch reports whether a read of codehash would latch any baseline of adapter.
+func (st *state) wouldLatch(adapter common.Address, codehash common.Hash) bool {
+	for _, va := range st.vaultOrder {
+		v := st.vaults[va]
+		if e := v.adapters.entries[adapter]; e != nil && e.enabled && e.codehash != nil && *e.codehash != codehash && !e.changed {
+			return true
+		}
+		for _, ps := range st.proposals.byVault[va] {
+			if a := ps.payload.Adapter; a != nil && a.Adapter == adapter && a.Codehash != codehash && !ps.adapterChanged {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// watch fills the observed half of a watch on adapter against baseline (nil when not recorded yet). latched is the
+// baseline's adapter-changed latch, which wins over the latest read.
+func (st *state) watch(adapter common.Address, baseline *common.Hash, latched bool) (observed *common.Hash, checkedAt *string, status string) {
 	status = AdapterUnchecked
 	r, ok := st.adapterReads[adapter]
 	if ok {
@@ -279,7 +353,10 @@ func (st *state) watch(adapter common.Address, baseline *common.Hash) (observed 
 		at := strconv.FormatInt(r.at, 10)
 		observed, checkedAt = &h, &at
 	}
-	if baseline != nil && observed != nil {
+	switch {
+	case latched:
+		status = AdapterChanged
+	case baseline != nil && observed != nil:
 		status = AdapterOK
 		if *baseline != *observed {
 			status = AdapterChanged
@@ -289,14 +366,14 @@ func (st *state) watch(adapter common.Address, baseline *common.Hash) (observed 
 }
 
 // adapterWatch is the proposal's watch, or nil when it is not adapter.enable.
-func (st *state) adapterWatch(p byo.Payload) *AdapterWatch {
-	a := p.Adapter
+func (st *state) adapterWatch(ps *proposalState) *AdapterWatch {
+	a := ps.payload.Adapter
 	if a == nil {
 		return nil
 	}
 	h := a.Codehash
 	w := &AdapterWatch{Adapter: lowerAddr(a.Adapter), Codehash: &h}
-	w.ObservedCodehash, w.CheckedAt, w.Status = st.watch(a.Adapter, &h)
+	w.ObservedCodehash, w.CheckedAt, w.Status = st.watch(a.Adapter, &h, ps.adapterChanged)
 	return w
 }
 
@@ -322,33 +399,10 @@ func (s *Store) Adapters(vault common.Address) (AdaptersPage, bool) {
 			h, b := *e.codehash, e.codehashBlock
 			item.Codehash, item.CodehashBlock = &h, &b
 		}
-		item.ObservedCodehash, item.CheckedAt, item.Status = s.st.watch(a, item.Codehash)
+		item.ObservedCodehash, item.CheckedAt, item.Status = s.st.watch(a, item.Codehash, e.changed)
 		page.Items = append(page.Items, item)
 	}
 	return page, true
-}
-
-// AdapterChanged reports whether adapter's latest read differs from the codehash recorded for any vault that has it
-// enabled, or from the codehash of any adapter.enable proposal open at now that names it.
-func (s *Store) AdapterChanged(adapter common.Address, now uint64) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, va := range s.st.vaultOrder {
-		v := s.st.vaults[va]
-		if e := v.adapters.entries[adapter]; e != nil && e.enabled {
-			if _, _, st := s.st.watch(adapter, e.codehash); st == AdapterChanged {
-				return true
-			}
-		}
-		for _, ps := range s.st.proposals.byVault[va] {
-			if a := ps.payload.Adapter; a != nil && a.Adapter == adapter && ps.open(now) {
-				if _, _, st := s.st.watch(adapter, &a.Codehash); st == AdapterChanged {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // IsVaultToken reports whether token has a TokenSet on vault.

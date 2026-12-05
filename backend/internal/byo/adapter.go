@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -196,8 +197,11 @@ func checkSourceURL(s string) error {
 	return nil
 }
 
-// checkPurpose requires 1 to MaxAdapterPurposeChars characters of plain text: valid UTF-8 with no control characters
-// (C0, DEL, C1), no bidirectional overrides or isolates, and no angle brackets.
+// checkPurpose requires 1 to MaxAdapterPurposeChars characters of plain text on one line: valid UTF-8 with no
+// control characters (Unicode Cc), no format characters (Cf: every bidirectional mark, embedding, override and
+// isolate such as U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069, zero-width characters, the BOM), no
+// line or paragraph separators (Zl, Zp: U+2028, U+2029), and no angle brackets. The schema's pattern lists the Basic
+// Multilingual Plane's Cf characters; this check rejects every one.
 func checkPurpose(s string) error {
 	n := utf8.RuneCountInString(s)
 	if !utf8.ValidString(s) || n == 0 {
@@ -207,8 +211,7 @@ func checkPurpose(s string) error {
 		return reject(CodePayloadInvalid, "adapter.enable purpose exceeds %d characters", MaxAdapterPurposeChars)
 	}
 	for _, r := range s {
-		switch {
-		case r < 0x20, r >= 0x7f && r <= 0x9f, r == '<', r == '>', r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		if r == '<' || r == '>' || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return reject(CodePayloadInvalid, "adapter.enable purpose must be plain text")
 		}
 	}

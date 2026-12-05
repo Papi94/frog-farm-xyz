@@ -123,6 +123,8 @@ type proposalState struct {
 	id           common.Hash
 	executed     *ProposalExecution
 	supersededBy *common.Hash
+	// adapterChanged latches a read of an adapter.enable proposal's adapter that differed from its codehash.
+	adapterChanged bool
 }
 
 func (ps *proposalState) open(now uint64) bool {
@@ -474,7 +476,7 @@ func (s *Store) Proposals(vault common.Address, pendingOnly bool, now uint64, cu
 			break
 		}
 		item := ps.view(now)
-		item.AdapterWatch = s.st.adapterWatch(ps.payload)
+		item.AdapterWatch = s.st.adapterWatch(ps)
 		page.Items = append(page.Items, item)
 	}
 	return page, true, nil

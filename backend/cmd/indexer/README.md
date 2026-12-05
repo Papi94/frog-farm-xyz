@@ -154,7 +154,7 @@ The store is a single append-only file, `<dataDir>/indexer.log`. Each line is `<
 - **report**: the message, signature, and payload base64 exactly as received, with the covering authorization and `receivedAt`;
 - **money records** (token metadata, Chainlink rounds, transfer backfills; see `store/money.go`);
 - **gas**: a batch of fetched transaction fees (see "Gas per trade"). An older indexer binary cannot read a log that holds gas records; see "Deployment" for the upgrade backup and rollback.
-- **adapterCode**: the codehash recorded for an adapter enable (see "Adapter codehash watch"). An older indexer binary cannot read a log that holds one.
+- **adapterCode** and **adapterChange**: the codehash recorded for an adapter enable, and a read that latched `adapter-changed` (see "Adapter codehash watch"). An older indexer binary cannot read a log that holds either.
 
 Settings records are derived on apply and on replay from the stored settings transactions and the vault state as of each transaction. Data directories written before settings indexing replay unchanged, but they hold no settings for the blocks they had already processed; start a new data directory to index those. An older indexer binary cannot read a log that holds settings transactions.
 
@@ -178,10 +178,15 @@ Fees are in the native coin's 18-decimal units. Unknown is never 0: a transactio
 
 Agent-built adapters (BYO scope 7) can change behaviour if their code changes, for example through a `SELFDESTRUCT` and redeploy at the same address. The adapter watcher (`follow.AdapterWatcher`) flags that as `adapter-changed`:
 
-- The store keeps each vault's adapter flags from `AdapterSet`. When an adapter is enabled (after being disabled or never set), the watcher records keccak256 of its runtime code at the enabling block in an `adapterCode` record, so a restart never moves the baseline. When the node has no state for that block, or returns no code there, it records the code at the latest block instead and says so in `codehashBlock`. A repeated enable keeps the baseline; disabling drops it, and enabling again records a new one.
+- The store keeps each vault's adapter flags from `AdapterSet`. When an adapter is enabled (after being disabled or never set), its baseline codehash is, in order of preference:
+  - the codehash of the `adapter.enable` proposal that this `AdapterSet` executed: the code the owner approved, which the ingest checked against the chain;
+  - else keccak256 of its runtime code at the enabling block, read by the watcher and kept in an `adapterCode` record so a restart never moves it. A successful read of no code records keccak256 of empty code, so code deployed after the enable is a change and never becomes the baseline;
+  - else, only when the node cannot serve the enabling block at all (an RPC error), the code at the latest block, which `codehashBlock` shows.
+
+  A repeated enable keeps the baseline. Disabling drops it, and enabling again sets a new one.
 - An `adapter.enable` proposal's baseline is its signed `codehash`, which the ingest checked against the chain when it accepted the proposal.
-- Every 5 minutes the watcher re-reads the code (`eth_getCode` at the latest block) of every watched adapter, each address once however many vaults use it: the adapters enabled on any vault and the adapters of open `adapter.enable` proposals. At most 100 reads per sync, round-robin. The reads are held in memory, so after a restart an adapter is `unchecked` until the next read.
-- `status` is `ok` while the latest read equals the baseline and `adapter-changed` when it differs, including when the code is gone. The indexer logs `adapter code changed since it was enabled or proposed` once per change. It never clears the flag: the owner disables the adapter (`setAdapter(adapter, false)`), or disables and re-enables it to accept the new code.
+- Every 5 minutes the watcher re-reads the code (`eth_getCode` at the latest block) of every watched adapter, each address once however many vaults use it: the adapters enabled on any vault and the adapters of open `adapter.enable` proposals. At most 100 reads per sync, round-robin. The latest reads are held in memory.
+- **The flag latches.** The first read that differs from a baseline is written as an `adapterChange` record and sets `adapter-changed` for that baseline. The flag stays set if the code changes back (A → B → A), and survives restarts. The indexer logs `adapter code changed since it was enabled or proposed` once. Only a new baseline clears it: the owner disables the adapter (`setAdapter(adapter, false)`) and, to accept the new code, enables it again. A proposal's flag never clears.
 - `adapter.enable` proposals are `executed` by the first indexed `AdapterSet(adapter, true)` on the vault after `basedOnBlock` and no later than `expiresAt`.
 
 The watch is advisory, like every indexer status: the browser re-reads the code itself before it shows any adapter as safe.

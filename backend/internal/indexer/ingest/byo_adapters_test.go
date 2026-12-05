@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func (e *byoEnv) rawAdapterProposal(nonce uint64, payload []byte) []byte {
 	}, payload, devKey(e.t, byoOperator))
 }
 
-// TestBYOAdapterProposalAccepted: the operator and its reporter can propose an adapter with deployed code; the
+// TestBYOAdapterProposalAccepted: the operator, never its reporter, can propose an adapter with deployed code; the
 // stored proposal serves its codehash watch as ok from the ingest's own read; it counts toward the quotas like any
 // proposal.
 func TestBYOAdapterProposalAccepted(t *testing.T) {
@@ -71,9 +72,25 @@ func TestBYOAdapterProposalAccepted(t *testing.T) {
 		t.Fatalf("a duplicate read the code again")
 	}
 
+	// A reporter speaks only for its own grant: even with the operator's current authorization it cannot ask for a
+	// vault-level adapter, and the refusal costs no code read.
 	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
-	byReporter := e.proposal(byoProp{proposer: byoReporter, nonce: 2, payload: indexertest.AdapterPayload(t, spec)})
-	e.expect(ingest.PathBYOProposals, byReporter, ingest.CodeAccepted, 200)
+	// byo.SignProposal refuses to build it, so sign it by hand and attach the reporter's authorization.
+	authorized := e.signProposal(byoProp{proposer: byoReporter, nonce: 2, payload: revoke(t, 1)})
+	now := uint64(e.clock().Unix())
+	var byReporter byo.ProposalRequest
+	if err := json.Unmarshal(rawProposal(t, e.cfg.ChainID, byo.Proposal{
+		Vault: indexertest.VectorVault, Operator: devAddress(t, byoOperator), Proposer: devAddress(t, byoReporter), Nonce: 2,
+		IssuedAt: now, ExpiresAt: now + 3600, Kind: byo.KindAdapterEnable,
+	}, indexertest.AdapterPayload(t, spec), devKey(t, byoReporter)), &byReporter); err != nil {
+		t.Fatal(err)
+	}
+	byReporter.Authorization = authorized.Authorization
+	e.expect(ingest.PathBYOProposals, mustJSON(t, byReporter), report.CodeReporterNotAuthorized, 403)
+	if code.Calls() != 1 {
+		t.Fatalf("the reporter's request read the code")
+	}
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 2, payload: indexertest.AdapterPayload(t, spec)}), ingest.CodeAccepted, 200)
 
 	page, _, err := e.st.Proposals(indexertest.VectorVault, false, uint64(e.clock().Unix()), "", 50)
 	if err != nil || len(page.Items) != 2 {
@@ -86,8 +103,7 @@ func TestBYOAdapterProposalAccepted(t *testing.T) {
 			t.Fatalf("item %+v watch %+v", it, w)
 		}
 	}
-	// Supersede is per operator and kind, whoever signed: the reporter's newer adapter.enable supersedes the
-	// operator's.
+	// The newer adapter.enable supersedes the older one.
 	if page.Items[1].Status != store.ProposalSuperseded {
 		t.Fatalf("older adapter.enable status %s, want superseded", page.Items[1].Status)
 	}

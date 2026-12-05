@@ -71,6 +71,8 @@ func TestAdapterWatcher(t *testing.T) {
 	archived := common.HexToAddress("0xada0000000000000000000000000000000000001")
 	pruned := common.HexToAddress("0xada0000000000000000000000000000000000002")
 	proposed := common.HexToAddress("0xada0000000000000000000000000000000000003")
+	// lateCode had no code at the enabling block; code deployed later must be a change, never the baseline.
+	lateCode := common.HexToAddress("0xada0000000000000000000000000000000000004")
 	t0 := uint64(1_796_400_000)
 	at := func(i uint) it.At { return it.At{Block: 1, Time: t0, Index: i} }
 	if err := st.CommitChain(store.ChainBatch{From: 1, To: 1, ToHash: it.BlockHash(1), Logs: []store.RawLog{
@@ -79,6 +81,7 @@ func TestAdapterWatcher(t *testing.T) {
 			common.HexToAddress("0x9a65000000000000000000000000000000000002"), at(1)),
 		it.AdapterSet(t, it.VectorVault, archived, true, at(2)),
 		it.AdapterSet(t, it.VectorVault, pruned, true, at(3)),
+		it.AdapterSet(t, it.VectorVault, lateCode, true, at(4)),
 	}}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +95,8 @@ func TestAdapterWatcher(t *testing.T) {
 
 	oldCode, newCode := it.AdapterRuntime, []byte{0x60, 0x01, 0x60, 0x00, 0xfd}
 	rpc := &fakeCodeRPC{head: 50,
-		code:     map[common.Address][]byte{archived: oldCode, pruned: oldCode, proposed: oldCode},
-		historic: map[common.Address][]byte{archived: oldCode}}
+		code:     map[common.Address][]byte{archived: oldCode, pruned: oldCode, proposed: oldCode, lateCode: oldCode},
+		historic: map[common.Address][]byte{archived: oldCode, lateCode: {}}}
 	var logs bytes.Buffer
 	now := time.Unix(int64(t0)+60, 0)
 	w := follow.NewAdapterWatcher(rpc, st, follow.AdapterConfig{Now: func() time.Time { return now }},
@@ -102,7 +105,7 @@ func TestAdapterWatcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, _ := st.Adapters(it.VectorVault)
-	if len(page.Items) != 2 {
+	if len(page.Items) != 3 {
 		t.Fatalf("items %+v", page.Items)
 	}
 	h := crypto.Keccak256Hash(oldCode)
@@ -112,7 +115,10 @@ func TestAdapterWatcher(t *testing.T) {
 			t.Fatalf("item %d: %+v (codehashBlock %v)", i, v, v.CodehashBlock)
 		}
 	}
-	if got := st.WatchedAdapters(uint64(now.Unix())); len(got) != 3 {
+	if v := page.Items[2]; v.Status != store.AdapterChanged || *v.Codehash != crypto.Keccak256Hash(nil) || *v.CodehashBlock != 1 {
+		t.Fatalf("empty at enable: %+v", v)
+	}
+	if got := st.WatchedAdapters(uint64(now.Unix())); len(got) != 4 {
 		t.Fatalf("watched %v", got)
 	}
 
@@ -121,8 +127,8 @@ func TestAdapterWatcher(t *testing.T) {
 	if err := w.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := rpc.calls[before:]; len(got) != 3 {
-		t.Fatalf("second sync calls %v, want 3 latest reads", got)
+	if got := rpc.calls[before:]; len(got) != 4 {
+		t.Fatalf("second sync calls %v, want 4 latest reads", got)
 	}
 
 	rpc.set(archived, newCode)
@@ -140,8 +146,16 @@ func TestAdapterWatcher(t *testing.T) {
 	if aw := props.Items[0].AdapterWatch; aw.Status != store.AdapterChanged || *aw.ObservedCodehash != crypto.Keccak256Hash(nil) {
 		t.Fatalf("proposal watch %+v", aw)
 	}
-	if n := bytes.Count(logs.Bytes(), []byte("adapter code changed")); n != 2 {
-		t.Fatalf("logged %d changes, want 2 (once per adapter):\n%s", n, logs.String())
+	if n := bytes.Count(logs.Bytes(), []byte("adapter code changed")); n != 3 {
+		t.Fatalf("logged %d changes, want 3 (once per adapter):\n%s", n, logs.String())
+	}
+	// The code changing back to the baseline does not clear the latched flag.
+	rpc.set(archived, oldCode)
+	if err := w.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if page, _ = st.Adapters(it.VectorVault); page.Items[0].Status != store.AdapterChanged || *page.Items[0].ObservedCodehash != h {
+		t.Fatalf("after reverting: %+v", page.Items[0])
 	}
 }
 
