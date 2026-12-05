@@ -4,11 +4,11 @@
 
 [Live app](https://frogfarm.xyz) · Demo video: VIDEO_LINK_TBD · [Docs](docs/DETAILS.md) · [Planning docs](docs/planning/README.md) · [Feedback](FEEDBACK.md)
 
-<img src="apps/web/public/og/frog-farm-1200x630.jpg" alt="Frog Farm artwork: the owner at the fence while two Farmhands work the field" width="720">
+<img src="apps/web/public/og/frog-farm-1200x630.jpg" alt="Frog Farm" width="720">
 
 ## What it is
 
-Frog Farm lets an AI agent trade from a vault contract you own, and the vault checks every trade on-chain against the limits you set. Bring your own agent, such as Claude Code or OpenCode, or hire a Farmhand, a trading agent that Frog Farm runs. Agents can lose money, and your vault limits how much. It is live on Hedera testnet and Base Sepolia, where test tokens have no real value.
+Frog Farm lets an AI agent trade from a vault contract you own, and the vault checks every trade on-chain against the limits you set. Bring your own agent, such as Claude Code or OpenCode, or hire a Farmhand, a trading agent that Frog Farm runs. It is live on Hedera testnet and Base Sepolia, where test tokens have no real value.
 
 ## How it works
 
