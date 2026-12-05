@@ -11,6 +11,7 @@ import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   BYO_NO_LIABILITY_PARTS,
+  BYO_NO_LIABILITY_SUMMARY,
   BYO_WORST_CASE_LINE,
   ByoBadge,
   PAIR_FRAGMENT_SESSION_KEY,
@@ -785,7 +786,7 @@ export function PairAgentView({
                 </button>
               )}
               <Link className="game-btn game-btn-wood game-btn-sm" href="/agents/templates">
-                <Icon name="book" /> Starter templates
+                <Icon name="book" /> Set up your agent
               </Link>
             </div>
           </div>
@@ -1226,11 +1227,17 @@ export function PairAgentView({
                       </span>
                       <div className="byo-notice-stack">
                         <p>{BYO_WORST_CASE_LINE}</p>
-                        <p className="small muted">{BYO_NO_LIABILITY_PARTS.custody}</p>
-                        <p className="small muted">{BYO_NO_LIABILITY_PARTS.liability}</p>
-                        <p className="small">
-                          <strong>{BYO_NO_LIABILITY_PARTS.action}</strong>
-                        </p>
+                        <p className="small muted">{BYO_NO_LIABILITY_SUMMARY}</p>
+                        <details className="game-fine-print">
+                          <summary>Read the full notice</summary>
+                          <div className="game-fine-print-body byo-notice-stack">
+                            <p className="small muted">{BYO_NO_LIABILITY_PARTS.custody}</p>
+                            <p className="small muted">{BYO_NO_LIABILITY_PARTS.liability}</p>
+                            <p className="small">
+                              <strong>{BYO_NO_LIABILITY_PARTS.action}</strong>
+                            </p>
+                          </div>
+                        </details>
                       </div>
                     </div>
                   </section>

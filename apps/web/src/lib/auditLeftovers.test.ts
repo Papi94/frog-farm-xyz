@@ -71,7 +71,7 @@ describe("U4 audit leftovers", () => {
 
     const connectSrc = readSource("screens/ConnectScreen.tsx");
     expect(connectSrc).toContain("selectWalletConnectors");
-    expect(connectSrc).toContain("CONNECT_STEPS");
+    expect(connectSrc).toContain("ConnectStepsBar");
     expect(connectSrc).not.toContain("Injected browser wallets");
   });
 

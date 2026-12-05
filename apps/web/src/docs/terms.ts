@@ -17,7 +17,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   },
   {
     term: "Your own agent",
-    whereInApp: "Agents, Pair an agent",
+    whereInApp: "Agents, Set up",
     meaning: "An agent you run yourself, such as Claude Code or OpenCode, connected through the hosted skill and frogfarm-agent.",
   },
   {
@@ -77,7 +77,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   },
   {
     term: "Test funds",
-    whereInApp: "Top bar, Test funds",
+    whereInApp: "Wallet menu, Get test funds",
     meaning: "Testnet faucet for demo tokens, plus test gas on Hedera testnet. Never on mainnets.",
   },
   {

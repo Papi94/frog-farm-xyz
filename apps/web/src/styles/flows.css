@@ -13,8 +13,8 @@
 .hedera-mark{background:#25291e;color:#fff}
 .flow-large-icon{display:grid;place-items:center;width:58px;height:58px;background:var(--pale,#edf1df);border:1px solid var(--border,#bdc5ae);border-radius:12px;margin-bottom:20px}
 .flow-large-icon svg{width:28px;height:28px}
-.flow-connect-card{padding:32px!important}
-.flow-connect-card h2{font-size:30px;margin-bottom:12px}
+.flow-connect-card{padding:0!important}
+.flow-connect-card .ledger-form-body{padding:20px}
 .flow-owner-ticket{display:grid;gap:10px;border:1px dashed var(--border,#bdc5ae);padding:20px;background:#f5f3e7}
 .flow-owner-ticket .badge{justify-self:start}
 .flow-center{text-align:center}
@@ -120,7 +120,8 @@
 .flow-custom-card{display:flex}
 .flow-custom-art{width:100%;height:220px}
 .flow-crew-art{height:240px}
-.flow-connect-card{padding:22px!important}
+.flow-connect-card{padding:0!important}
+.flow-connect-card .ledger-form-body{padding:16px 20px}
 .flow-welcome-copy{padding:22px}
 .flow-welcome-copy h2{font-size:30px}
 .flow-stepper{gap:10px;margin-bottom:22px}

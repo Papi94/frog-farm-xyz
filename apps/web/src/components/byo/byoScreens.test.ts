@@ -94,33 +94,38 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).toContain("/art/custom-agent-farmhand.webp");
   });
 
-  it("renders ByoPanel with PlanPath, manifest networks, frogfarm-agent setup, no-liability notice, and vault-carried links", () => {
+  it("renders simplified ByoPanel with 3 steps, prefilled prompt, GitHub REPO_URL links, manual setup disclosure, and live signed status", () => {
     const vault = byoVectors.vault as Address;
     const html = renderToStaticMarkup(createElement(ByoPanel, { vault, chainId: 296 }));
     const text = stripTags(html);
 
     expect(html).toContain("/art/custom-agent-farmhand.webp");
-    expect(html).toContain('class="ff-plan-path"');
-    expect(html).toContain("ff-metric-grid--2");
+    expect(html).not.toContain("ff-metric-grid--2");
     expect(html).not.toContain("money-tile-head");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("Bring your own agent");
     expect(text).toContain("Live on Hedera testnet");
-    expect(text).toContain("SETUP · CONNECT YOUR AGENT");
-    expect(text).toContain("OpenCode");
-    expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>OpenCode<\/button>/);
-    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>Claude Code<\/button>/);
-    expect(text).toContain("Hedera testnet");
-    expect(text).toContain("Base Sepolia");
-    expect(text).toContain("Hedera mainnet");
-    expect(text).toContain("frogfarm-agent");
-    expect(text).toContain("Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets.");
-    expect(text).toContain("Use a new, dedicated, low-balance address, never your owner wallet, and start on testnet.");
-    expect(html).toContain(`/agents/pair?vault=${vault}`);
+    expect(text).toContain("Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign.");
+    expect(text).not.toContain("Live trading opens with the signed release.");
+    expect(text).toContain("STEP 1 · PASTE ONE PROMPT");
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>Claude Code<\/button>/);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>OpenCode<\/button>/);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>Other<\/button>/);
+    expect(text).toContain(
+      `Read https://frogfarm.xyz/agents/v1/0.1.0/SKILL.md and set up a Frog Farm agent for my vault ${vault} on Hedera testnet.`,
+    );
+    expect(html).toContain('href="/agents/v1/0.1.0/SKILL.md"');
+    expect(html).toContain('href="https://github.com/Papi94/frog-farm-xyz/blob/main/apps/web/public/agents/v1/0.1.0/SKILL.md"');
+    expect(html).toContain('href="https://github.com/Papi94/frog-farm-xyz/blob/main/examples/byo-agents/README.md"');
+    expect(html).toContain('href="https://github.com/Papi94/frog-farm-xyz/tree/main/examples/byo-agents/claude-code"');
+    expect(html).toContain('href="https://github.com/Papi94/frog-farm-xyz/tree/main/examples/byo-agents/opencode"');
+    // Liability notice lives once at pairing, not duplicated inside ByoPanel
+    expect(text).not.toContain("Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets.");
+    expect(html).toContain(`/agents/templates?vault=${vault}`);
     expect(html).toContain(`/inbox?vault=${vault}`);
     expect(html).toContain(`/permissions?vault=${vault}&amp;operator=custom`);
 
-    // OpenCode hint stays locked to the exact commands documented in examples/byo-agents/README.md
+    // OpenCode commands inside the Manual setup disclosure stay locked to examples/byo-agents/README.md
     const byoReadme = readFileSync(path.join(REPO_ROOT, "examples/byo-agents/README.md"), "utf8");
     const openCodeSection = byoReadme.split("## Quickstart: OpenCode")[1]?.split("## Quickstart: Claude Code")[0] ?? "";
     const startCmdMatch = openCodeSection.match(/```sh\s*\n\s*(opencode [^\n]+)\n/);
@@ -129,6 +134,28 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(headlessCmdMatch?.[1]?.trim()).toBe(OPENCODE_HEADLESS_COMMAND);
     expect(text).toContain(startCmdMatch![1].trim());
     expect(text).toContain(headlessCmdMatch![1].trim());
+  });
+
+  it("shows the signed release key fingerprint from the real manifest and prints signed in the fine print", () => {
+    expect(manifest.signatureStatus).toBe("signed");
+    const fingerprint = manifest.releaseKey.fingerprint;
+    expect(fingerprint).toMatch(/^SHA256:\S+$/);
+
+    const html = renderToStaticMarkup(createElement(ByoPanel, { chainId: 296 }));
+    const text = stripTags(html);
+
+    expect(html).toContain('data-byo-release-key="signed"');
+    expect(html).toContain(`<code class="mono break">${fingerprint}</code>`);
+    expect(text).toContain(`Release key: ${fingerprint} . Your agent will ask you to check it matches.`);
+    expect(text).toContain("Copy key");
+    expect(text).toContain(`Manifest v${manifest.releaseVersion} · signed · Testnet only`);
+    expect(text).not.toContain("practice only");
+
+    // The BYO doc states the same fingerprint the manifest pins, with the instruction to compare.
+    const byoDoc = readFileSync(path.join(REPO_ROOT, "apps/web/content/docs/bring-your-own-agent.md"), "utf8");
+    expect(byoDoc).toContain(`Release key: \`${fingerprint}\`.`);
+    expect(byoDoc).toContain("Check it matches the one here and on **Agents, Set up**, and stop if it differs.");
+    expect(byoDoc).toContain("If the release ever shows as unsigned, your agent stays in practice mode.");
   });
 
   it("matches the pinned skill's frogfarm-agent MCP and CLI commands and passes the active live chain ID into all snippets", () => {

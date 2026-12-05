@@ -86,6 +86,21 @@ var planEntries = map[string]Entry{
 	"liveness-late":                              entry("plan", "The report due at {nextCheckAt} is late.", "nextCheckAt", "time"),
 	"liveness-quiet":                             entry("plan", "No signed report since {lastCheckAt}.", "lastCheckAt", "time"),
 	"chain-no-trading":                           entry("chain", "Farmhands can't trade on this network yet. Your vault still holds your tokens."),
+	"plan-test-funds-title":                      entry("plan", "Get test funds"),
+	"plan-test-funds-testnet-honesty":            entry("plan", "Testnet · no real value"),
+	"plan-test-funds-missing-both":               entry("plan", "Your wallet has no {gas} for network fees and no {tokens} on {network}.", "gas", "symbol", "tokens", "symbol", "network", "symbol"),
+	"plan-test-funds-missing-gas":                entry("plan", "Your wallet has no {gas} for network fees on {network}.", "gas", "symbol", "network", "symbol"),
+	"plan-test-funds-missing-tokens":             entry("plan", "Your wallet has no {tokens} to deposit on {network}.", "tokens", "symbol", "network", "symbol"),
+	"plan-test-funds-checking":                   entry("plan", "Checking wallet balances on {network}.", "network", "symbol"),
+	"plan-test-funds-ready-summary":              entry("plan", "Your wallet already holds test funds on {network}. You can top up again if you need more.", "network", "symbol"),
+	"plan-test-funds-hedera-note":                entry("plan", "The testnet drip sends HBAR, tUSDC, and tWBTC to your connected address with no signature needed."),
+	"plan-test-funds-base-gas-note":              entry("plan", "Test ETH for network fees comes from a public Base Sepolia faucet. Once you have test ETH, claim tUSDC and tWBTC below."),
+	"plan-test-funds-zero-gas-blocked":           entry("plan", "Get test {gas} for network fees first. Claim stays off until your wallet has {gas}.", "gas", "symbol"),
+	"plan-test-funds-gas-checking":               entry("plan", "Checking your {gas} balance on {network} before you can claim.", "gas", "symbol", "network", "symbol"),
+	"plan-test-funds-menu-label":                 entry("plan", "Get test funds"),
+	"plan-test-funds-menu-detail":                entry("plan", "Open the testnet faucet for {network}.", "network", "symbol"),
+	"plan-test-funds-close":                      entry("plan", "Not now"),
+	"plan-test-funds-recheck":                    entry("plan", "Check balances again"),
 }
 
 // checkEntries summarize a signed report's checks before trading, so the vault page never shows a bare pass count

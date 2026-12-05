@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { encodeErrorResult, RawContractError, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { testnetFaucetAbi } from "@/abi";
-import { HeaderTestFundsLink, isAlwaysOpenRoute } from "@/components/AppShell";
+import { WalletDialogTestFundsSection, isAlwaysOpenRoute } from "@/components/AppShell";
 import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
 import {
   DripCardView,
@@ -34,7 +34,7 @@ import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from
 import { SCREENS } from "@/config/routes";
 import { BASE_SEPOLIA_GAS_FAUCET_URL, type DripPostResult, type DripRecord, type DripStatus } from "@/lib/drip";
 import { faucetAddress, type FaucetPayout, type FaucetStatus } from "@/lib/faucet";
-import { EmptyMeadowStage, homeFaucetPlacement } from "@/screens/FarmMapScreen";
+import { EmptyMeadowStage } from "@/screens/FarmMapScreen";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const WEB_DIR = path.join(REPO_ROOT, "apps/web");
@@ -52,6 +52,7 @@ const TX_USDC = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 const TX_WBTC = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" as Hex;
 const DAY = 86_400n;
 const noop = () => {};
+const ONE_GAS = 10n ** 15n;
 
 const [tUSDC, tWBTC] = hederaTestnetConfig.tokens;
 const HEDERA_FAUCET = faucetAddress(hederaTestnetConfig)!;
@@ -237,6 +238,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
       config: baseWithFaucet,
       account: ACCOUNT,
       onChain: true,
+      nativeBalance: ONE_GAS,
       txState: { status: "idle" },
       runTx: async (chainId, send) => {
         expect(chainId).toBe(baseWithFaucet.id);
@@ -274,6 +276,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
       config: hederaTestnetConfig,
       account: ACCOUNT,
       onChain: true,
+      nativeBalance: ONE_GAS,
       txState: { status: "unconfirmed", hash: TX_HASH, error: "timeout" },
       runTx: vi.fn(),
       getWalletConnection: () => ({ chainId: hederaTestnetConfig.id, address: ACCOUNT }),
@@ -293,6 +296,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
         config: hederaTestnetConfig,
         account: ACCOUNT,
         onChain: true,
+        nativeBalance: ONE_GAS,
         status: sampleStatus({ state: { status: "ready" } }),
         txState: { status: "unconfirmed", hash: TX_HASH, error: "timeout" },
         onClaim: noop,
@@ -322,6 +326,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
       config: hederaTestnetConfig,
       account: ACCOUNT,
       onChain: true,
+      nativeBalance: ONE_GAS,
       txState: { status: "idle" },
       runTx: async (_chainId, send) => {
         try {
@@ -1178,6 +1183,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
           config: chain,
           account: ACCOUNT,
           onChain: true,
+          nativeBalance: ONE_GAS,
           status: sampleStatus(),
           txState: { status: "idle" },
           onClaim: noop,
@@ -1208,6 +1214,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         config: baseWithFaucet,
         account: ACCOUNT,
         onChain: true,
+        nativeBalance: ONE_GAS,
         status: sampleStatus({ faucet: BASE_FAUCET, payouts: basePayouts }),
         txState: { status: "confirmed", hash: TX_HASH },
         onClaim: noop,
@@ -1226,6 +1233,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         config: hederaTestnetConfig,
         account: ACCOUNT,
         onChain: true,
+        nativeBalance: ONE_GAS,
         status: sampleStatus(),
         txState: { status: "idle" },
         onClaim: noop,
@@ -1284,174 +1292,115 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
     ).toBe(true);
   });
 
-  it("mounts at most one Home faucet card and hides it while the create-vault modal is open", () => {
-    const dripSlot = createElement(DripCardView, {
-      config: hederaTestnetConfig,
-      addressInput: "",
-      onAddressChange: noop,
-      status: sampleDripStatus({ eligible: undefined }),
-      onRequestDrip: noop,
-      variant: "inline",
-    });
-
-    // Pre-connect on Hedera testnet (drip active) mounts inline card on the empty stage; Base Sepolia (no drip) does not
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: true,
-        isScanning: false,
-        plantOpen: false,
-        account: undefined,
-        listLength: 0,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("empty-inline");
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: true,
-        isScanning: false,
-        plantOpen: false,
-        account: undefined,
-        listLength: 0,
-        config: baseSepoliaConfig,
-      }),
-    ).toBe("none");
-
-    // Connected with 0 vaults mounts inline card; opening the create-vault modal suppresses it
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: true,
-        isScanning: false,
-        plantOpen: false,
-        account: ACCOUNT,
-        listLength: 0,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("empty-inline");
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: true,
-        isScanning: false,
-        plantOpen: true,
-        account: ACCOUNT,
-        listLength: 0,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("none");
-
-    // Populated farm mounts planted card; opening the modal, scanning, or a vault-read error with 0 vaults suppresses it
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: false,
-        isScanning: false,
-        plantOpen: false,
-        account: ACCOUNT,
-        listLength: 2,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("planted-card");
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: false,
-        isScanning: false,
-        plantOpen: true,
-        account: ACCOUNT,
-        listLength: 2,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("none");
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: false,
-        isScanning: true,
-        plantOpen: false,
-        account: ACCOUNT,
-        listLength: 0,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("none");
-    expect(
-      homeFaucetPlacement({
-        isEmptyState: false,
-        isScanning: false,
-        plantOpen: false,
-        account: ACCOUNT,
-        listLength: 0,
-        config: hederaTestnetConfig,
-      }),
-    ).toBe("none");
-
-    // Render EmptyMeadowStage directly: faucet appears when plantOpen is false and disappears when plantOpen is true
-    const closedPlacement = homeFaucetPlacement({
-      isEmptyState: true,
-      isScanning: false,
-      plantOpen: false,
-      account: undefined,
-      listLength: 0,
-      config: hederaTestnetConfig,
-    });
-    const emptyClosedHtml = renderToStaticMarkup(
+  it("keeps Home free of front-door faucet cards across connected and disconnected states", () => {
+    const emptyDisconnectedHtml = renderToStaticMarkup(
       createElement(EmptyMeadowStage, {
         account: undefined,
         config: hederaTestnetConfig,
-        liveChains: [hederaTestnetConfig],
-        showFaucet: closedPlacement === "empty-inline",
-        faucetSlot: dripSlot,
+        liveChains: [hederaTestnetConfig, baseSepoliaConfig],
         onConnect: noop,
         onPlant: noop,
         onFence: noop,
         onSwitchLive: noop,
       }),
     );
-    expect(emptyClosedHtml).toContain('data-faucet-mode="drip"');
+    expect(emptyDisconnectedHtml).not.toContain('data-faucet-mode="drip"');
+    expect(emptyDisconnectedHtml).not.toContain('data-faucet-mode="contract"');
+    expect(stripTags(emptyDisconnectedHtml)).toContain("Connect wallet");
 
-    const openPlacement = homeFaucetPlacement({
-      isEmptyState: true,
-      isScanning: false,
-      plantOpen: true,
-      account: undefined,
-      listLength: 0,
-      config: hederaTestnetConfig,
-    });
-    const emptyOpenHtml = renderToStaticMarkup(
+    const emptyConnectedHtml = renderToStaticMarkup(
       createElement(EmptyMeadowStage, {
-        account: undefined,
+        account: ACCOUNT,
         config: hederaTestnetConfig,
-        liveChains: [hederaTestnetConfig],
-        showFaucet: openPlacement === "empty-inline",
-        faucetSlot: dripSlot,
+        liveChains: [hederaTestnetConfig, baseSepoliaConfig],
         onConnect: noop,
         onPlant: noop,
         onFence: noop,
         onSwitchLive: noop,
       }),
     );
-    expect(emptyOpenHtml).not.toContain('data-faucet-mode="drip"');
+    expect(emptyConnectedHtml).not.toContain('data-faucet-mode="drip"');
+    expect(emptyConnectedHtml).not.toContain('data-faucet-mode="contract"');
   });
 
-  it("renders /faucet header link only on funded testnets, renders Turnstile with data-action='drip', and enforces CSP/CSS invariants", () => {
+  it("keeps /faucet route open for direct links, puts Get test funds in the wallet menu on testnets only, and enforces zero-gas + CSP/CSS invariants", async () => {
     expect(SCREENS.some((s) => s.path === "/faucet")).toBe(true);
     expect(isAlwaysOpenRoute("/faucet")).toBe(true);
     expect(isAlwaysOpenRoute("/faucet/")).toBe(true);
     expect(TURNSTILE_DRIP_ACTION).toBe("drip");
 
-    const hederaHeaderHtml = renderToStaticMarkup(
-      createElement(HeaderTestFundsLink, { config: hederaTestnetConfig, active: true }),
+    const hederaMenuHtml = renderToStaticMarkup(
+      createElement(WalletDialogTestFundsSection, { config: hederaTestnetConfig, onOpenTestFunds: noop }),
     );
-    expect(hederaHeaderHtml).toContain('href="/faucet"');
-    expect(hederaHeaderHtml).toContain('aria-current="page"');
-    expect(stripTags(hederaHeaderHtml)).toContain("Test funds");
+    expect(hederaMenuHtml).toContain('data-wallet-menu-test-funds="available"');
+    expect(stripTags(hederaMenuHtml)).toContain("Get test funds");
+    expect(stripTags(hederaMenuHtml)).toContain("Testnet · no real value");
 
-    const baseSepoliaConfiguredHtml = renderToStaticMarkup(
-      createElement(HeaderTestFundsLink, { config: baseSepoliaConfig, active: false }),
+    const baseSepoliaMenuHtml = renderToStaticMarkup(
+      createElement(WalletDialogTestFundsSection, { config: baseSepoliaConfig, onOpenTestFunds: noop }),
     );
-    expect(baseSepoliaConfiguredHtml).toContain('href="/faucet"');
-    expect(baseSepoliaConfiguredHtml).not.toContain('aria-current="page"');
+    expect(baseSepoliaMenuHtml).toContain('data-wallet-menu-test-funds="available"');
+    expect(stripTags(baseSepoliaMenuHtml)).toContain("Get test funds");
 
     for (const hiddenChain of [{ ...baseSepoliaConfig, faucet: undefined }, baseConfig, hederaConfig]) {
       expect(
-        renderToStaticMarkup(createElement(HeaderTestFundsLink, { config: hiddenChain, active: false })),
+        renderToStaticMarkup(createElement(WalletDialogTestFundsSection, { config: hiddenChain, onOpenTestFunds: noop })),
         hiddenChain.name,
       ).toBe("");
+    }
+
+    // Zero-gas guard: the Base Sepolia contract faucet keeps Claim and the network switch off when native gas is zero
+    // or not yet known, and submitFaucetClaim fails closed before any wallet request in both cases.
+    for (const [nativeBalance, expectedState, expectedLine] of [
+      [0n, "zero-gas", "Get test ETH for network fees first. Claim stays off until your wallet has ETH."],
+      [undefined, "checking-gas", "Checking your ETH balance on Base Sepolia before you can claim."],
+    ] as const) {
+      for (const onChain of [true, false]) {
+        const html = renderToStaticMarkup(
+          createElement(FaucetCardView, {
+            config: baseSepoliaConfig,
+            account: ACCOUNT,
+            onChain,
+            nativeBalance,
+            status: sampleStatus(),
+            txState: { status: "idle" },
+            onClaim: noop,
+            onSwitchChain: noop,
+          }),
+        );
+        expect(html).toContain(`data-faucet-state="${expectedState}"`);
+        expect(html).toMatch(/<button[^>]*disabled[^>]*>.*?Claim test tokens<\/button>/);
+        expect(stripTags(html)).toContain(expectedLine);
+        // No chain-switch button: the only enabled-looking control would be "Use Base Sepolia".
+        expect(html).not.toMatch(/<button[^>]*>\s*Use Base Sepolia\s*<\/button>/);
+        expect(html.match(/<button/g)?.length).toBe(1);
+      }
+
+      const runTx = vi.fn();
+      const sendTx = vi.fn();
+      const simulateCall = vi.fn();
+      const getWalletConnection = vi.fn(() => ({ chainId: baseSepoliaConfig.id, address: ACCOUNT }));
+      const blocked = await submitFaucetClaim({
+        config: baseSepoliaConfig,
+        account: ACCOUNT,
+        onChain: true,
+        nativeBalance,
+        txState: { status: "idle" },
+        statusData: sampleStatus(),
+        runTx,
+        getWalletConnection,
+        simulateCall,
+        sendTx,
+        refetchStatus: vi.fn(),
+        resetTx: noop,
+        onCancelled: noop,
+        onError: noop,
+      });
+      expect(blocked).toBe("blocked");
+      expect(runTx).not.toHaveBeenCalled();
+      expect(getWalletConnection).not.toHaveBeenCalled();
+      expect(simulateCall).not.toHaveBeenCalled();
+      expect(sendTx).not.toHaveBeenCalled();
     }
 
     const turnstileHtml = renderToStaticMarkup(
