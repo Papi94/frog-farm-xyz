@@ -177,18 +177,28 @@ mode. The manifest comparison in section 3 checks consistency, not a signature. 
 - The binary's self-report equals the pinned hash. `vault_status` returns `result.manifest.binary.sha256`, which the
   running binary computes from its own executable. A self-report alone is not proof: a modified binary can report
   any value.
-- The user's own hash equals the pinned hash too. Ask the user to paste `shasum -a 256 <path>` for the exact path
-  their MCP config runs, in this session. Never reuse a path from memory or an earlier session. With no path or no
-  hash from the user, stay in practice.
+- A hash not taken from the binary equals the pinned hash too, for the exact path the MCP config runs. If you built
+  that binary from the pinned commit in section 3 and registered that exact absolute path yourself, both earlier in
+  this conversation, run `shasum -a 256 <that path>` yourself. Hashing the file you built and registered is not a
+  disk search. Otherwise, for example a prebuilt release or a path the user gave you, ask the user to paste
+  `shasum -a 256 <path>` for the exact path their MCP config runs, in this conversation. Never reuse a path from
+  memory or an earlier conversation. With no path or no hash from the user, stay in practice.
 
-Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call
+When every item passes, show the user one line with the hash shortened, such as
+`✓ Agent program matches the signed release, sha256 5f95…a982`. The user only has to say "go live".
+
+Then switch to live. If you registered the server yourself earlier in this conversation, update that same
+registration with `--live` in place of `--practice`. In Claude Code, run `claude mcp remove --scope project frogfarm`,
+then the `claude mcp add` command above with `--live`, and ask the user to restart with `claude --continue`.
+Otherwise ask the user to change `--practice` to `--live` in their MCP config and restart the host session. Call
 `vault_status` and confirm `practiceMode: false` before any trade; if it still says practice, stop. Call
 `authorize_reporter` again and see `submission.status: accepted` before sending any report.
 
 **Already registered.** If the host already lists the frogfarm tools, use them and do not look for the binary on
 disk. Never search the user's home directory or open, grep or parse host configuration files such as
-`~/.claude.json`, `.mcp.json`, `~/.codex/config.toml`, `~/.config/opencode/*` or `.cursor/mcp.json`. Ask the user to
-paste `frogfarm-agent version` and `shasum -a 256 <path>` if you need them.
+`~/.claude.json`, `.mcp.json`, `~/.codex/config.toml`, `~/.config/opencode/*` or `.cursor/mcp.json`. If you built
+and registered the binary yourself earlier in this conversation, you already know its path. Otherwise ask the user
+to paste `frogfarm-agent version` and `shasum -a 256 <path>` if you need them.
 
 ## 5. CLI fallback
 

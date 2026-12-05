@@ -226,14 +226,14 @@
   "skill": {
     "basePath": "/agents/v1/0.1.0",
     "files": {
-      "AGENTS.md": "c47a5d8a39eae5b65a13c89fb4b458e67ff814233350730663eddccba81d503d",
-      "SKILL.md": "bf44930608d0a3ee531ca2fc38c80d748da317eebaf41c8429c6032ee0e9fd2a",
+      "AGENTS.md": "edcd9f353bb52b7125dafa987cbaa83861bced6bb650135bc01679a937de84eb",
+      "SKILL.md": "8ae3d7df353ce052e20895b66b25ea76c5e53b584f980ad12bb2772ada1135fa",
       "assets/FrogVault.abi.json": "2aaffda58775e415667a085751b2d146a9d6b17dd9a5f8e814586bcb277968f4",
       "assets/eip712-all.json": "275e98fb3fe8308250c9bc12519acb7c5ae965c2313070a95907d37eb1cc1548",
       "assets/manifest-compare.jq": "b34c4d6a1211398784e783e38cbf7ecab9da6b0531a405570fbd252b9aff98c1",
       "assets/report-payloads.v2.schema.json": "d506f68bbdfeffaccb2d3990e31fb2cf326cf414e3f9be5e5b07b1487d5348af",
       "references/chains.md": "9650d8fa1ae6f8fb688361f79307a81fd9fe97c104662eed1f98316eeb05e35d",
-      "references/install.md": "87e7b3d38af1917ddfd366aa7354504dfda5a4f6ddc781a0d182fbcfa31da9e1",
+      "references/install.md": "a303ccf0676cecfb92a96d31014ab90940dea1c42c0a9607b8c2227dca94ddc1",
       "references/never-do.md": "9950ed6dd20cb0fb3af5d203da876c7b1e28be89827a609024452e880e3d5a67",
       "references/proposals.md": "a77e2fc5c76af9565560b034fa36529eba5e826a8571840b65d6a025461aa9d4",
       "references/reporting.md": "d0da419abb9c1124ea19221ce9953e27cf8f45ad1c7db97600fa71bcea62da19",
