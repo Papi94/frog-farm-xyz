@@ -32,7 +32,7 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
-import { HOME_LEAD, HOME_PROMISE_LINES, HOME_RISK_LINE } from "@/lib/homeCopy";
+import { HOME_LEAD, HOME_PROMISE_LINES } from "@/lib/homeCopy";
 import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
@@ -524,7 +524,6 @@ export function HomeHeroStage({
             </>
           )}
 
-          <p className="ff-hero-risk small muted">{HOME_RISK_LINE}</p>
 
           <ol className="home-beats-strip" aria-label="How to get started">
             {beats.map((beat) => (

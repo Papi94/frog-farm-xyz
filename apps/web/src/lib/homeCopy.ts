@@ -11,5 +11,3 @@ export const SHARE_DESCRIPTION =
 /** The one home sub-line: where the money is and what an agent may do. The step cards explain the rest. */
 export const HOME_LEAD = "From your own vault, inside the limits you set.";
 
-/** The risk line every landing visitor sees. */
-export const HOME_RISK_LINE = "Agents can lose money. Your vault limits how much.";
