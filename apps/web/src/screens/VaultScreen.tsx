@@ -1426,16 +1426,16 @@ function StockBarnCard({
   const hasGuardedAdapter = guardQuery.data?.status === "active";
   const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
   const allowToken = useCallback(
-    async (setting: TokenSettingInput) => {
+    async (settings: TokenSettingInput[]) => {
       if (!client) throw new Error(TOKEN_PROTECTION_REVIEW_TEXT["grant-invalidation-review-unavailable"]);
-      const review = await reviewTokenProtection(client, state.address, encodeSetTokens([setting]));
+      const review = await reviewTokenProtection(client, state.address, encodeSetTokens(settings));
       if (review.code !== "no-impact") throw new Error(TOKEN_PROTECTION_REVIEW_TEXT[review.code]);
       return writeContract(wagmiConfig, {
         chainId: config.id,
         address: state.address,
         abi: frogVaultAbi,
         functionName: "setTokens",
-        args: [[setting]],
+        args: [settings],
       });
     },
     [wagmiConfig, config.id, state.address, client],

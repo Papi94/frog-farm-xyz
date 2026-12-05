@@ -258,3 +258,22 @@ export async function agentAdapterGrantSetup(
     agentAdapter: { report, risk, routes, defaults, expiryCap },
   };
 }
+
+type Limits = AgentAdapterGrantReview["defaults"];
+const LIMIT_KEYS = ["maxAmountPerTrade", "totalBudget", "expiry", "maxExecutionsPerWindow", "windowSeconds"] as const;
+
+/** The five limits of a reviewed grant, exactly as built. The pre-sign re-check passes these so the signed grant matches. */
+export function reviewedLimits(grant: GrantFields): Limits {
+  return {
+    maxAmountPerTrade: grant.maxAmountPerTrade, totalBudget: grant.totalBudget, expiry: grant.expiry,
+    maxExecutionsPerWindow: grant.maxExecutionsPerWindow, windowSeconds: grant.windowSeconds,
+  };
+}
+
+/** The Careful defaults that differ from the agent's request, for display: only those tiles read "Tightened". */
+export function changedDefaults(defaults: Limits, requested: GrantFields): Partial<Limits> | undefined {
+  const changed = Object.fromEntries(
+    LIMIT_KEYS.filter((key) => defaults[key] !== requested[key]).map((key) => [key, defaults[key]]),
+  ) as Partial<Limits>;
+  return Object.keys(changed).length ? changed : undefined;
+}

@@ -7,7 +7,9 @@ import { frogVaultAbi } from "@/abi";
 import { baseConfig } from "@/config/chains";
 import { PROXY_SLOTS } from "../adapterChecks";
 import type { IndexedAdapter } from "../enabledAdapters";
-import { agentAdapterGrantSetup, agentExpiryCap, AGENT_ADAPTER_MAX_TERM, type AgentAdapterContext } from "./agentAdapterGrant";
+import {
+  agentAdapterGrantSetup, agentExpiryCap, AGENT_ADAPTER_MAX_TERM, changedDefaults, reviewedLimits, type AgentAdapterContext,
+} from "./agentAdapterGrant";
 import {
   ADAPTER, adapterEnable, CHAIN, client, CODEHASH, config, context, dispatcher, GRANT, now, operator, otherOperator, owner,
   permitGrantFragment, sourcify, SUPPLY_ROUTE, VAULT, WITHDRAW_ROUTE, type ClientOptions,
@@ -147,13 +149,25 @@ describe("permission request review with an agent-built adapter", () => {
     expect(result.grant?.windowSeconds).toBe(21_600);
   });
 
-  it("rebuilds the same call on the pre-sign re-check with the saved limits", async () => {
-    const first = await review(await context());
-    if (first.risk === "Blocked") throw new Error(first.code);
-    const again = await review(await context(), {}, first.agentAdapter!.defaults);
-    if (again.risk === "Blocked") throw new Error(again.code);
-    expect(again.transaction.data).toBe(first.transaction.data);
-    expect(again.grant).toEqual(first.grant);
+  it.each([
+    ["a request above Careful, so both caps drop to 25 and 100", {}, 25_000_000n, 100_000_000n],
+    ["the demo's 10 and 30 request, under Careful, so only the rate changes", { maxAmountPerTrade: "10000000", totalBudget: "30000000" }, 10_000_000n, 30_000_000n],
+  ])("signs exactly the reviewed grant on the pre-sign re-check: %s", async (_, request, cap, budget) => {
+    const fragment = await permitGrantFragment(request);
+    const ctx = async () => ({ client: client() as never, chainId: CHAIN, vault: VAULT, account: owner.address, now, agentAdapters: await context() });
+    const reviewed = await reviewProposalFragment(fragment, await ctx());
+    if (reviewed.risk === "Blocked") throw new Error(reviewed.code);
+    expect(reviewed.grant).toMatchObject({ maxAmountPerTrade: cap, totalBudget: budget, maxExecutionsPerWindow: 2, windowSeconds: 21_600 });
+    // The real changed set the inbox shows, and the full reviewed limits it re-checks with.
+    const requested = reviewed.verified.payload.kind === "permit.revoke" ? undefined : reviewed.verified.payload.grant;
+    const changed = changedDefaults(reviewed.agentAdapter!.defaults, requested!);
+    if (cap === 25_000_000n) expect(changed).toMatchObject({ maxAmountPerTrade: cap, totalBudget: budget });
+    for (const limits of [reviewedLimits(reviewed.grant!), changed]) {
+      const signed = await reviewProposalFragment(fragment, await ctx(), limits);
+      if (signed.risk === "Blocked") throw new Error(signed.code);
+      expect(signed.transaction.data).toBe(reviewed.transaction.data);
+      expect(signed.grant).toEqual(reviewed.grant);
+    }
   });
 
   it("keeps a manifest adapter on the existing path even with agent evidence present", async () => {

@@ -71,8 +71,9 @@ import {
   type GrantFields,
   type ProposalPayload,
 } from "@/lib/byo/bundle";
+import { readStoredAdapterRequests, storeVerifiedAdapterLink } from "@/lib/byo/adapterEvidenceStore";
 import { isAdapterProposalBytes, reviewAdapterProposal, type AdapterReviewResult } from "@/lib/byo/adapterProposal";
-import type { AgentAdapterContext, AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
+import { changedDefaults, reviewedLimits, type AgentAdapterContext, type AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
 import { parseIndexedAdapters } from "@/lib/enabledAdapters";
 import { useIndexerView } from "@/lib/indexer/client";
@@ -124,6 +125,8 @@ export type InboxReviewState =
       recheckNotice?: string;
       /** Set when the permission names an adapter the agent built and every gate passed. */
       agentAdapter?: AgentAdapterGrantReview;
+      /** For an agent-built adapter: the exact reviewed limits the pre-sign re-check rebuilds the grant from. */
+      signLimits?: GrantTightening;
     };
 
 export interface InboxViewProps {
@@ -978,6 +981,7 @@ export function InboxView({
  */
 const ADAPTERS_PARAMS = new URLSearchParams();
 
+
 /** Turns an adapter review into the inbox state, with a fee estimate when the owner can sign. */
 async function adapterReviewState(
   result: AdapterReviewResult,
@@ -1110,6 +1114,19 @@ export function InboxScreen() {
     ...agentAdapterRequests.map((item) => item.id),
     ...(indexedAdapters.data ?? []).map((item) => `${item.adapter}:${item.codehash ?? ""}:${item.status ?? ""}`),
   ].join(",");
+  // Evidence for one vault: the feed's requests plus any adapter request link the owner already opened here.
+  const agentAdaptersFor = useCallback(
+    (context: AgentAdapterContext, vault: Address): AgentAdapterContext => ({
+      ...context,
+      requests: [
+        ...context.requests,
+        ...readStoredAdapterRequests(typeof window === "undefined" ? undefined : window.localStorage, {
+          chainId: config.id, vault, nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
+        }),
+      ],
+    }),
+    [config.id],
+  );
   const agentAdapters = useMemo<AgentAdapterContext>(
     () => ({ requests: agentAdapterRequests.map((item) => item.request), indexed: indexedAdapters.data }),
     // The key captures every field the review reads.
@@ -1254,6 +1271,13 @@ export function InboxScreen() {
             signal: controller.signal,
           });
           if (!active || controller.signal.aborted) return;
+          // Keep the request the browser just verified, so a later permission request for this adapter has its signed
+          // routes and codehash even where no indexer feed carries it. It is re-verified again before it counts.
+          if (result.status === "review" && typeof window !== "undefined") {
+            storeVerifiedAdapterLink(window.localStorage, {
+              chainId: config.id, vault: result.verified.proposal.vault, nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
+            }, bytes);
+          }
           setReviewRecord({ key: reviewKey, state: await adapterReviewState(result, client, account, canSign, config) });
           return;
         }
@@ -1322,7 +1346,7 @@ export function InboxScreen() {
         account,
         now: nowSeconds,
         signal: controller.signal,
-        agentAdapters,
+        agentAdapters: agentAdaptersFor(agentAdapters, verified.proposal.vault),
       };
 
       const result = await reviewProposalFragment(extractedFragment, context, tighten);
@@ -1360,7 +1384,11 @@ export function InboxScreen() {
           transaction: result.transaction,
           effectiveGrant: result.grant,
           assets: result.assets ?? manifestAssets,
-          tightened: tighten ?? result.agentAdapter?.defaults,
+          tightened: tighten ?? (result.agentAdapter && result.verified.payload.kind !== "permit.revoke"
+            ? changedDefaults(result.agentAdapter.defaults, result.verified.payload.grant)
+            : undefined),
+          // An agent-built adapter's pre-sign re-check uses the exact limits reviewed here, never defaults or the request.
+          signLimits: result.agentAdapter && result.grant ? reviewedLimits(result.grant) : undefined,
           estimatedFeeLabel: fee?.label,
           nowSeconds,
           agentAdapter: result.agentAdapter,
@@ -1374,7 +1402,7 @@ export function InboxScreen() {
       active = false;
       controller.abort();
     };
-  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault, agentAdapters]);
+  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault, agentAdapters, agentAdaptersFor]);
 
   const handleFragmentSubmit = useCallback(
     (raw: string, indexedMeta?: { id: string; status: ProposalStatus }) => {
@@ -1520,8 +1548,11 @@ export function InboxScreen() {
     // Re-run full lib/byo review right before handing the reviewed transaction to MetaMask.
     const fresh = await reviewProposalFragment(
       fragment,
-      { client, chainId: config.id, vault: review.verified.proposal.vault, account, agentAdapters },
-      review.tightened,
+      {
+        client, chainId: config.id, vault: review.verified.proposal.vault, account,
+        agentAdapters: agentAdaptersFor(agentAdapters, review.verified.proposal.vault),
+      },
+      review.signLimits ?? review.tightened,
     );
     const drift = checkPreSignProposalDrift(
       {
@@ -1565,6 +1596,7 @@ export function InboxScreen() {
           effectiveGrant: drift.fresh.grant,
           assets: drift.fresh.assets ?? review.assets,
           agentAdapter: drift.fresh.agentAdapter,
+          signLimits: drift.fresh.agentAdapter && drift.fresh.grant ? reviewedLimits(drift.fresh.grant) : undefined,
           estimatedFeeLabel: refreshedFee?.label ?? review.estimatedFeeLabel,
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
@@ -1597,7 +1629,7 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter, agentAdapters]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter, agentAdapters, agentAdaptersFor]);
 
   const queryVaultRaw = params.get("vault");
   const navVault =

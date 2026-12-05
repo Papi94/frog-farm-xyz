@@ -55,9 +55,12 @@ export function isTestFundsAvailable(config: ChainConfig): boolean {
   return Boolean(config.testnet && (dripConfig(config) || faucetAddress(config)));
 }
 
-/** Configured demo tokens from deploy records for the chain (tUSDC and tWBTC on testnets). */
+/**
+ * Configured demo tokens from deploy records for the chain (tUSDC and tWBTC on testnets). Owner-only tokens, such as
+ * Aave's test reserve, are not faucet test funds and are left out.
+ */
 export function testnetTrackedTokens(config: ChainConfig): readonly TokenInfo[] {
-  return config.tokens;
+  return config.tokens.filter((token) => !token.ownerOnly);
 }
 
 /** Evaluates whether a connected wallet on a testnet has gas and at least one demo token to work with. */

@@ -37,7 +37,8 @@ const baseExtraAssets: readonly HireToken[] = [
 export const hederaHireTestTokens: readonly (HireToken & { kind: "test" })[] = [];
 
 export function getHireRegistry(config: ChainConfig): HireRegistry {
-  const fed = config.tokens.filter((token): token is HireToken => token.feed !== undefined);
+  // Owner-only tokens, such as Aave's test reserve, are never offered to Frog Farm's Farmhands.
+  const fed = config.tokens.filter((token): token is HireToken => token.feed !== undefined && !token.ownerOnly);
   const settlement = fed.find((token) => token.address.toLowerCase() === config.stockTrader?.stableToken.toLowerCase());
   const assets = [...fed.filter((token) => token !== settlement),
     ...(config.id === 8453 ? baseExtraAssets : config.id === 296 ? hederaHireTestTokens : [])];

@@ -156,7 +156,7 @@ export type DepositFormProps = {
   simulate: DepositSimulateFn;
   send: (preview: DepositPreview) => Promise<Hex>;
   requireOracle?: boolean;
-  onAllowToken?: (setting: TokenSettingInput) => Promise<Hex>;
+  onAllowToken?: (settings: TokenSettingInput[]) => Promise<Hex>;
   onWatchAsset?: (token: Pick<DepositAssetOption, "address" | "symbol" | "decimals">) => Promise<boolean>;
   onConfirmed?: () => void;
   onRefresh?: () => void;
@@ -286,7 +286,8 @@ export function DepositForm({
   const tokenDepositable = Boolean(selectedToken?.allowed);
   const allowPlan =
     selectedToken && !selectedToken.allowed && onAllowToken
-      ? buildAllowTokenCall(config, selectedToken.address)
+      ? buildAllowTokenCall(config, selectedToken.address, (address) =>
+          tokens.some((option) => option.address.toLowerCase() === address.toLowerCase() && option.allowed))
       : undefined;
   const allowPriceCheckOffPlan =
     canOfferOracleOptOut(requireOracle) && selectedToken && !selectedToken.allowed && onAllowToken
@@ -787,18 +788,20 @@ export function DepositForm({
       })()}
 
       {allowDialog && onAllowToken && (canOfferOracleOptOut(requireOracle) || !allowDialog.setting.config.oracleCheckDisabled) && (() => {
-        const decodedAllow = decodeAllowTokenCall(allowDialog.data, allowDialog.setting);
+        const companionSettings = allowDialog.companions.map((companion) => companion.setting);
+        const decodedAllow = decodeAllowTokenCall(allowDialog.data, allowDialog.setting, companionSettings);
         const allowMatches = Boolean(decodedAllow?.matchesReview);
+        const allowSymbols = [allowDialog.token.symbol, ...allowDialog.companions.map((companion) => companion.token.symbol)].join(" and ");
         const priceCheckOff = allowDialog.setting.config.oracleCheckDisabled;
         const configuredFeedDesc = allowDialog.token.feed?.description;
         return (
           <OwnerTxDialog
-            title={`Allow ${allowDialog.token.symbol} in your vault`}
-            receiptTitle={`Allow ${allowDialog.token.symbol}`}
+            title={`Allow ${allowSymbols} in your vault`}
+            receiptTitle={`Allow ${allowSymbols}`}
             artwork={art.priceGuardScale}
             reviewSummary={
               <AllowTokenReviewSummary
-                symbol={allowDialog.token.symbol}
+                symbol={allowSymbols}
                 vaultName={vaultName}
                 config={config}
                 priceCheckOff={priceCheckOff}
@@ -833,12 +836,22 @@ export function DepositForm({
               ],
               ["Max spread", decodedAllow ? (decodedAllow.config.oracleCheckDisabled ? "Not used · check off" : formatBps(decodedAllow.config.maxSpreadBps)) : "-"],
               ["Max feed age", decodedAllow ? (decodedAllow.config.oracleCheckDisabled ? "Not used · check off" : formatDuration(decodedAllow.config.maxStaleness)) : "-"],
+              ...(allowDialog.companions.length
+                ? ([[
+                    "Also allows",
+                    <span key="c" className="mono break">
+                      {(decodedAllow?.companions ?? []).map((entry, index) =>
+                        `${allowDialog.companions[index]?.token.symbol ?? "Unknown"} · ${entry.token} · price check ${entry.config.oracleCheckDisabled ? "off" : "on"} · ${formatBps(entry.config.maxSpreadBps)} · ${formatDuration(entry.config.maxStaleness)}`,
+                      ).join("; ") || "Could not decode calldata."}
+                    </span>,
+                  ]] as [string, React.ReactNode][])
+                : []),
               [
                 "Calldata check",
                 allowMatches
                   ? priceCheckOff
-                    ? `Allows exactly ${allowDialog.token.symbol} with the Chainlink price check off.`
-                    : `Allows exactly ${allowDialog.token.symbol} with the Chainlink price check above.`
+                    ? `Allows exactly ${allowSymbols} with the Chainlink price check off.`
+                    : `Allows exactly ${allowSymbols} with the Chainlink price check above.`
                   : "Mismatch: do not sign. Close and review again.",
               ],
               ["Funds transferred", "None"],
@@ -850,7 +863,7 @@ export function DepositForm({
             data={allowDialog.data}
             canSign={ownerActions}
             signReady={allowMatches}
-            send={() => onAllowToken(allowDialog.setting)}
+            send={() => onAllowToken(allowDialog.settings)}
             onClose={() => setAllowDialog(undefined)}
             onCheckAgain={() => onRefresh?.()}
             unconfirmedFallback={{ label: "Back to your vault", href: `${vaultHref("/vault", vault)}#deposit-funds` }}
