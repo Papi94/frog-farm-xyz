@@ -99,7 +99,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
               Browse examples on GitHub <Icon name="external" />
             </a>
             <Link href={readyMadeHref} className="text-link small">
-              Ready-made agents <Icon name="arrow" />
+              Farmhands <Icon name="arrow" />
             </Link>
           </div>
         </div>
