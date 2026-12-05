@@ -2,7 +2,7 @@
 slug: the-agents
 title: The Farmhands
 eyebrow: Guide 4 of 10
-summary: How Weathervane, Trench Digger, Blue Chip, the News Gate, and Bring your own agent work.
+summary: How Weathervane, Trench Digger, the News Gate, and Bring your own agent work.
 readTime: 3 min read
 art: pageAgents
 ctaLabel: Open Farmhands

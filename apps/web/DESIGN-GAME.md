@@ -17,7 +17,7 @@ Every piece of the farm world maps 1:1 to a real, on-chain contract concept. Gam
 | **Plant a Farm** | `FrogVaultFactory.createVault(owner)` | Exact factory address, owner wallet address, chain ID, and transaction confirmation receipt |
 | **The Barn (Vault Chest)** | Token balances held inside the `FrogVault` (`balanceOf`, `withdraw`, `ownerExecute`) | Exact per-token balances (grouped decimals), Chainlink USD estimates where fresh, exact recipient & raw amount on withdrawal |
 | **Seed Packets** | Whitelisted ERC-20 tokens on the vault (`TokenSet` / `setTokens`) | Token symbol, contract address, Chainlink USD feed, max spread (`100 bps` = `1.00%`), max feed age (`25 h`) |
-| **Farmhands** | Scoped operator signers running versioned strategy templates (Blue Chip on Base / Base Sepolia, Hopper on Hedera testnet, or a custom operator address). Some Farmhands are AI-driven, some are simple rule-based bots, and owners can bring their own agent. | Farmhand name, strategy template & version, exact operator `0x…` address (never baked into art) |
+| **Farmhands** | Scoped operator signers running versioned strategy templates (Weathervane and Trench Digger on Hedera testnet and Base Sepolia, or a custom operator address). Some Farmhands are AI-driven, some are simple rule-based bots, and owners can bring their own agent. | Farmhand name, strategy template & version, exact operator `0x…` address (never baked into art) |
 | **Work Contract (Wax-Sealed Scroll)** | On-chain `Grant` created via `vault.multicall([setAdapter, setTokens, grant])` | Exact plain-language permit sentence (from `permit.ts`), token pair, per-trade cap, total budget, rate limit (`4 trades / 6 h`), exact UTC expiry |
 | **Farmhand Energy / Daylight** | Rate-limit window (`maxExecutionsPerWindow`, `windowSeconds`, `executionsRemaining(grantId)`) | Exact remaining executions (`3 of 4 trades left`), exact window reset time in UTC & relative time |
 | **The Price-Guard Scarecrow** | Chainlink price floor (`PriceFloor` + L2 sequencer uptime feed + per-token `maxSpreadBps`) | Exact combined allowed spread (`2.00% below Chainlink`), active/unprotected state; disabling the oracle stays hidden under Advanced with an explicit confirmation |
@@ -64,7 +64,7 @@ Once a step completes on-chain, its wooden peg checks off automatically and the 
 
 ### Layered Detail for Every Signature (Safety Without Jargon)
 
-1. **Simple Contract Card** — Plain English sentence ("Hire Blue Chip to trade USDC ↔ NVDAc: up to 100 USDC a trade, 500 USDC total, 4 trades every 6 hours, for 30 days") with safe presets (**Careful** / **Standard** / **Busy**). Presets never unlock unsafe options or disable the Price-Guard Scarecrow.
+1. **Simple Contract Card** — Plain English sentence ("Hire Weathervane to trade tUSDC ↔ tWBTC: up to 100 tUSDC a trade, 500 tUSDC total, 4 trades every 6 hours, for 30 days") with safe presets (**Careful** / **Standard** / **Busy**). Presets never unlock unsafe options or disable the Price-Guard Scarecrow.
 2. **Adjust** — Friendly controls for per-trade cap, total budget, energy rate window, expiry, and spread.
 3. **Read the fine print** — One click away before every signature: exact decoded calls, raw route hashes, live `eth_call` simulation + oracle floor reading, and copyable calldata.
 4. **Advanced** — Adapters, routes, custom feeds, and the oracle opt-out: collapsed by default with explicit confirmation checkboxes.
@@ -77,7 +77,7 @@ Once a step completes on-chain, its wooden peg checks off automatically and the 
 | `/connect` | **The Farm Gate (Keys)** | Connect injected wallet & pick active network (also accessible directly from the HUD keyring dialog) |
 | `/deploy` | **Planting Plot** | Plant a new vault via `createVault(owner)` or verify & adopt an existing factory-created vault |
 | `/vault` | **The Barn** | Vault token seed packets, balances, deposit address, active contracts, Farmhand status, and activity |
-| `/farmhands` & `/configure` | **Farmhand Barracks** | Meet Blue Chip & Hopper, inspect strategy templates/versions, set off-chain working instructions |
+| `/farmhands` & `/configure` | **Farmhand Barracks** | Meet Weathervane & Trench Digger, inspect strategy templates/versions, set off-chain working instructions |
 | `/permissions` | **Contract Desk** | Seal a bounded work permit (Presets → Adjust → Read fine print → Sign `multicall`) |
 | `/revoke` | **Stop-Work Gate** | Revoke active grants or look up older grants by ID |
 | `/withdraw` | **Harvest Crate** | Withdraw tokens back to owner wallet; `ownerExecute` tucked under Advanced |
@@ -154,9 +154,9 @@ All artwork uses one unified style: **hand-inked `#162e20` contours, flat warm m
 3. **`price-scarecrow.webp`** — Friendly Price-Guard Scarecrow cutout (single straw hat, warm stitched smile, brass lantern, tiny perched frog) representing the Chainlink price-floor guardian.
 
 ### Existing Reusable Assets (Already in `public/art/`)
-- `farmhand-bluechip.webp` / `farmhand-bluechip-128.webp` — Blue Chip portrait & avatar
+- `frog-farm-logo-128.webp` — Header logo avatar
 - `farmhand-hash.webp` / `farmhand-hash-128.webp` — Hopper portrait & avatar
-- `blue-chip-at-work.webp` / `hash-at-work.webp` — Active Farmhand plot sprites
+- `hash-at-work.webp` — Active Farmhand plot sprite
 - `resting-farmhand.webp` — Rate-limited resting Farmhand sprite
 - `seed-satchel.webp` — Unassigned plot / planting satchel & trowel
 - `permission-gate.webp` — Paused / revoked wooden gate
@@ -184,7 +184,7 @@ All artwork uses one unified style: **hand-inked `#162e20` contours, flat warm m
 | **Create vault** | Plant a farm | Creates your own personal FrogVault smart contract on-chain. |
 | **Deposit** *(Deposit funds)* | Stock the barn | Transfer tokens into your vault contract; only your wallet can withdraw. |
 | **Withdraw** *(Withdraw funds)* | Harvest to wallet | Move tokens out of your vault back to your wallet. Owner-only. |
-| **Farmhands** *(Trading agents)* | The Crew (Hopper, Blue Chip, custom) | Automated trading agents that trade inside your vault’s on-chain limits. |
+| **Farmhands** *(Trading agents)* | The Crew (Weathervane, Trench Digger, custom) | Automated trading agents that trade inside your vault’s on-chain limits. |
 | **Permissions** *(Trading limits)* | Work permits / Contract desk | Per-trade caps, total budgets, rate limits (4 trades / 6 h), and expiry enforced on-chain. |
 | **Revoke** *(Revoke permissions)* | Stop-Work Gate / Fire Farmhand | Permanently revokes a permission on-chain; stops future trades immediately. Cannot be undone; you can hire again later. |
 | **Activity** *(Trade history)* | Farm Ledger | Verified on-chain trades, deposits, withdrawals, permission changes, and owner calls. |

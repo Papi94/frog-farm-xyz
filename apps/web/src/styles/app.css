@@ -136,7 +136,7 @@
 
 /* Owner layout feedback (2026-12-04): landing page and shell, checked at 1440×900 and 1512×982. */
 
-/* Logo avatar: show Blue Chip's whole hat instead of zooming into his face. */
+/* Logo avatar: show the whole hat instead of zooming into the face. */
 .brand-mark { display: grid; place-items: center; padding: 2px; }
 .brand-mark img { object-position: 50% 0; transform: none; border-radius: 50%; }
 

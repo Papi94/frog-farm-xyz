@@ -35,7 +35,7 @@ import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
 import { encodeGrant, validateGrant, type GrantParamsInput, type GrantValidationContext } from "./vaultCalls";
 
-export type HireFarmhandId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
+export type HireFarmhandId = "weathervane" | "trench-digger" | "custom";
 export type ComfortTier = "careful" | "standard" | "busy";
 export type DecisionModelMode = "off" | "shadow";
 export type NewsGateMode = "on" | "off";
@@ -441,7 +441,7 @@ export function buildCanonicalSettings(
   draft: HireSettingsDraft,
   chainId: number,
 ): CanonicalSettingsBundle | undefined {
-  if (draft.farmhand === "custom" || draft.farmhand === "blue-chip" || !draft.stableAddress || draft.basket.length === 0) return undefined;
+  if (draft.farmhand === "custom" || !draft.stableAddress || draft.basket.length === 0) return undefined;
   const stable = draft.stableAddress.toLowerCase();
 
   if (draft.farmhand === "weathervane") {
@@ -1191,19 +1191,6 @@ export function validateHireSettings(
     });
   }
 
-  if (draft.farmhand === "blue-chip") {
-    issues.push({
-      id: "bc-coming-later",
-      field: "farmhand",
-      severity: "error",
-      message: "Blue Chip is not built yet. It is planned for tokenized stocks on Base mainnet.",
-      fix: {
-        label: "Switch to Weathervane",
-        apply: (d) => ({ ...d, farmhand: "weathervane" }),
-      },
-    });
-  }
-
   // Run the generated schema & cross-field validator from schemas/farmhands so wire-format parity always holds.
   if (draft.farmhand === "weathervane" || draft.farmhand === "trench-digger") {
     const chainId = context.chainId ?? 296;
@@ -1428,10 +1415,6 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
       ? `Take profit at +${draft.exit.upPct}% by selling ${draft.exit.sellSharePct}% of the position, then ${draft.exit.after === "stop" ? "stop buying" : "wait for another dip"}.`
       : "Hold the position after buying.";
     return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per base buy up to ${draft.maxBuysPerDay} times a day, cross-checked against Chainlink within ${draft.maxSourceGapPct}%. ${exit} ${gate}`;
-  }
-
-  if (draft.farmhand === "blue-chip") {
-    return "Blue Chip is not built yet. It is planned for tokenized stocks on Base mainnet.";
   }
 
   if (draft.farmhand === "custom") {

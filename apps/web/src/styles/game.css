@@ -4836,28 +4836,6 @@ body {
   color: var(--ff-ink);
 }
 
-.hire-bluechip-preview {
-  display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  gap: var(--pf-space-4);
-  align-items: start;
-  padding: var(--pf-space-4);
-  border: 2px solid var(--ff-linen-deep);
-  border-radius: 16px;
-  background: var(--ff-parchment);
-}
-
-.hire-bluechip-body {
-  display: grid;
-  gap: var(--pf-space-3);
-  min-width: 0;
-}
-
-.hire-bluechip-body h3,
-.hire-bluechip-body p {
-  margin: 0;
-}
-
 .hire-byo-slot {
   display: grid;
   gap: var(--pf-space-3);
@@ -4887,8 +4865,7 @@ body {
 }
 
 @media (max-width: 820px) {
-  .hire-story-card,
-  .hire-bluechip-preview {
+  .hire-story-card {
     grid-template-columns: 1fr;
   }
 

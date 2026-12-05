@@ -21,11 +21,11 @@ describe("plain-language permits", () => {
     expect(build.errors).toEqual([]);
     const grant = build.input!.grants[0];
     expect(permitSentence({
-      name: "Blue Chip", limits: grant, input: { symbol: "USDC", decimals: 6 },
+      name: "Weathervane", limits: grant, input: { symbol: "USDC", decimals: 6 },
       output: { symbol: "NVDAc" }, side: "buy", expiry: grant.expiry,
-    })).toBe("Blue Chip may buy NVDAc with up to 100 USDC per trade, spend up to 500 USDC in total, and make up to 4 trades in each 6-hour window, until 2027-01-03 10:50:00 UTC.");
+    })).toBe("Weathervane may buy NVDAc with up to 100 USDC per trade, spend up to 500 USDC in total, and make up to 4 trades in each 6-hour window, until 2027-01-03 10:50:00 UTC.");
     expect(permitSentence({
-      name: "Blue Chip", limits: grant, input: { symbol: "USDC", decimals: 6 },
+      name: "Weathervane", limits: grant, input: { symbol: "USDC", decimals: 6 },
       output: { symbol: "NVDAc" }, side: "buy", expiry: { days: "30", at: grant.expiry },
     })).toContain("for 30 days (until 2027-01-03 10:50:00 UTC).");
     const [first, second] = build.input!.tokens.map((token) => token.config);

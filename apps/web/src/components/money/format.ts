@@ -237,7 +237,6 @@ export function formatFarmhandName(
   }
   if (farmhand === "trench-digger") return "Trench Digger";
   if (farmhand === "weathervane") return "Weathervane";
-  if (farmhand === "blue-chip") return "Blue Chip";
   return farmhand
     .split("-")
     .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ""))

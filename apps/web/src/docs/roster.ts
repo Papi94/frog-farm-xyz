@@ -3,7 +3,7 @@
  * Edit, add, or remove entries here to update The agents, What Frog Farm is, and catalog summaries together.
  */
 
-import { BLUE_CHIP_AVAILABILITY, HOSTED_FARMHAND_AVAILABILITY } from "@/lib/farmhandRoster";
+import { HOSTED_FARMHAND_AVAILABILITY } from "@/lib/farmhandRoster";
 
 export interface DocsRosterEntry {
   id: string;
@@ -89,30 +89,6 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
       {
         lead: "Hold or take profit.",
         text: "By default it holds what it buys. Or choose Take profit: once its position is up by your target, it sells 25%, 50%, or all of it back to cash, then stops buying or keeps buying dips.",
-      },
-    ],
-  },
-  {
-    id: "blue-chip",
-    name: "Blue Chip",
-    howItWorks: "Planned for tokenized stocks on Base mainnet. Not built yet.",
-    sells: "Planned",
-    availability: BLUE_CHIP_AVAILABILITY,
-    shortLine:
-      "is planned for tokenized stocks on Base mainnet. It is not built yet.",
-    lead: "Blue Chip is a planned Farmhand for tokenized stocks on Base mainnet. It is not built yet.",
-    bullets: [
-      {
-        lead: "Planned monthly selection.",
-        text: "The plan is to review a set of tokenized stocks each month and hold the strongest few.",
-      },
-      {
-        lead: "Planned volatility limit.",
-        text: "The plan is to cut exposure when volatility rises.",
-      },
-      {
-        lead: "Base mainnet only.",
-        text: "Not on the testnets. It needs Base mainnet first.",
       },
     ],
   },

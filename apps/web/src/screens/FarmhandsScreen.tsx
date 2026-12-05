@@ -56,11 +56,6 @@ const HOW_IT_ENDS_COPY: Record<StrategyId, { short: string; detail: string }> = 
     detail:
       "By default it buys dips during your term and keeps what it bought in your vault. Or pick take profit: it sells a share once your gain target hits, then stops or repeats. You can stop it anytime.",
   },
-  "blue-chip": {
-    short: "Not built yet. Planned for Base mainnet.",
-    detail:
-      "Not built yet. Planned for tokenized stocks on Base mainnet.",
-  },
   custom: {
     short: "Runs until your signed end date or until you stop permissions.",
     detail:
@@ -321,9 +316,6 @@ export function FarmhandsBody({
   const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent).sort(
     (a, b) => Number(b.id === FIRST_SUGGESTED_FARMHAND) - Number(a.id === FIRST_SUGGESTED_FARMHAND),
   );
-  const firstLiveProfile =
-    readyMadeRoster.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id).hireable) ??
-    readyMadeRoster[0];
 
   return (
     <div className="fh-page-stack">
@@ -449,18 +441,7 @@ export function FarmhandsBody({
               </div>
 
               <div className="fh-showcase-actions">
-                {selected.id === "blue-chip" ? (
-                  <>
-                    <Status label={selectedStatus.ctaLabel} kind="info" />
-                    <button
-                      type="button"
-                      className="game-btn game-btn-wood game-btn-sm"
-                      onClick={() => onSelect(firstLiveProfile.id)}
-                    >
-                      Back to plans on {config.name}
-                    </button>
-                  </>
-                ) : selectedStatus.hireable && noVault ? (
+                {selectedStatus.hireable && noVault ? (
                   <Link className="game-btn game-btn-gold" href="/deploy/" data-hire-needs-vault>
                     <Icon name="plus" /> {createToHireLabel(selected)}
                   </Link>
@@ -471,11 +452,9 @@ export function FarmhandsBody({
                 ) : (
                   <Status label={selectedStatus.ctaLabel} kind="info" />
                 )}
-                {selected.id !== "blue-chip" && (
-                  <Link className="text-link" href={howItWorksHref(selected.id, vault)}>
-                    How it works <Icon name="arrow" />
-                  </Link>
-                )}
+                <Link className="text-link" href={howItWorksHref(selected.id, vault)}>
+                  How it works <Icon name="arrow" />
+                </Link>
                 {selectedTemplateLink && (
                   <Link className="text-link small" href={selectedTemplateLink.href}>
                     {selectedTemplateLink.label} <Icon name="arrow" />

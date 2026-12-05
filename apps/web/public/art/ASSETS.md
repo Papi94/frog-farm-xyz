@@ -11,13 +11,11 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `crew-field-edge.webp` | 1200 × 73 · 37,638 B · alpha | Low planted border joining the crew to the lower landing sections |
 | `farm-map.webp` | 1200 × 800 · 183,300 B | Below-the-fold landing map illustration |
 | `farm-atlas.webp` | 1536 × 1024 · 160,382 B | Farm workspace background. HTML plot positions align with its four beds |
-| `farmhand-bluechip.webp` | 640 × 640 | Blue Chip (Stock Trader on Base): passport and catalogue portrait |
-| `farmhand-bluechip-128.webp` | 128 × 128 | Blue Chip avatar on field cards, the header logo and small frames |
+| `frog-farm-logo-128.webp` | 128 × 128 | Header logo and the Base fallback Farmhand avatar |
 | `farmhand-hash.webp` | 640 × 640 | Hopper (Hedera testnet demo Farmhand): passport and catalogue portrait |
 | `farmhand-hash-128.webp` | 128 × 128 | Hopper avatar |
 | `field-rest.webp` | 640 × 640, transparent | Empty and waiting states |
 | `permission-gate.webp` | 640 × 640, transparent | Permission and owner-boundary components |
-| `blue-chip-at-work.webp` | 384 × 389 · 23,600 B · alpha | Blue Chip sprite for active Base fields |
 | `hash-at-work.webp` | 384 × 421 · 24,406 B · alpha | Hopper sprite for active Hedera fields |
 | `resting-farmhand.webp` | 384 × 410 · 35,766 B · alpha | Seated sprite for fields waiting on rate-limit windows |
 | `seed-satchel.webp` | 384 × 256 · 27,000 B · alpha | Unassigned fields, setup parameters, loading and pending transactions |
@@ -28,7 +26,6 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `farmhand-weathervane.webp` | 472 × 620 · 63,206 B · alpha | Weathervane, classic Pepe Farmhand in a single straw hat and field vest holding a brass weathervane staff and notebook (active pose) |
 | `farmhand-weathervane-resting.webp` | 452 × 560 · 70,600 B · alpha | Weathervane Pepe resting calmly on a wooden crate beside his brass weathervane staff (resting in cash / idle pose) |
 | `farmhand-trench-digger.webp` | 340 × 620 · 53,764 B · alpha | Trench Digger, classic Pepe dip buyer in a single khaki work cap and blue denim overalls holding a digging shovel |
-| `farmhand-blue-chip.webp` | 367 × 620 · 46,510 B · alpha | Blue Chip, classic Pepe stocks specialist in a single navy newsboy cap and denim overalls holding a brass-clasped ledger and carpenter pencil |
 | `price-guard-scale.webp` | 520 × 484 · 59,400 B · alpha | Timber barn bracket holding a level antique brass balance scale representing the on-chain Chainlink price floor |
 | `vault-barn-chest.webp` | 560 × 496 · 102,862 B · alpha | Closed honey-oak vault chest with wrought-iron straps, golden padlock, two tied seed pouches, and a sprout for the Barn and Harvest screens |
 | `contract-scroll-seal.webp` | 516 × 560 · 55,278 B · alpha | Rolled cream parchment work contract with terracotta-crimson leaf wax seal and carpenter pencil for Permits and Revoke |
@@ -59,9 +56,9 @@ Each asset was generated separately with the built-in ImageGen tool, using the a
 
 Landscape 3:2 illustration of a countryside farm beneath dusty blue sky, cream clouds, distant red barn and silo, and neat crop rows. Foreground Pepe owner in a straw hat, red plaid shirt and blue overalls, with naturally folded arms and a complete proportionate torso. He stands behind a waist-high wooden fence with exactly two straight rails and regularly spaced posts. Arms are independent of the fence and entirely above its top rail. No floating wood, merged limbs or inconsistent joints. Behind him, a straw-hatted Farmhand sorts blue crates beside crops and a worker in a charcoal cap rakes a seedbed. Agricultural work, clean classic Pepe faces, restrained detail.
 
-### Blue Chip
+### Logo avatar
 
-Square waist-up three-quarter portrait of classic Pepe in a straw hat, cream work shirt and blue overalls. One arm holds a crop ledger against his chest; the other naturally holds a pencil. Heavy eyelids and broad reddish-brown lips. Simple muted sky and pale green hills. Whole hat visible, clear silhouette, no frame. Ledger contains only a few marks, not text.
+Cropped from a square waist-up three-quarter portrait of classic Pepe in a straw hat, cream work shirt and blue overalls. One arm holds a crop ledger against his chest; the other naturally holds a pencil. Heavy eyelids and broad reddish-brown lips. Simple muted sky and pale green hills. Whole hat visible, clear silhouette, no frame. Ledger contains only a few marks, not text.
 
 ### Hopper
 
@@ -82,7 +79,6 @@ Wide 3:2 overhead farm illustration with four large rectangular fields in a 2×2
 The built-in ImageGen tool produced the corrected hero and four new transparent assets. Full-size sources are in the staging folder's `generated/` directory. Prompt briefs used for this pass:
 
 - **Hero edit:** Edit the original 3:2 scene and preserve the crop, ink texture, palette, composition and poses. Remove the duplicate straw lobe below the center crate worker's brim, above his eye. Draw one crown and one continuous brim with one tip on each side. Keep the foreground owner's folded arms and visible torso above the two fence rails. Keep each other character's original single hat.
-- **Blue Chip at work:** Full-body classic Pepe with heavy eyelids, reddish-brown lips, a straw hat, cream work shirt, denim overalls and dark boots. Walk gently right with a blue crate of leafy greens. Show the full silhouette from slightly above in three-quarter view for the farm map. Use flat dark ink, muted greens, wheat, cream and denim with light stippling. Genuine alpha with no landscape, ground or shadow.
 - **Hopper at work:** Full-body classic Pepe in a charcoal cap, slate blue shirt and olive overalls. Heavy eyelids and reddish-brown lips. Walk right carrying a cream seed sack. Use a slightly elevated three-quarter view and a compact silhouette, with flat ink, muted greens, wheat, cream, denim and stippling. Genuine alpha with no landscape or shadow.
 - **Resting Farmhand:** Full-body, sleepy classic Pepe sitting on a small wood crate with boots planted and one straw hat tipped back. Cream shirt and dusty denim overalls, dark contours and light print stippling. Slightly elevated three-quarter view. Keep the hat, boots and crate inside the frame. Genuine alpha with no landscape, ground or shadow.
 - **Seed satchel:** A tied cream cloth seed sack, dark wooden hand trowel and three young green seedlings in a compact soil patch. Single clustered silhouette in dark flat ink, moss green, wheat, cream and dusty denim with light stippling. Genuine alpha with no distant scene or floor.
@@ -106,7 +102,6 @@ Three new illustrations extend the same dark forest-ink, flat matte storybook, v
 - **`farm-world-bg-home.webp`:** Full-bleed 16:9 home screen illustration preserving the same hand-inked countryside composition and calm center meadow while adding solar panels on the barn roof, a small antenna on the silo, Weathervane beside the barn reading the wind, Trench Digger digging at the right field edge, and subtle multi-chain/DeFi farm markers (a rustic "H" fence marker, a blue-circle mailbox beside the path, a tiny brass hayloft hexagon charm, and wildflowers around the pond).
 - **`farmhand-weathervane.webp` / `farmhand-weathervane-resting.webp`:** Full-body classic Pepe in a single woven straw hat and field vest holding a brass weathervane staff and notebook (active pose), plus a calm seated version resting on a wooden farm crate (resting in cash pose). Genuine alpha transparency.
 - **`farmhand-trench-digger.webp`:** Full-body classic Pepe in a single khaki cap, cream work shirt, and clean blue denim overalls holding a digging shovel. Genuine alpha transparency.
-- **`farmhand-blue-chip.webp`:** Full-body classic Pepe stocks specialist in a single navy newsboy flat cap, cream shirt, and indigo denim overalls with a gold wheat lapel pin, holding a brass-clasped leather ledger and yellow carpenter pencil. Genuine alpha transparency.
 - **`price-guard-scale.webp`:** Timber barn bracket holding a level antique brass balance scale representing the on-chain Chainlink fair-price floor. Genuine alpha transparency.
 - **`vault-barn-chest.webp`:** Chunky honey-oak farm vault chest with dark wrought-iron straps, brass corner rivets, closed golden padlock, two tied cream seed pouches, and a tiny two-leaf sprout. Used on the Barn (`/vault`) and Harvest (`/withdraw`) screens. Genuine alpha transparency.
 - **`contract-scroll-seal.webp`:** Curled cream parchment permit scroll with blank hand-inked ruling lines, terracotta-crimson wax seal embossed with a simple two-leaf sprout, sage ribbon tails, and a yellow carpenter pencil. Used on the Permits (`/permissions`) and Stop-work Gate (`/revoke`) screens. Genuine alpha transparency.
