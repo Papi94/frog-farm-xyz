@@ -34,7 +34,7 @@ export const CONNECT_STEPS = [
   "Connect wallet",
   "Create vault",
   "Deposit funds",
-  "Hire a Farmhand",
+  "Add an agent and sign its limits",
 ] as const;
 
 /** Progress bar for connect surfaces: highlights step 1 when disconnected, marks step 1 done and step 2 current once connected. */

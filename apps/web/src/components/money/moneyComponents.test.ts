@@ -719,7 +719,7 @@ describe("PlanResults", () => {
     const byoText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: byo })));
     expect(byoText).toContain("Your own agent");
     expect(byoText).toContain("Not run by Frog Farm");
-    expect(byoText).toContain("Waiting for the first signed check.");
+    expect(byoText).toContain("Waiting for the first signed report.");
 
     const overlap = loadSummaryFixture("legacy-overlap");
     const overlapText = stripTags(
@@ -744,7 +744,7 @@ describe("PlanResults", () => {
     const invalidText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: invalid })));
     expect(invalidText).toContain("Hosted plan");
     expect(invalidText).toContain("This plan's settings didn't pass checks, so its Farmhand holds.");
-    expect(invalidText).toContain("The permit has no live grant to buy an asset in the settings.");
+    expect(invalidText).toContain("No live permission lets it buy an asset in the settings.");
     expect(invalidText).toContain("buy-not-granted");
     expect(invalidText).not.toContain("Trench Digger");
     expect(invalidText).not.toContain("Weathervane");

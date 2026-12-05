@@ -28,7 +28,7 @@ function copyForAccess(access: Exclude<DetailsAccess, "visible">): {
     case "switch-account":
       return {
         title: "Sign in to see details",
-        body: "You are signed in as a different wallet. Sign in with the connected vault owner wallet to unlock these details.",
+        body: "You are signed in as a different wallet. Sign in with the connected vault owner wallet to see these details.",
         canSignIn: true,
       };
     case "owner-only":

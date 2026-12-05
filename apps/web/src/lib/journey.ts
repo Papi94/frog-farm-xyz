@@ -116,8 +116,8 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
     {
       id: "hire",
       number: 4,
-      label: "Hire a Farmhand",
-      description: "Set per-trade caps, total budget, rate limit, and expiry on-chain.",
+      label: "Add an agent and sign its limits",
+      description: "Hire a Farmhand or connect your own agent, then sign how much it can trade, how often and until when.",
       status: statusOf("hire"),
       action: !connected
         ? { kind: "connect" }

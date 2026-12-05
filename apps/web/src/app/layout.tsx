@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { ClientShell } from "@/components/ClientShell";
+import { HOME_PROMISE, SHARE_DESCRIPTION } from "@/lib/homeCopy";
 // Order matters: base tokens, legacy screen styles, then our cohesive game world shell & home layer.
 import "@/styles/base.css";
 import "@/styles/flows.css";
@@ -17,8 +18,9 @@ import "@/styles/wallet-signin.css";
 import "@/styles/requests-inbox.css";
 
 export const metadata: Metadata = {
-  title: "Frog Farm · Bring your own trading agent",
-  description: "Run your own trading agent on your own on-chain vault. Limited, revocable permissions enforced on-chain, plus ready-made agents you can hire on testnet.",
+  title: `Frog Farm · ${HOME_PROMISE}`,
+  description: SHARE_DESCRIPTION,
+  openGraph: { title: `Frog Farm · ${HOME_PROMISE}`, description: SHARE_DESCRIPTION, siteName: "Frog Farm", type: "website" },
   icons: { icon: { url: "/art/favicon.svg", type: "image/svg+xml" } },
 };
 

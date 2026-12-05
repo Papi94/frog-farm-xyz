@@ -83,7 +83,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   const canSign = Boolean(scope.ownerActions && scope.vault && isAddressEqual(scope.vault, vault));
   const available = input.decimals !== undefined && routes !== undefined;
   const sentence = (grantLimits: NonNullable<typeof draftLimits>, until: bigint) => permitSentence({
-    name: "The operator", limits: grantLimits, input, output, expiry: until,
+    name: "Your agent", limits: grantLimits, input, output, expiry: until,
   });
   const applySameTotal = () => {
     const decimals = input.decimals;
@@ -207,7 +207,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
       <div className="permit-slip-head">
         <div>
           <h2 id="replace-grant-heading">Change limits for grant #{original.id.toString()}</h2>
-          <p>Replace this grant in one transaction with the same operator, adapter, tokens and routes.</p>
+          <p>Replace this permission in one transaction with the same agent, adapter, tokens and routes.</p>
         </div>
         <button type="button" className="btn btn-secondary btn-small" onClick={onClose}>Close</button>
       </div>

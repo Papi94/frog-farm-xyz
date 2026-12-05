@@ -2,7 +2,7 @@
 slug: safety-and-price-check
 title: Protections and the price check
 eyebrow: Guide 6 of 9
-summary: The Chainlink price check, max slippage, pool safety checks, what your vault enforces versus what agent code promises, and honest risks.
+summary: The Chainlink price check, max slippage, pool safety checks, what your vault enforces versus what agent code promises, and risks.
 readTime: 3 min read
 art: pagePriceCheck
 ctaLabel: Open Vault
@@ -13,7 +13,7 @@ ctaHref: /vault?tab=protections
 
 Most protections do not depend on an agent behaving well.
 
-- **On-chain in your vault:** the permission limits, which are pair, route, per-trade cap, total budget, trade window, and expiry. Also the Chainlink price floor for tokens with the check on, and a check that your vault actually received at least the minimum output.
+- **On-chain in your vault:** the permission limits, which are pair, route, per-trade cap, total budget, trade window, and expiry. Also the price check for tokens with the check on, and a check that your vault actually received at least the minimum output.
 - **On-chain in a guarded adapter,** when a swap goes through one: max slippage and the pool safety checks below.
 - **Off-chain in the agent:** with the check off and a plain adapter, the only price bound is the agent's own fresh quote less your slippage limit. Your vault then only requires a minimum output above zero, so a faulty or compromised agent could skip that bound.
 
@@ -23,9 +23,9 @@ Only your owner wallet can change a protection, on the **Protections** tab of yo
 
 The price check is a rule built into your vault smart contract. It is not a person, a backend service, or an agent.
 
-Before any swap finishes, your vault checks the actual output against the live **Chainlink** price less a small allowed spread. The default is 1% for each token, so about 2% for a pair. Stale Chainlink prices are refused.
+Before any swap finishes, your vault checks the actual output against the latest **Chainlink** price less a small allowed spread. By default a trade may fill up to 2% below Chainlink for the pair. That is 1% per token. Stale Chainlink prices are refused.
 
-If a fill lands worse than that floor, your vault reverts the transaction and keeps every token untouched.
+If a fill lands worse than that, your vault reverts the transaction and keeps every token untouched.
 
 Drag the fill price slider below to test when your vault allows or blocks a swap.
 
@@ -33,8 +33,8 @@ Drag the fill price slider below to test when your vault allows or blocks a swap
 :::
 
 - **On by default, per token.** Each token in your vault has its own price check. It is on unless you turn it off.
-- **Choose how strict.** The Strict, Standard, and Relaxed choices set the allowed spread and how old a Chainlink price may be.
-- **Hosted Farmhands hold** when a token's spread is above 1% while the check is on.
+- **Choose how strict.** Strict allows up to 1% below Chainlink for the pair. Standard allows 2%. Relaxed allows 4%. Each choice also sets how old a Chainlink price may be.
+- **Farmhands hold** when a token's spread is above 1% while the check is on. So they do not trade on the Relaxed setting.
 
 ## Max slippage
 
@@ -64,7 +64,7 @@ Turning the Chainlink check off is an owner-only choice, and only on testnets. V
 | **Guarded adapter** | On-chain code | Max slippage and the pool safety checks. |
 | **Agent code** | Off-chain runner or your own agent | Strategy signals, dip triggers, the News Gate pause, signed reports, and the quote check when the price check is off. |
 
-Even if an agent has a bug, stops running, or submits a bad quote, your vault enforces every on-chain limit before funds move. The price is bound on-chain only by the Chainlink floor or a guarded adapter.
+Even if an agent has a bug, stops running, or submits a bad quote, your vault enforces every on-chain limit before funds move. The price is bound on-chain only by the price check or a guarded adapter.
 
 ## What can go wrong
 

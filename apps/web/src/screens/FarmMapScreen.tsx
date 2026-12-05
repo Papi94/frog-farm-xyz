@@ -31,6 +31,7 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
+import { HOME_AGENTS_LINE, HOME_LEAD, HOME_PROMISE, HOME_RISK_LINE } from "@/lib/homeCopy";
 import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
@@ -119,7 +120,8 @@ export function FarmMapScreen() {
 
   return (
     <div className="farm-home">
-      {Boolean(config.factory) && (
+      {/* The hero carries its own 3 steps, so the 4-step setup bar shows only once you have vaults. */}
+      {Boolean(config.factory) && !isEmptyState && !isScanning && (
         <FarmJourney
           config={config}
           journey={journey}
@@ -349,9 +351,9 @@ function FarmJourney({
     const completeDetail = config.routeUnavailable
       ? `Test prices on ${config.name} are off · Trades blocked`
       : config.hostedRunnerLive
-        ? "Vault funded · Hosted runner live"
+        ? "Vault funded · Farmhands running"
         : config.testnet
-          ? "Vault funded · Waiting for runner to start"
+          ? "Vault funded · Farmhands not running yet"
           : "Vault funded & Farmhand active";
     return (
       <div className="quest-complete-bar">
@@ -439,11 +441,11 @@ export function HomeHeroStage({
   const readyMadeHref = vaultHref("/farmhands", vault);
   const templatesHref = vaultHref("/agents/templates", vault);
 
-  const heading = "Bring your own agent";
+  const heading = HOME_PROMISE;
 
   const lead = !hasFactory
-    ? `Frog Farm is not live on ${config.name} yet. Switch to a live testnet below to pair your own trading agent or try a ready-made agent on your vault.`
-    : "Run any AI or custom trading agent on your own on-chain vault. Your money stays in your vault, limits hold on-chain, and every move is signed and checked.";
+    ? `Frog Farm is not live on ${config.name} yet. Use a live testnet below to bring your own agent or hire a Farmhand.`
+    : HOME_LEAD;
 
   const stepArt = [art.customAgentFarmhand, art.contractScrollSeal, art.priceGuardScale] as const;
   const beats = BYO_HOME_STEPS.map((item, index) => ({
@@ -482,6 +484,10 @@ export function HomeHeroStage({
 
           <h1 id="farm-home-title">{heading}</h1>
           <p className="meadow-signpost-lead">{lead}</p>
+          <p className="meadow-signpost-lead">{HOME_AGENTS_LINE}</p>
+          <p className="meadow-signpost-lead">
+            <strong>{HOME_RISK_LINE}</strong>
+          </p>
 
           <div className="meadow-primary-actions">
             {hasFactory && !account ? (
@@ -493,21 +499,20 @@ export function HomeHeroStage({
                 >
                   <Icon name="wallet" /> Connect wallet
                 </button>
-                {byo.canPair ? (
+                {byo.canPair && (
                   <Link href={pairHref} className="game-btn game-btn-wood">
-                    <Icon name="permit" /> {byo.ctaLabel}
-                  </Link>
-                ) : (
-                  <Link href={readyMadeHref} className="game-btn game-btn-wood">
-                    <Icon name="farmer" /> Try a ready-made agent
+                    <Icon name="permit" /> {byo.status === "live" ? "Bring your own agent" : byo.ctaLabel}
                   </Link>
                 )}
+                <Link href={readyMadeHref} className="game-btn game-btn-wood">
+                  <Icon name="farmer" /> Hire a Farmhand
+                </Link>
               </>
             ) : (
               <>
                 {byo.canPair ? (
                   <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
-                    <Icon name="permit" /> {byo.ctaLabel}
+                    <Icon name="permit" /> {byo.status === "live" ? "Bring your own agent" : byo.ctaLabel}
                   </Link>
                 ) : liveChains[0] ? (
                   <button
@@ -521,16 +526,16 @@ export function HomeHeroStage({
                   <Status label={byo.badgeLabel} kind={byo.badgeKind} />
                 )}
                 <Link href={readyMadeHref} className="game-btn game-btn-wood">
-                  <Icon name="farmer" /> Try a ready-made agent
+                  <Icon name="farmer" /> Hire a Farmhand
                 </Link>
               </>
             )}
           </div>
 
-          <div className="ff-home-subactions">
-            {!hasFactory ? (
-              <>
-                {liveChains.map((chain) => (
+          {(!hasFactory || account) && (
+            <div className="ff-home-subactions">
+              {!hasFactory ? (
+                liveChains.map((chain) => (
                   <button
                     key={chain.id}
                     type="button"
@@ -539,30 +544,14 @@ export function HomeHeroStage({
                   >
                     Use {chain.name}
                   </button>
-                ))}
-                <span className="ff-home-dot" aria-hidden="true">·</span>
-              </>
-            ) : !account ? (
-              byo.canPair ? (
-                <>
-                  <Link href={readyMadeHref} className="text-link small">
-                    Try a ready-made agent
-                  </Link>
-                  <span className="ff-home-dot" aria-hidden="true">·</span>
-                </>
-              ) : null
-            ) : (
-              <>
+                ))
+              ) : (
                 <button type="button" className="text-link small" onClick={onPlant}>
                   Create your first vault
                 </button>
-                <span className="ff-home-dot" aria-hidden="true">·</span>
-              </>
-            )}
-            <Link href={templatesHref} className="text-link small">
-              Browse starter templates
-            </Link>
-          </div>
+              )}
+            </div>
+          )}
 
           <ol className="home-beats-strip" aria-label="How bring your own agent works">
             {beats.map((beat) => (
@@ -587,12 +576,11 @@ export function HomeHeroStage({
         <div className="meadow-vista-spacer" aria-hidden="true" />
       </section>
 
-      {/* Secondary showcase band: Starter templates & Ready-made agents */}
+      {/* Secondary showcase band: starter templates and Farmhands */}
       <section className="ff-home-showcase" aria-labelledby="home-ready-made-heading">
         <div className="ff-home-showcase-head">
           <div>
-            <span className="barn-kicker">TEMPLATES & READY-MADE AGENTS</span>
-            <h2 id="home-ready-made-heading">Copy a starter template, or hire a ready-made agent</h2>
+            <h2 id="home-ready-made-heading">Start with a template or a Farmhand</h2>
           </div>
           <Link href={templatesHref} className="game-btn game-btn-parchment game-btn-sm">
             <Icon name="book" /> All templates
@@ -608,7 +596,7 @@ export function HomeHeroStage({
               <div className="ff-home-agent-id">
                 <Status label="Starter templates" kind="info" />
                 <h3>OpenCode & Claude Code</h3>
-                <p>Practice-mode MCP setups with dip buyer, 50-day trend, and vol-sized DCA strategies.</p>
+                <p>Claude Code and OpenCode starters. They run in practice mode until you go live.</p>
               </div>
             </div>
             <div className="ff-home-agent-actions">
@@ -624,33 +612,12 @@ export function HomeHeroStage({
           <article className="ff-home-agent-card">
             <div className="ff-home-agent-top">
               <span className="ff-home-agent-stage">
-                <SpotArt asset={art.weathervane} className="ff-home-agent-art" priority />
-              </span>
-              <div className="ff-home-agent-id">
-                <Status label="Ready-made agent" kind="success" />
-                <h3>Weathervane</h3>
-                <p>Rides the 50-day trend in the asset when up and moves to cash when it breaks. Hire on testnet.</p>
-              </div>
-            </div>
-            <div className="ff-home-agent-actions">
-              <Link href={vaultHref("/farmhands", vault)} className="game-btn game-btn-wood game-btn-sm">
-                Try Weathervane
-              </Link>
-              <Link href={vaultHref("/configure", vault)} className="text-link small">
-                How it works <Icon name="arrow" />
-              </Link>
-            </div>
-          </article>
-
-          <article className="ff-home-agent-card">
-            <div className="ff-home-agent-top">
-              <span className="ff-home-agent-stage">
                 <SpotArt asset={art.trenchDigger} className="ff-home-agent-art" priority />
               </span>
               <div className="ff-home-agent-id">
-                <Status label="Ready-made agent" kind="success" />
+                <Status label="Farmhand" kind="success" />
                 <h3>Trench Digger</h3>
-                <p>Buys dips in chunks with optional take profit and pauses around major news. Hire on testnet.</p>
+                <p>Buys dips in small steps. Optional take profit.</p>
               </div>
             </div>
             <div className="ff-home-agent-actions">
@@ -665,6 +632,30 @@ export function HomeHeroStage({
               </Link>
             </div>
           </article>
+          <article className="ff-home-agent-card">
+            <div className="ff-home-agent-top">
+              <span className="ff-home-agent-stage">
+                <SpotArt asset={art.weathervane} className="ff-home-agent-art" priority />
+              </span>
+              <div className="ff-home-agent-id">
+                <Status label="Farmhand" kind="success" />
+                <h3>Weathervane</h3>
+                <p>Follows the 50-day trend. Holds Bitcoin in uptrends, cash in downtrends.</p>
+              </div>
+            </div>
+            <div className="ff-home-agent-actions">
+              <Link
+                href={vault ? `/farmhands?vault=${vault}&farmhand=weathervane` : "/farmhands?farmhand=weathervane"}
+                className="game-btn game-btn-wood game-btn-sm"
+              >
+                Try Weathervane
+              </Link>
+              <Link href="/docs/the-agents" className="text-link small">
+                How it works <Icon name="arrow" />
+              </Link>
+            </div>
+          </article>
+
         </div>
       </section>
     </div>
@@ -836,29 +827,29 @@ export function describeVaultOperators(
       const statusPrefix = config.routeUnavailable
         ? `Can't trade on ${config.name} · `
         : config.hostedRunnerLive
-          ? "Runner live · "
+          ? "Running · "
           : config.testnet
-            ? "Waiting for runner · "
+            ? "Not running yet · "
             : "";
       return {
         label: identity.name,
-        detail: `${statusPrefix}Operator ${shortAddress(operators[0])}`,
+        detail: `${statusPrefix}Agent ${shortAddress(operators[0])}`,
         isHosted: true,
         avatarSrc: identity.avatarSrc,
         art: identity.art,
       };
     }
     return {
-      label: `${identity.name} & custom operator`,
-      detail: `${operators.length} operators`,
+      label: `${identity.name} & your own agent`,
+      detail: `${operators.length} agents`,
       isHosted: true,
       avatarSrc: identity.avatarSrc,
       art: identity.art,
     };
   }
   return {
-    label: operators.length > 1 ? "Custom operators" : "Custom operator",
-    detail: operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`,
+    label: operators.length > 1 ? "Your own agents" : "Your own agent",
+    detail: operators.length > 1 ? `${operators.length} agents` : `Agent ${shortAddress(operators[0])}`,
     isHosted: false,
     art: art.customAgentFarmhand,
   };
@@ -1168,7 +1159,7 @@ function RecentJournal({ vault }: { vault: Address }) {
       ) : !activity.data ? (
         <p className="small muted">Reading recent on-chain entries…</p>
       ) : latest.length === 0 ? (
-        <p className="small muted">No trades or permit changes recorded on-chain yet.</p>
+        <p className="small muted">No trades or permission changes recorded on-chain yet.</p>
       ) : (
         <ul className="meadow-journal-list">
           {latest.map((a, i) => {

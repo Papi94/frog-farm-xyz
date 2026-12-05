@@ -52,6 +52,7 @@ import {
 import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
+import { describeHireTransaction } from "@/lib/hireCallSummary";
 import { parsePercentToBps } from "@/lib/protections";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
@@ -235,6 +236,85 @@ export interface SignedHireTokenSpread {
   symbol: string;
   spreadBps: number;
   spreadPctLabel: string;
+  /** The owner turned this token's Chainlink price check off. Its spread is then not used. */
+  oracleCheckDisabled: boolean;
+}
+
+export interface SignedHirePairSpread {
+  stableSymbol: string;
+  assetSymbol: string;
+  stableBps: number;
+  assetBps: number;
+  pairBps: number;
+  /** True when either token's price check is off, so the vault sets no Chainlink floor for this pair. */
+  checkOff: boolean;
+}
+
+/** Pairs the stable's spread with each traded asset's spread, as the vault's price check adds them. */
+export function pairSpreadsFor(
+  tokenSpreads: readonly SignedHireTokenSpread[],
+  stable: Address,
+  assets: readonly Address[],
+): SignedHirePairSpread[] {
+  const find = (address: Address) => tokenSpreads.find((entry) => sameToken(entry.address, address));
+  const stableEntry = find(stable);
+  if (!stableEntry) return [];
+  return assets.flatMap((asset) => {
+    const assetEntry = find(asset);
+    if (!assetEntry) return [];
+    return [{
+      stableSymbol: stableEntry.symbol,
+      assetSymbol: assetEntry.symbol,
+      stableBps: stableEntry.spreadBps,
+      assetBps: assetEntry.spreadBps,
+      pairBps: stableEntry.spreadBps + assetEntry.spreadBps,
+      checkOff: stableEntry.oracleCheckDisabled || assetEntry.oracleCheckDisabled,
+    }];
+  });
+}
+
+/** What bounds a trade when a pair's price check is off, as FrogVault and the Farmhands enforce it. */
+export const PRICE_CHECK_OFF_DETAIL =
+  "Each trade's minimum output is a fresh venue quote less your slippage limit, or a guarded adapter's on-chain TWAP floor. With no quote, the Farmhand holds.";
+
+/**
+ * The one price check sentence: the pair total first, then the per-token detail.
+ * Example: "Price check: up to 2% below Chainlink for the pair. That is 1% per token."
+ * A pair whose check is off never shows a Chainlink percentage.
+ */
+export function priceCheckSentence(pairs: readonly SignedHirePairSpread[]): string {
+  if (pairs.length === 0) return "Price check: read each token's setting in Advanced before you sign.";
+  const off = pairs.filter((pair) => pair.checkOff);
+  if (off.length > 0) {
+    const offText = `Price check: off for ${off.map((pair) => `${pair.stableSymbol} and ${pair.assetSymbol}`).join(", ")}. ${PRICE_CHECK_OFF_DETAIL}`;
+    const on = pairs.filter((pair) => !pair.checkOff);
+    return on.length === 0 ? offText : `${priceCheckSentence(on)} ${offText}`;
+  }
+  const perToken = (pair: SignedHirePairSpread) =>
+    pair.stableBps === pair.assetBps
+      ? `${formatBpsPercent(pair.stableBps)} per token`
+      : `${formatBpsPercent(pair.stableBps)} for ${pair.stableSymbol} and ${formatBpsPercent(pair.assetBps)} for ${pair.assetSymbol}`;
+  const same = pairs.every((pair) => pair.stableBps === pairs[0].stableBps && pair.assetBps === pairs[0].assetBps);
+  if (same) {
+    return `Price check: up to ${formatBpsPercent(pairs[0].pairBps)} below Chainlink for the pair. That is ${perToken(pairs[0])}.`;
+  }
+  return `Price check: up to ${pairs
+    .map((pair) => `${formatBpsPercent(pair.pairBps)} below Chainlink for ${pair.stableSymbol} and ${pair.assetSymbol}`)
+    .join(", ")}. Per token: ${pairs.map(perToken).join(", ")}.`;
+}
+
+/** "Your vault's hard limit: 4 buys in each 6-hour window." Every number comes from the signed grants. */
+export function vaultTradeLimitSentence(opts: { buys: number; sells?: number; windowHours: number; perCoin: boolean }): string {
+  const buys = `${opts.buys} ${opts.buys === 1 ? "buy" : "buys"}`;
+  const sells = opts.sells === undefined ? "" : ` and ${opts.sells} ${opts.sells === 1 ? "sell" : "sells"}`;
+  return `Your vault's hard limit: ${buys}${sells} in each ${opts.windowHours}-hour window${opts.perCoin ? " for each coin" : ""}.`;
+}
+
+/** "Trench Digger's rule: at most 2 buys a day, 12 hours apart." From the signed settings. */
+export function trenchDiggerPaceSentence(maxBuysPerDay: number, cooldownHours: number, perCoin: boolean): string {
+  const buys = `${maxBuysPerDay} ${maxBuysPerDay === 1 ? "buy" : "buys"}`;
+  const apart = cooldownHours > 0 ? `, ${cooldownHours} ${cooldownHours === 1 ? "hour" : "hours"} apart` : "";
+  return `Trench Digger's rule: at most ${buys} a day${perCoin ? " for each coin" : ""}${apart}.`;
 }
 
 export interface SignedHirePlanView {
@@ -260,6 +340,8 @@ export interface SignedHirePlanView {
   sellBudgetDisplay: string | null;
   maxExecutionsPerWindow: number;
   windowHours: number;
+  /** The vault's own rate limit, from the signed grants. It is separate from the Farmhand's own pace rule. */
+  vaultLimitSentence: string;
   rollingWindowTrades: number;
   maxReviewTradeUsd: string;
   maxReviewTradeUsdCents: string;
@@ -269,6 +351,8 @@ export interface SignedHirePlanView {
   spreadPctLabel: string;
   tokenSpreads: readonly SignedHireTokenSpread[];
   allSpreadsEqual: boolean;
+  /** The price check per traded pair. The vault adds both tokens' spreads, so the pair total is what a trade can lose. */
+  pairSpreads: readonly SignedHirePairSpread[];
   spreadAgreementSentence: string;
   settingsHash: Hex;
   revokedCount: number;
@@ -545,6 +629,19 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
   const expiryUnix = primaryBuy.params.expiry.toString();
   const expiryDateLabel = formatUtcDay(expiryUnix);
   const windowHours = Math.max(1, Math.round(primaryBuy.params.windowSeconds / 3_600));
+  const primarySell = sellGrants[0];
+  const uniformWindows =
+    plan.grants.every((grant) => grant.params.windowSeconds === primaryBuy.params.windowSeconds) &&
+    buyGrants.every((grant) => grant.params.maxExecutionsPerWindow === primaryBuy.params.maxExecutionsPerWindow) &&
+    sellGrants.every((grant) => grant.params.maxExecutionsPerWindow === primarySell?.params.maxExecutionsPerWindow);
+  const vaultLimitSentence = uniformWindows
+    ? vaultTradeLimitSentence({
+        buys: primaryBuy.params.maxExecutionsPerWindow,
+        sells: primarySell?.params.maxExecutionsPerWindow,
+        windowHours,
+        perCoin: buyGrants.length > 1,
+      })
+    : "Your vault's hard limit for each coin is in Read the fine print.";
   const tokenSpreads: SignedHireTokenSpread[] = plan.tokenSettings.map((setting) => {
     const token = findRegistryToken(registry, setting.token);
     const bps = setting.config.maxSpreadBps;
@@ -553,6 +650,7 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
       symbol: token?.symbol ?? shortAddress(setting.token),
       spreadBps: bps,
       spreadPctLabel: `${(bps / 100).toFixed(2)}%`,
+      oracleCheckDisabled: setting.config.oracleCheckDisabled,
     };
   });
   const allSpreadsEqual =
@@ -563,9 +661,8 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     tokenSpreads[0]?.spreadBps ?? DEFAULT_SPREAD_BPS,
   );
   const spreadPctLabel = `${(maxSpreadBps / 100).toFixed(2)}%`;
-  const spreadAgreementSentence = allSpreadsEqual
-    ? `Every trade clears your vault's Chainlink price check within ${spreadPctLabel} spread.`
-    : `Every trade clears your vault's Chainlink price check within each token's spread: ${tokenSpreads.map((entry) => `${entry.symbol} ${entry.spreadPctLabel}`).join(", ")}.`;
+  const pairSpreads = pairSpreadsFor(tokenSpreads, stableToken.address, buyGrants.map((grant) => grant.params.tokenOut));
+  const spreadAgreementSentence = priceCheckSentence(pairSpreads);
 
   const tdExit: TrenchDiggerExit =
     (plan.settings.farmhand === "trench-digger" && "exit" in plan.settings ? plan.settings.exit : undefined) ??
@@ -706,6 +803,7 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     sellBudgetDisplay,
     maxExecutionsPerWindow: primaryBuy.params.maxExecutionsPerWindow,
     windowHours,
+    vaultLimitSentence,
     rollingWindowTrades: plan.limits.rollingSixHourTradeCount,
     maxReviewTradeUsd: plan.limits.maxReviewTradeUsd,
     maxReviewTradeUsdCents: formatUsdToCents(plan.limits.maxReviewTradeUsd),
@@ -716,6 +814,7 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     tokenSpreads,
     allSpreadsEqual,
     spreadAgreementSentence,
+    pairSpreads,
     settingsHash: plan.transaction.settingsHash,
     revokedCount: plan.revokedGrantIds.length,
     howItEndsLine,
@@ -1330,9 +1429,9 @@ export function HireWorkspace({
           : hasBlockingValidation
             ? slippageInputError ??
               blockingIssues[0]?.message ??
-              (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate operator address.")
+              (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate address for your agent.")
             : !knownOperator && draft.farmhand !== "custom"
-              ? `Operator not configured for ${config.name} yet.`
+              ? `Farmhand address not configured for ${config.name} yet.`
               : undefined;
 
   const signDisabledReason = !ownerActions
@@ -1422,22 +1521,22 @@ export function HireWorkspace({
   const deskSubtitle = isReplacingHosted
     ? isUpdatingSameFarmhand
       ? `${farmhandLabel} is already working for this vault. Signing replaces ${farmhandLabel}'s ${activeGrantPhrase} with your updated limits in one transaction.`
-      : `Replaces ${activeHostedFarmhand!.name}'s ${activeGrantPhrase} and starts ${farmhandLabel} in one signature. Only your wallet can withdraw.`
+      : `One Farmhand works per vault. Signing replaces ${activeHostedFarmhand!.name}'s ${activeGrantPhrase} and starts ${farmhandLabel} in one transaction. Only your wallet can withdraw.`
     : draft.farmhand === "trench-digger"
-      ? "Powered by Trench Digger. Buys dips in chunks using fixed rules only, and finishes on the ending you pick below."
+      ? "Powered by Trench Digger. Buys dips in small steps using fixed rules, and ends the way you pick below."
       : draft.farmhand === "weathervane"
         ? "Powered by Weathervane. Pick how much to manage, how careful to be, and how this plan ends before you sign."
         : draft.farmhand === "blue-chip"
-          ? "Tokenized stocks specialist for Base mainnet, coming later."
-          : "Give your own bot or trading agent scoped on-chain permissions enforced by your vault.";
+          ? "Tokenized stocks. Not built yet, planned for Base mainnet."
+          : "Your own agent trades inside limits you sign. Your vault enforces them.";
 
   const vaultShortLabel = `Vault ${shortAddress(state.address)}`;
   const deskKicker = isReplacingHosted ? (
     <>
-      ONE SIGNATURE · REPLACE PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
+      REPLACE PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
     </>
   ) : draft.farmhand === "blue-chip" ? (
-    "READ-ONLY PREVIEW · COMING LATER"
+    "NOT BUILT YET · PLANNED FOR BASE MAINNET"
   ) : (
     <>
       START A PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
@@ -1496,9 +1595,7 @@ export function HireWorkspace({
             <p>
               <strong>
                 {isHostedBasket && !replaceUnavailable
-                  ? isUpdatingSameFarmhand
-                    ? `${activeHostedFarmhand.name} is already working on this vault. Signing below replaces ${activeHostedFarmhand.name}'s ${activeGrantPhrase} with your updated limits in one transaction.`
-                    : `One hosted Farmhand runs per vault. Signing below replaces ${activeHostedFarmhand.name}'s ${activeGrantPhrase} with ${farmhandLabel} in one transaction.`
+                  ? `${activeHostedFarmhand.name} is working on this vault now.`
                   : `This vault already has ${activeHostedFarmhand.name} working. Stop ${activeHostedFarmhand.name} first, or use another vault.`}
               </strong>
             </p>
@@ -1577,11 +1674,7 @@ export function HireWorkspace({
                 <span className="hire-fh-copy">
                   <strong>{item.name}</strong>
                   <small>{availability.badgeLabel}</small>
-                  <span className="hire-fh-tag">
-                    {item.id === "trench-digger"
-                      ? "Buys dips in chunks. Hold, or take profit on your target."
-                      : item.tagline}
-                  </span>
+                  <span className="hire-fh-tag">{item.tagline}</span>
                 </span>
               </button>
             );
@@ -1593,7 +1686,7 @@ export function HireWorkspace({
           <section className="hire-bluechip-preview" aria-label="Blue Chip preview">
             <div className="hire-story-stage">
               <SpotArt asset={art.blueChipPepe} className="hire-story-art" priority />
-              <Status label="Base mainnet later" kind="info" />
+              <Status label="Not built yet" kind="info" />
             </div>
             <div className="hire-bluechip-body">
               <span className="barn-kicker">TOKENIZED STOCKS · BASE MAINNET</span>
@@ -1601,9 +1694,9 @@ export function HireWorkspace({
               <p className="muted">
                 Blue Chip is a read-only preview while tokenized stock markets come to Base mainnet. Every swap will check Chainlink stock feeds and market hours on-chain.
               </p>
-              <div className="fh-risk-box" role="note" aria-label="Blue Chip honest risk">
+              <div className="fh-risk-box" role="note" aria-label="Blue Chip risk">
                 <span className="fh-risk-kicker">
-                  <Icon name="alert" /> HONEST RISK
+                  <Icon name="alert" /> RISK
                 </span>
                 <p>
                   Stock prices can gap overnight when markets are closed, and tokenized stock liquidity can thin out during sharp moves.
@@ -1626,23 +1719,23 @@ export function HireWorkspace({
         {draft.farmhand === "custom" && (
           <div className="stack">
             <ByoPanel vault={state.address} chainId={config.id} />
-            <section className="hire-byo-slot" aria-label="Manual outside operator limits">
+            <section className="hire-byo-slot" aria-label="Your agent's limits">
               <div className="hire-byo-slot-head">
                 <SpotArt asset={art.customAgentFarmhand} className="hire-byo-art" />
                 <div>
                   <ByoBadge />
-                  <h3>Set outside operator limits manually</h3>
+                  <h3>Set your agent&apos;s limits by hand</h3>
                   <p className="small muted">
-                    Enter the separate operator address your bot signs from. Your vault enforces every cap, budget, rate window, expiry, and Chainlink price check on-chain. Only your wallet can withdraw.
+                    Enter the separate address your agent signs from. Your vault enforces every cap, budget, rate window, end date and price check on-chain. Only your wallet can withdraw.
                   </p>
                 </div>
               </div>
               <label className="field hire-custom-op">
-                <span>Outside operator address</span>
+                <span>Your agent&apos;s address</span>
                 <input
                   {...fieldErrorProps(`${fieldId}-custom-op`, !customOpCheck.valid ? customOpCheck.error : undefined)}
                   value={customOperatorAddress}
-                  placeholder="0x… separate operator signer address"
+                  placeholder="0x… your agent's separate signing address"
                   onChange={(e) => onCustomOperatorChange(e.target.value)}
                 />
                 {!customOpCheck.valid && (
@@ -1735,7 +1828,7 @@ export function HireWorkspace({
                         <div key={`${trigger.kind}-${idx}`} className="hire-rule-row" role="listitem">
                           <strong>{describeTrigger(trigger, planView.assetListLabel)}</strong>
                           <span className="small muted">
-                            Checks Coinbase and Chainlink agree within {tdPlan.maxSourceGapPct}% · Waits {tdPlan.cooldownHours}h between buys.
+                            Only buys when Coinbase and Chainlink prices agree within {tdPlan.maxSourceGapPct}%.
                           </span>
                           <span className="badge badge-info">
                             Buys {tdPlan.buySize} {planView.stableSymbol}
@@ -1812,9 +1905,9 @@ export function HireWorkspace({
                 </p>
               )}
 
-              <div className="fh-risk-box" role="note" aria-label="Honest strategy risk">
+              <div className="fh-risk-box" role="note" aria-label="Strategy risk">
                 <span className="fh-risk-kicker">
-                  <Icon name="alert" /> HONEST RISK
+                  <Icon name="alert" /> RISK
                 </span>
                 <p>
                   {draft.farmhand === "trench-digger"
@@ -2100,7 +2193,7 @@ export function HireWorkspace({
                         ) : draft.farmhand === "trench-digger" ? (
                           <>
                             <span className="badge">{displayTdBuySize} {stableLabel} per dip</span>
-                            <span className="badge">{preset.maxTradesPerWindow} trades / {preset.windowHours}h</span>
+                            <span className="badge">Vault limit {preset.maxTradesPerWindow} buys / {preset.windowHours}h</span>
                             <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : (
@@ -2139,7 +2232,7 @@ export function HireWorkspace({
                     <strong>Pause new buys around major news</strong>
                     <small className="muted">
                       {" "}
-                      Pauses new buys around Fed and US inflation announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.
+                      Pauses new buys around Fed and US inflation announcements, during a USDC depeg, and for 72 hours after a large exchange hack. Never forces a trade.
                     </small>
                   </span>
                 </label>
@@ -2152,7 +2245,7 @@ export function HireWorkspace({
                 <span className="home-beat-num">4</span> How should it end?
                 <span className="hire-step-count">
                   {draft.farmhand === "trench-digger"
-                    ? `${draft.expiryDays} days · ${isTakeProfitSelected ? "Adds sell permit" : "Buy permission only"}`
+                    ? `${draft.expiryDays} days · ${isTakeProfitSelected ? "Adds a sell permission" : "Buy permission only"}`
                     : draft.farmhand === "weathervane"
                       ? `${draft.expiryDays} days · ${draft.lossParkPct}% loss stop${draft.exitBeforeExpiry ? " · Final-day exit" : ""}`
                       : `${draft.expiryDays} days`}
@@ -2194,7 +2287,7 @@ export function HireWorkspace({
                           <span className="badge badge-info">Default</span>
                         </div>
                         <p className="small muted">
-                          Buy dips until your budget is spent or the end date arrives. Your bought {assetListLabel} stays in your vault until you withdraw. Zero sell permission signed.
+                          Buy dips until your budget is spent or the end date arrives. Your bought {assetListLabel} stays in your vault until you withdraw. No sell permission.
                         </p>
                       </button>
                     </div>
@@ -2213,7 +2306,7 @@ export function HireWorkspace({
                       >
                         <div className="hire-preset-card-head">
                           <strong>Take profit at +{takeProfitConfig.upPct}%</strong>
-                          <span className="badge">Adds sell permit</span>
+                          <span className="badge">Adds a sell permission</span>
                         </div>
                         <p className="small muted">
                           When Trench Digger&apos;s own buys are worth {takeProfitConfig.upPct}% more than cost, sell back to {draft.stableSymbol}. Never counts tokens you deposited yourself.
@@ -2412,7 +2505,7 @@ export function HireWorkspace({
                       {tdPlan
                         ? planView.assets.length > 1
                           ? `Buy ${tdPlan.buySize} ${planView.stableSymbol} on dips across ${planView.assetListLabel}, up to ${tdPlan.maxBuysPerDay} buys per asset a day. ${planView.howItEndsLine}`
-                          : `Buy ${tdPlan.buySize} ${planView.stableSymbol} of ${planView.assetSymbol} on dips, up to ${tdPlan.maxBuysPerDay} buys a day. ${planView.howItEndsLine}`
+                          : `Spend ${tdPlan.buySize} ${planView.stableSymbol} on ${planView.assetSymbol} per dip, up to ${tdPlan.maxBuysPerDay} ${tdPlan.maxBuysPerDay === 1 ? "buy" : "buys"} a day. ${planView.howItEndsLine}`
                         : planView.assets.length > 1
                           ? `Hold up to ${wvPlan!.riskOnSharePct}% across ${planView.assetListLabel} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}${planView.finalDayExitLine ? ` ${planView.finalDayExitLine}` : ""}`
                           : `Hold up to ${wvPlan!.riskOnSharePct}% ${planView.assetSymbol} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}${planView.finalDayExitLine ? ` ${planView.finalDayExitLine}` : ""}`}
@@ -2455,15 +2548,20 @@ export function HireWorkspace({
                         ))}
                       </ul>
                     )}
+                    <ul className="flow-done-list small muted" aria-label="Pace and price check">
+                      <li>
+                        {tdPlan
+                          ? trenchDiggerPaceSentence(tdPlan.maxBuysPerDay, tdPlan.cooldownHours, planView.assets.length > 1)
+                          : `Weathervane's rule: only trades when the ${wvPlan!.maDays}-day trend crosses your ${wvPlan!.hysteresisPct}% band.`}
+                      </li>
+                      <li>{planView.vaultLimitSentence}</li>
+                      <li>{planView.spreadAgreementSentence}</li>
+                    </ul>
                     <p className="small muted">
-                      {tdPlan
-                        ? `Trench Digger's plan rule: at most ${tdPlan.maxBuysPerDay} ${tdPlan.maxBuysPerDay === 1 ? "buy" : "buys"} a day.`
-                        : `Weathervane's plan rule: only trades when the ${wvPlan!.maDays}-day trend crosses your ${wvPlan!.hysteresisPct}% band.`}{" "}
-                      {planView.spreadAgreementSentence}
                       {planView.revokedCount > 0
-                        ? ` Replaces ${activeHostedFarmhand ? `${activeHostedFarmhand.name}'s ` : ""}${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction.`
+                        ? `Replaces ${activeHostedFarmhand ? `${activeHostedFarmhand.name}'s ` : ""}${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction. `
                         : ""}
-                      {" "}Only your wallet can withdraw. Exact permit caps and vault 6-hour ceiling are in Read the fine print.
+                      Only your wallet can withdraw.
                     </p>
                   </>
                 ) : (
@@ -3124,7 +3222,7 @@ export function HireWorkspace({
                               `At most ${planView.rollingWindowTrades} trades every ${planView.windowHours} ${planView.windowHours === 1 ? "hour" : "hours"}, about ${planView.maxReviewTradeUsdCents} per trade at today's prices.`,
                             ],
                             [
-                              "Exact permit limits",
+                              "Exact permission limits",
                               planView.assets
                                 .map((entry) =>
                                   entry.sellCapFormatted && entry.sellBudgetFormatted
@@ -3175,6 +3273,18 @@ export function HireWorkspace({
                           ? JSON.stringify(settingsBundle.payload, null, 2)
                           : ""}
                   </pre>
+                  {(review?.transaction ?? activePlan?.transaction) && (
+                    <p className="small" data-hire-call-summary>
+                      {(() => {
+                        // The same request the signing path sends: the reviewed vault and calldata, with no value.
+                        const tx = (review?.transaction ?? activePlan?.transaction)!;
+                        return describeHireTransaction(
+                          { to: tx.vault, data: tx.data },
+                          { vault: state.address, settingsHash: tx.settingsHash },
+                        );
+                      })()}
+                    </p>
+                  )}
                   {(review?.transaction ?? activePlan?.transaction) && (
                     <details className="flow-envelope">
                       <summary>

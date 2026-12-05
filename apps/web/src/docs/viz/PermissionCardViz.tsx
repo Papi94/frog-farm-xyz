@@ -58,10 +58,10 @@ const CLAUSES: readonly ClauseInfo[] = [
   {
     id: "price-check",
     label: "The price check",
-    exampleValue: "Chainlink minus 2.0%",
-    vaultCheck: "Your vault compares swap output against Chainlink USD feeds minus your allowed spread.",
-    passesExample: "A fill within 2.0% of Chainlink settles directly into your vault.",
-    blocksExample: "A mispriced fill below the floor reverts and leaves every token untouched.",
+    exampleValue: "Up to 2% below Chainlink",
+    vaultCheck: "Your vault compares swap output with Chainlink USD feeds. The default spread is 2% for the pair, 1% per token.",
+    passesExample: "A fill up to 2% below Chainlink settles directly into your vault.",
+    blocksExample: "A fill more than the allowed spread below Chainlink reverts and leaves every token untouched.",
   },
 ];
 
@@ -160,7 +160,7 @@ export function PermissionCardViz() {
               onFocus={() => setSelectedId("price-check")}
               onClick={() => setSelectedId("price-check")}
             >
-              the price check at 2.0%
+              the price check, up to 2% below Chainlink
             </button>
             .
           </p>

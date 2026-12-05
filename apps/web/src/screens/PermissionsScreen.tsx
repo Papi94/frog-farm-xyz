@@ -859,7 +859,7 @@ function HireController({
 
     const expectedFirstId = state.nextGrantId;
     const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
-    const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
+    const operatorName = draft.farmhand === "custom" ? "Your agent" : strategy?.name ?? "Weathervane";
     const farmhandSlug =
       draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? draft.farmhand : undefined;
     const isKnownFarmhand = draft.farmhand !== "custom";

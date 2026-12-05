@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { docsArt } from "./art";
-import { DOCS_CATALOG, DOCS_SECTIONS, LIVE_CHAPTERS } from "./catalog";
+import { LIVE_CHAPTERS } from "./catalog";
 
 export function DocsHome() {
   const featured = LIVE_CHAPTERS.filter((item) => item.featured);
@@ -16,8 +16,7 @@ export function DocsHome() {
           </p>
           <h1>How Frog Farm works</h1>
           <p className="docs-cover-lead">
-            Plain guides to your vault, your own agent, ready-made Farmhands, on-chain permissions, and
-            protections. Every rule is written in plain words and paired with interactive diagrams.
+            How your vault, your agent and your limits work.
           </p>
           <p className="docs-cover-risk">
             <Icon name="shield" /> Agents can lose money. Your vault limits how much.
@@ -63,56 +62,6 @@ export function DocsHome() {
                   Read guide <Icon name="arrow" />
                 </span>
               </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="docs-cover-section" aria-labelledby="docs-map-heading">
-        <div className="docs-section-head">
-          <h2 id="docs-map-heading">All guides</h2>
-          <p>Every topic from creating your vault to networks, terms, and FAQ.</p>
-        </div>
-
-        <div className="docs-map-grid">
-          {DOCS_SECTIONS.map((section) => {
-            const items = DOCS_CATALOG.filter((item) => item.section === section.id);
-            return (
-              <div key={section.id} className="docs-map-card">
-                <h3>{section.title}</h3>
-                <ol className="docs-map-list">
-                  {items.map((item) => {
-                    const num = String(item.order).padStart(2, "0");
-                    return (
-                      <li key={item.slug} className={item.status === "live" ? "is-live" : "is-planned"}>
-                        {item.status === "live" ? (
-                          <Link href={`/docs/${item.slug}`} className="docs-map-row">
-                            <span className="docs-map-num">{num}</span>
-                            <span className="docs-map-meta">
-                              <strong>{item.title}</strong>
-                              <small>{item.summary}</small>
-                            </span>
-                            <span className={`docs-map-status ${item.comingSoon ? "is-soon" : "is-live"}`}>
-                              {item.comingSoon ? "Coming soon" : "Read"}
-                            </span>
-                          </Link>
-                        ) : (
-                          <div className="docs-map-row">
-                            <span className="docs-map-num">{num}</span>
-                            <span className="docs-map-meta">
-                              <strong>{item.title}</strong>
-                              <small>{item.summary}</small>
-                            </span>
-                            <span className={`docs-map-status ${item.comingSoon ? "is-soon" : ""}`}>
-                              {item.comingSoon ? "Coming soon" : "Drafting"}
-                            </span>
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
             );
           })}
         </div>

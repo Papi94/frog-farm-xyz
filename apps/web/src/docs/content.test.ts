@@ -206,13 +206,52 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     expect(networks).toMatch(/Base Sepolia: tokens only\./);
     expect(networks).toContain("pool keeper");
     expect(networks).not.toMatch(/blocks test buys|mispriced/i);
-    expect(networks).toContain("hosted Farmhands, and their signed reports");
+    expect(networks).toContain("Vaults, permissions, Farmhands, and their signed reports.");
     expect(activity).toContain("Base Sepolia has no intake for your own agent's reports yet.");
     expect(byo).toContain("Base Sepolia has no intake for them yet.");
 
     const brief = renderToStaticMarkup(createElement(RosterBriefView));
     expect(brief).not.toMatch(/coming soon/i);
     expect(brief).toContain("/docs/bring-your-own-agent");
+  });
+
+  it("applies the slop-review glossary and drops overclaims across docs", () => {
+    const coverHtml = renderToStaticMarkup(createElement(DocsHome));
+    const coverText = coverHtml.replace(/<[^>]+>/g, " ");
+    expect(coverText).toContain("How your vault, your agent and your limits work.");
+    // The sidebar and Start here list the guides; the home page no longer repeats them in a third map.
+    expect(coverHtml).not.toContain("docs-map-heading");
+    expect(coverText).not.toContain("All guides");
+    expect(coverText).not.toMatch(/interactive diagrams/i);
+    expect(getCatalogItem("faq")?.summary).toBe("Terms and short answers.");
+
+    // "Ready-made" only appears paired with Farmhand, as in "Farmhands are ready-made, automated trading agents".
+    const retired = /ready-made agents?\b|Hosted plan|hosted Farmhand|price floor|on-chain floor|allowed gap|\bgap\b|check-in report|signed check|Farmhand claims|Honest risk|\boperator|live Chainlink price|major crypto shock|signal score|past edge/i;
+    for (const chapter of loadAllLiveChapters()) {
+      if (chapter.slug === "bring-your-own-agent") continue;
+      const html = renderToStaticMarkup(
+        createElement(DocsShell, { currentSlug: chapter.slug, currentTitle: chapter.title }, createElement(DocsChapterView, { chapter })),
+      );
+      // The "For developers" section uses the contract's own terms, such as operator, one click below the plain guide.
+      const visible = html.replace(/<[^>]+>/g, " ").replace(/For developers[\s\S]*?Source:/, " ");
+      expect(visible, `Retired term in ${chapter.slug}`).not.toMatch(retired);
+    }
+
+    const safety = blocksToPlainText(loadDocChapter("safety-and-price-check")!.blocks);
+    expect(safety).toContain("the latest Chainlink price");
+    expect(safety).toContain("up to 2% below Chainlink for the pair. That is 1% per token.");
+    expect(safety).toContain("Strict allows up to 1% below Chainlink for the pair. Standard allows 2%. Relaxed allows 4%.");
+
+    const farmhands = blocksToPlainText(loadDocChapter("the-agents")!.blocks);
+    expect(farmhands).toContain("Farmhands are ready-made, automated trading agents we run for you.");
+    expect(farmhands).toContain("for 72 hours after a large exchange hack");
+
+    const weathervane = DOCS_ROSTER.find((entry) => entry.id === "weathervane")!;
+    expect(weathervane.bullets.map((b) => b.text).join(" ")).toContain("Off by default. When you turn it on, it can veto a buy.");
+    expect(weathervane.riskNote).toMatch(/^Risk: /);
+    const blueChip = DOCS_ROSTER.find((entry) => entry.id === "blue-chip")!;
+    expect(`${blueChip.howItWorks} ${blueChip.shortLine} ${blueChip.lead}`).toContain("not built yet");
+    expect(`${blueChip.howItWorks} ${blueChip.shortLine}`).not.toMatch(/\b10\b/);
   });
 
   it("returns null for unknown or removed slugs", () => {

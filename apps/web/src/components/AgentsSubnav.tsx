@@ -25,18 +25,18 @@ export interface AgentsSubnavItem {
   readonly icon: string;
 }
 
-/** Canonical 4 tabs under Agents: Overview, Set up, Requests, Ready-made. Pairing lives on its own route when opened from an agent link. */
+/** Canonical 4 tabs under Agents: Overview, Set up, Requests, Farmhands. Pairing lives on its own route when opened from an agent link. */
 export function buildAgentsSubnavItems(vault?: Address): readonly AgentsSubnavItem[] {
   return [
     { id: "hub", label: "Overview", href: vaultHref("/agents", vault), icon: "farmer" },
     { id: "templates", label: "Set up", href: vaultHref("/agents/templates", vault), icon: "book" },
     { id: "inbox", label: "Requests", href: vaultHref("/inbox", vault), icon: "journal" },
-    { id: "ready-made", label: "Ready-made", href: vaultHref("/farmhands", vault), icon: "sprout" },
+    { id: "ready-made", label: "Farmhands", href: vaultHref("/farmhands", vault), icon: "sprout" },
   ];
 }
 
 /**
- * Shared sub-navigation across the Agents family: Overview, Set up, Requests (with count badge), and Ready-made.
+ * Shared sub-navigation across the Agents family: Overview, Set up, Requests with its count badge, and Farmhands.
  */
 export function AgentsSubnav({ active, vault, requestsBadge }: AgentsSubnavProps) {
   const { summary: liveSummary } = usePendingRequests();

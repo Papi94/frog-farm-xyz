@@ -581,9 +581,9 @@ export function PlanResults({
     : plan.activity === "sell-only"
       ? "Buying is stopped."
       : plan.liveness.lastCheckAt
-        ? `Last signed check at ${formatUtcTime(plan.liveness.lastCheckAt)}`
+        ? `Last signed report at ${formatUtcTime(plan.liveness.lastCheckAt)}`
         : plan.state === "starting"
-          ? "Waiting for the first signed check."
+          ? "Waiting for the first signed report."
           : undefined;
 
   const bookUnits = book ? BigInt(book.units) : 0n;

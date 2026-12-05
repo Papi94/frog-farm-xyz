@@ -126,13 +126,13 @@ export const BYO_TRUST_PILLARS: readonly TrustPillar[] = [
   {
     id: "limits",
     label: "Limits enforced on-chain",
-    detail: "Limits enforced on-chain; Chainlink price check on by default.",
+    detail: "Price check on by default.",
     icon: "shield",
   },
   {
     id: "signed",
     label: "Every action signed",
-    detail: "Every check-in report and permission request is cryptographically signed and checked.",
+    detail: "Every report is signed. Your browser checks the signature.",
     icon: "permit",
   },
   {
@@ -367,7 +367,7 @@ export const BYO_HOME_STEPS = [
   {
     step: "1",
     title: "Pair your agent",
-    text: "Link OpenCode, Claude Code, or any custom runner using a 4-word check.",
+    text: "Connect Claude Code, OpenCode or your own agent.",
   },
   {
     step: "2",
@@ -378,11 +378,11 @@ export const BYO_HOME_STEPS = [
     ? {
         step: "3",
         title: "Watch it trade",
-        text: "Follow signed check-in reports and verified swaps in your vault.",
+        text: "See every trade and its signed report in your vault.",
       }
     : {
         step: "3",
         title: "Watch practice mode",
-        text: "Follow practice ticks and signed check-in reports in your vault.",
+        text: "Follow practice ticks and signed reports in your vault.",
       },
 ] as const;
