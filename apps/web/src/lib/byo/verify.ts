@@ -109,17 +109,30 @@ export async function verifyPairingBundle(bytes: Uint8Array, chainId: number) {
     fingerprint: fingerprintOf(chainId, pairing.vault, pairing.operator, pairing.reporter) };
 }
 
-export async function verifyProposalRequest(bytes: Uint8Array, chainId: number) {
+/**
+ * Verify the signed AgentProposal envelope for any kind: header, EIP-712 signature, payload hash and, for a reporter,
+ * the operator's authorization. `affectedGrants` names the grants a reporter may touch; it must be its own grant.
+ */
+export async function verifyProposalEnvelope<K extends string, P>(
+  bytes: Uint8Array,
+  chainId: number,
+  acceptKind: (kind: string) => kind is K,
+  parsePayload: (encoded: string, hash: Hex, kind: K) => { payload: P; payloadBytes: Uint8Array },
+  affectedGrants: (payload: P) => readonly bigint[],
+) {
   const bundle = decodeProposalRequest(bytes);
   header(bundle, chainId);
   const raw = bundle.proposal;
-  const proposal = { ...identity(raw), proposer: wireAddress(raw.proposer), nonce: uint64(raw.nonce),
-    basedOnBlock: uint64(raw.basedOnBlock), kind: raw.kind, payloadHash: bytes32(raw.payloadHash), stateHash: bytes32(raw.stateHash) };
+  const base = { ...identity(raw), proposer: wireAddress(raw.proposer), nonce: uint64(raw.nonce),
+    basedOnBlock: uint64(raw.basedOnBlock) };
+  const hashes = { payloadHash: bytes32(raw.payloadHash), stateHash: bytes32(raw.stateHash) };
   const sig = signature(bundle.signature);
-  if ([proposal.vault, proposal.operator, proposal.proposer].includes(zeroAddress)) throw new ByoError("malformed");
-  if (!isProposalKind(proposal.kind)) throw new ByoError("unknown-kind");
+  if ([base.vault, base.operator, base.proposer].includes(zeroAddress)) throw new ByoError("malformed");
+  const kind = raw.kind;
+  if (!acceptKind(kind)) throw new ByoError("unknown-kind");
+  const proposal = { ...base, kind, ...hashes };
   signedRules(proposal, 72n * 3600n, proposal.nonce);
-  const parsed = verifyPayload(bundle.payloadBase64, proposal.payloadHash, proposal.kind);
+  const parsed = parsePayload(bundle.payloadBase64, proposal.payloadHash, kind);
   const typed = byoTypedData("AgentProposal", chainId, proposal);
   const digest = hashTypedData(typed);
   await recoverAs(digest, sig, proposal.proposer);
@@ -137,14 +150,16 @@ export async function verifyProposalRequest(bytes: Uint8Array, chainId: number) 
       !same(authorization.reporter, proposal.proposer) || proposal.issuedAt > BigInt(authorization.expiresAt)) {
     throw new ByoError("reporter-not-authorized");
   }
-  const { payload } = parsed;
-  const affectedGrants = payload.kind === "permit.change" ? payload.replaceGrantIds
-    : payload.kind === "permit.revoke" ? payload.grantIds : [];
   const authorizedGrant = BigInt(authorization.grantId);
-  if (affectedGrants.some((id) => id !== authorizedGrant)) {
+  if (affectedGrants(parsed.payload).some((id) => id !== authorizedGrant)) {
     throw new ByoError("reporter-not-authorized");
   }
   return { ...verified, authorization: auth, authorizationDigest: proof.proof?.digest };
+}
+
+export async function verifyProposalRequest(bytes: Uint8Array, chainId: number) {
+  return verifyProposalEnvelope(bytes, chainId, isProposalKind, verifyPayload, (payload) =>
+    payload.kind === "permit.change" ? payload.replaceGrantIds : payload.kind === "permit.revoke" ? payload.grantIds : []);
 }
 
 export type VerifiedPairing = Awaited<ReturnType<typeof verifyPairingBundle>>;

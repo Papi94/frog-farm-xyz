@@ -4,12 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isAddress, type Address, type Hex } from "viem";
+import { isAddress, type Address, type Hex, type PublicClient } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
+  AdapterRequestCard,
   BYO_WORST_CASE_LINE,
   ByoBadge,
   INBOX_FRAGMENT_SESSION_KEY,
@@ -34,6 +35,8 @@ import {
   resolveScopedValue,
   riskStatusKind,
   saveByoFragment,
+  adapterHeadline,
+  type AdapterInboxReview,
   type ByoAssetSummary,
   type InboxFeedState,
   type ScopedState,
@@ -61,10 +64,12 @@ import type { WalletSessionState } from "@/lib/auth/session";
 import {
   ByoError,
   decodeFragment,
+  decodeProposalRequest,
   encodeProposalRequestFragment,
   type GrantFields,
   type ProposalPayload,
 } from "@/lib/byo/bundle";
+import { isAdapterProposalBytes, reviewAdapterProposal, type AdapterReviewResult } from "@/lib/byo/adapterProposal";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
 import type { BlockCode, Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyProposalRequest, type VerifiedProposal } from "@/lib/byo/verify";
@@ -85,8 +90,9 @@ import type { TxState } from "@/lib/tx";
 
 export type InboxReviewState =
   | { kind: "empty" }
-  | { kind: "dismissed"; proposalId: string; headline: string; verified: VerifiedProposal }
-  | { kind: "blocked"; code: BlockCode; verified?: VerifiedProposal; targetChainId?: number }
+  | { kind: "dismissed"; proposalId: string; headline: string; verified: { proposal: { vault: Address } } }
+  | { kind: "blocked"; code: BlockCode; verified?: { chainId: number }; targetChainId?: number }
+  | AdapterInboxReview
   | {
       kind: "preview-only";
       verified: VerifiedProposal;
@@ -415,6 +421,26 @@ export function InboxView({
             </section>
           );
         })()
+      ) : review.kind === "adapter" ? (
+        <AdapterRequestCard
+          config={config}
+          review={review}
+          account={account}
+          txState={txState}
+          txCancelled={txCancelled}
+          onSign={onSign}
+          onDismiss={onDismiss}
+          onConnectWallet={onConnectWallet}
+          onSwitchNetwork={onSwitchNetwork}
+          onRetry={onRetry}
+          onResetTx={onResetTx}
+          footer={
+            <details className="game-fine-print">
+              <summary>Paste a different request link</summary>
+              <div className="game-fine-print-body">{renderPasteForm(true)}</div>
+            </details>
+          }
+        />
       ) : review.kind === "preview-only" ? (
         (() => {
           const { verified, assets, nowSeconds } = review;
@@ -911,6 +937,33 @@ export function InboxView({
  * - Opening any item (or loading a fragment link `/inbox/#<bundle>`) runs the exact U5 fragment-link flow:
  *   browser EIP-712 verification, live on-chain vault state checks, simulation, and local browser dismissals.
  */
+/** Turns an adapter review into the inbox state, with a fee estimate when the owner can sign. */
+async function adapterReviewState(
+  result: AdapterReviewResult,
+  client: PublicClient,
+  account: Address | undefined,
+  canSign: boolean,
+  config: ChainConfig,
+  previous?: AdapterInboxReview,
+  recheckNotice?: string,
+): Promise<InboxReviewState> {
+  if (result.status === "blocked") {
+    return { kind: "blocked", code: result.code, verified: result.verified };
+  }
+  const tx = result.transaction;
+  const fee = tx
+    ? await estimateNetworkFee(client, { account: tx.account, to: tx.to, data: tx.data }, config.chain.nativeCurrency)
+    : undefined;
+  return {
+    kind: "adapter",
+    result,
+    mode: !account ? "connect-wallet" : !canSign ? "switch-network" : "ready",
+    estimatedFeeLabel: fee?.label,
+    recheckRevision: previous ? (previous.recheckRevision ?? 0) + (recheckNotice ? 1 : 0) : undefined,
+    recheckNotice,
+  };
+}
+
 export function InboxScreen() {
   const { config, account, canSign, pickChain, selectedVault, selectVault } = useFarm();
   const { list } = useFarmVaults();
@@ -1087,11 +1140,20 @@ export function InboxScreen() {
   const activeVaultForDismiss =
     rawReview.kind === "ready" || rawReview.kind === "preview-only" || rawReview.kind === "dismissed"
       ? rawReview.verified.proposal.vault
-      : activeInboxVault;
+      : rawReview.kind === "adapter"
+        ? rawReview.result.verified.proposal.vault
+        : activeInboxVault;
   const [dismissedRaw, setDismissedRaw] = useLocalStorage(dismissedStorageKey(config.id, activeVaultForDismiss));
   const dismissedIds = parseDismissedIds(dismissedRaw);
 
   const review: InboxReviewState = (() => {
+    if (rawReview.kind === "adapter") {
+      const { verified } = rawReview.result;
+      const id = proposalDismissId(verified.proposal);
+      if (dismissedIds.includes(id)) {
+        return { kind: "dismissed", proposalId: id, headline: adapterHeadline(verified.payload.purpose), verified };
+      }
+    }
     if (rawReview.kind === "ready" || rawReview.kind === "preview-only") {
       const id = proposalDismissId(rawReview.verified.proposal);
       if (dismissedIds.includes(id)) {
@@ -1118,6 +1180,23 @@ export function InboxScreen() {
       let verified: VerifiedProposal;
       try {
         bytes = decodeFragment(extractedFragment);
+        if (isAdapterProposalBytes(bytes)) {
+          if (!client) {
+            setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: "state-unavailable" } });
+            return;
+          }
+          const result = await reviewAdapterProposal(bytes, {
+            client,
+            chainId: config.id,
+            vault: explicitUrlVault ?? (decodeProposalRequest(bytes).proposal.vault.toLowerCase() as Address),
+            account: account && canSign ? account : undefined,
+            now: nowSeconds,
+            signal: controller.signal,
+          });
+          if (!active || controller.signal.aborted) return;
+          setReviewRecord({ key: reviewKey, state: await adapterReviewState(result, client, account, canSign, config) });
+          return;
+        }
         verified = await verifyProposalRequest(bytes, config.id);
       } catch (err) {
         if (!active) return;
@@ -1300,8 +1379,8 @@ export function InboxScreen() {
   );
 
   const handleDismiss = useCallback(() => {
-    if (review.kind !== "ready" && review.kind !== "preview-only") return;
-    const id = proposalDismissId(review.verified.proposal);
+    if (review.kind !== "ready" && review.kind !== "preview-only" && review.kind !== "adapter") return;
+    const id = proposalDismissId(review.kind === "adapter" ? review.result.verified.proposal : review.verified.proposal);
     if (!dismissedIds.includes(id)) {
       setDismissedRaw(JSON.stringify([...dismissedIds, id]));
     }
@@ -1313,7 +1392,58 @@ export function InboxScreen() {
     setDismissedRaw(remaining.length > 0 ? JSON.stringify(remaining) : null);
   }, [review, dismissedIds, setDismissedRaw]);
 
+  const signAdapter = useCallback(async (current: AdapterInboxReview) => {
+    if (!client || !account || !canSign || !current.result.transaction) return;
+    const fragment = extractFragmentInput(fragmentInput);
+    if (!fragment) return;
+    setTxCancelled(false);
+    // Re-run every check and the simulation right before the wallet opens. Anything that moved resets the card.
+    const fresh = await reviewAdapterProposal(decodeFragment(fragment), {
+      client, chainId: config.id, vault: current.result.verified.proposal.vault, account,
+    });
+    const before = current.result;
+    const unchanged = fresh.status === "review" && fresh.transaction !== undefined && before.transaction !== undefined &&
+      fresh.verified.digest === before.verified.digest && fresh.report.tier === before.report.tier &&
+      fresh.report.liveCodehash === before.report.liveCodehash && fresh.transaction.data === before.transaction.data &&
+      same(fresh.transaction.to, before.transaction.to) && same(fresh.transaction.account, before.transaction.account);
+    if (!unchanged) {
+      setReviewRecord({
+        key: reviewKey,
+        state: await adapterReviewState(fresh, client, account, canSign, config, current,
+          "Something changed since you opened this request. Check it again before signing."),
+      });
+      return;
+    }
+    const builtTx = fresh.transaction!;
+    let rejected = false;
+    await tx.run(config.id, async () => {
+      const connection = getConnection(wagmi);
+      if (connection.chainId !== builtTx.chainId || !connection.address || !same(connection.address, builtTx.account)) {
+        throw new Error("The connected wallet or network changed. Review this request again.");
+      }
+      try {
+        return await sendTransaction(wagmi, {
+          chainId: builtTx.chainId,
+          account: builtTx.account,
+          to: builtTx.to,
+          data: builtTx.data,
+        });
+      } catch (err) {
+        if (isWalletRejectionError(err)) rejected = true;
+        throw err;
+      }
+    });
+    if (rejected) {
+      setTxCancelled(true);
+      tx.reset();
+    }
+  }, [client, account, canSign, fragmentInput, config, reviewKey, wagmi, tx]);
+
   const handleSign = useCallback(async () => {
+    if (review.kind === "adapter") {
+      await signAdapter(review);
+      return;
+    }
     if (review.kind !== "ready" || !client || !account || !canSign) return;
     if (
       review.verified.payload.kind !== "permit.revoke" &&
@@ -1404,7 +1534,7 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter]);
 
   const queryVaultRaw = params.get("vault");
   const navVault =

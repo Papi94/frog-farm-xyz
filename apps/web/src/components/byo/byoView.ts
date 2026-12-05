@@ -17,6 +17,7 @@ import {
   type ProposalReason,
 } from "@/lib/byo/bundle";
 import type { GrantTightening, reviewPairingFragment, reviewProposalFragment } from "@/lib/byo/proposal";
+import { ADAPTER_ENABLE_KIND, parseAdapterEnablePayload } from "@/lib/byo/adapterProposal";
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { parseAmount, shortAddress } from "@/lib/format";
 import type { ProposalsPageProposal } from "@/lib/indexer/generated";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import { decodePayloadBytes } from "@/lib/reports/payload";
+import { ADAPTER_KIND_LABEL, adapterHeadline } from "./adapterView";
 
 /** Mandatory plain-language notice parts shown wherever owners set up or pair a BYO agent. */
 export const BYO_NO_LIABILITY_PARTS = {
@@ -485,6 +487,16 @@ export function summarizeIndexedProposal(
   item: ProposalsPageProposal,
   chainId: number,
 ): IndexedProposalPreview {
+  if ((item.kind as string) === ADAPTER_ENABLE_KIND) {
+    try {
+      const decoded = decodePayloadBytes(item.request.payloadBase64);
+      if (typeof decoded === "string") throw new Error(decoded);
+      const payload = parseAdapterEnablePayload(decoded, chainId);
+      return { headline: adapterHeadline(payload.purpose), kindLabel: ADAPTER_KIND_LABEL, reason: null, payloadValid: true };
+    } catch {
+      return { headline: ADAPTER_KIND_LABEL, kindLabel: ADAPTER_KIND_LABEL, reason: null, payloadValid: false };
+    }
+  }
   const kindLabel = formatProposalKindLabel(item.kind);
   try {
     const decoded = decodePayloadBytes(item.request.payloadBase64);
