@@ -541,7 +541,7 @@ function signedBasketOptions(draft: HireSettingsDraft, advanced: HostedHireAdvan
   }
   const isTrenchDigger = draft.farmhand === "trench-digger";
   const derived = isTrenchDigger ? trenchDiggerBuyCap(draft, stableDecimals) : undefined;
-  if (isTrenchDigger && derived === undefined) throw new Error("Choose a valid buy size and deeper-dip multiplier within the permit’s limits.");
+  if (isTrenchDigger && derived === undefined) throw new Error("Choose a valid buy size and deeper-dip multiplier within the permission’s limits.");
 
   for (const row of draft.basket) {
     const key = row.address.toLowerCase();
@@ -1132,7 +1132,7 @@ export function validateHireSettings(
         id: "td-buy-size-invalid",
         field: "buySize",
         severity: "error",
-        message: `Enter a positive ${draft.stableSymbol} buy amount within the permit’s limit and token precision.`,
+        message: `Enter a positive ${draft.stableSymbol} buy amount within the permission’s limit and token precision.`,
         fix: {
           label: `Set to 25 ${draft.stableSymbol}`,
           apply: (d) => ({ ...d, buySize: "25" }),
@@ -1171,9 +1171,9 @@ export function validateHireSettings(
         id: "td-max-buys-rate",
         field: "maxBuysPerDay",
         severity: "error",
-        message: `Max ${draft.maxBuysPerDay} buys per day exceeds your permit rate of ${dailyAllowedByGrant} trades per day.`,
+        message: `Max ${draft.maxBuysPerDay} buys per day exceeds your permission’s rate of ${dailyAllowedByGrant} trades per day.`,
         fix: {
-          label: `Match permit at ${dailyAllowedByGrant} per day`,
+          label: `Match permission at ${dailyAllowedByGrant} per day`,
           apply: (d) => ({ ...d, maxBuysPerDay: dailyAllowedByGrant }),
         },
       });
@@ -1196,7 +1196,7 @@ export function validateHireSettings(
       id: "bc-coming-later",
       field: "farmhand",
       severity: "error",
-      message: "Blue Chip is a Base mainnet stocks specialist coming later.",
+      message: "Blue Chip is not built yet. It is planned for tokenized stocks on Base mainnet.",
       fix: {
         label: "Switch to Weathervane",
         apply: (d) => ({ ...d, farmhand: "weathervane" }),
@@ -1431,11 +1431,11 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
   }
 
   if (draft.farmhand === "blue-chip") {
-    return "Blue Chip is a Base mainnet stocks specialist coming later.";
+    return "Blue Chip is not built yet. It is planned for tokenized stocks on Base mainnet.";
   }
 
   if (draft.farmhand === "custom") {
-    return `Allow your outside operator to trade ${marketText} against ${draft.stableSymbol} within your per-trade caps, rate window, and Chainlink price floor.`;
+    return `Allow your own agent to trade ${marketText} against ${draft.stableSymbol} within your per-trade caps, rate window and price check.`;
   }
 
   const asset = symbols[0] ?? "your asset";

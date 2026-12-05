@@ -8,7 +8,7 @@ import { BYO_TRUST_PILLARS, protectionsHref } from "@/lib/byoTemplates";
 export interface TrustStripProps {
   /** Active vault so every trust item links straight to that vault's Protections tab. */
   vault?: Address;
-  /** Compact inline strip for the Home signpost; full card strip elsewhere. */
+  /** Compact inline strip for the Home signpost, plain chips plus one link. Full card strip elsewhere. */
   compact?: boolean;
   className?: string;
 }
@@ -26,15 +26,15 @@ export function TrustStrip({ vault, compact = false, className = "" }: TrustStri
         <ul className="ff-trust-list">
           {BYO_TRUST_PILLARS.map((item) => (
             <li key={item.id}>
-              <Link href={href} className="ff-trust-pill" title={item.detail}>
+              <span className="ff-trust-pill" title={item.detail}>
                 <Icon name={item.icon} />
                 <span>{item.label}</span>
-              </Link>
+              </span>
             </li>
           ))}
         </ul>
         <Link href={href} className="ff-trust-protections-link">
-          Protections <Icon name="arrow" />
+          How your vault protects you <Icon name="arrow" />
         </Link>
       </div>
     );

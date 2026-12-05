@@ -86,7 +86,7 @@ export function resolveTradeToastAgentName(input: {
   if (input.heartbeatPlanKind === "byo") {
     return "Your own agent";
   }
-  return "Hosted plan";
+  return "Farmhand";
 }
 
 function formatExactExecutionAmount(

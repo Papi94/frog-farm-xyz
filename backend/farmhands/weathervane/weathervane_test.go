@@ -262,12 +262,12 @@ func TestRegimeRebuildsTheSameFromAnyWindow(t *testing.T) {
 func TestActsOnTheFirstTickAfterAFlip(t *testing.T) {
 	o := eval(t, settings(nil), mkt(now, flipOn))
 	wantTrade(t, o, sdk.ActionBuy, sdktest.USDC(20), CodeTrendOn,
-		"Bought 20 tUSDC of tWBTC. tWBTC closed 3.02% above its 50-day average, so the trend turned on and Weathervane is building toward its 60% target.")
+		"Spent 20 tUSDC on tWBTC. tWBTC closed 3.02% above its 50-day average, so the trend turned on and Weathervane is building toward its 60% target.")
 
 	held := mkt(now, flipOff).AssetBalance(big.NewInt(1_000_000)).StableBalance(sdktest.USDC(500))
 	o = eval(t, settings(nil), held)
 	wantTrade(t, o, sdk.ActionSell, big.NewInt(capSats), CodeTrendOff,
-		"Sold 20 tUSDC of tWBTC. tWBTC closed 3.04% below its 50-day average, so Weathervane is moving to cash.")
+		"Sold tWBTC worth 20 tUSDC. tWBTC closed 3.04% below its 50-day average, so Weathervane is moving to cash.")
 	// The same before midnight still sees the old trend: no artificial delay, and no early action either.
 	o = eval(t, settings(nil), mkt(now.Add(-10*time.Minute), series{closes: append(flatThen(60, 52_000_00000000), flatThen(90, 48_500_00000000)...), today: px}))
 	wantHold(t, o, CodeInCash, "")
@@ -332,11 +332,11 @@ func TestTrimAndFullExit(t *testing.T) {
 	// 0.016 tWBTC is $800 of a $1,000 field: 80%, 20 points over the 60% target.
 	heavy := mkt(now, stayOn).AssetBalance(big.NewInt(1_600_000)).StableBalance(sdktest.USDC(200))
 	wantTrade(t, eval(t, settings(nil), heavy), sdk.ActionSell, big.NewInt(capSats), CodeTrim,
-		"Trimmed 20 tUSDC of tWBTC to stay near the 60% target. tWBTC rose to 80% of the vault during the uptrend.")
+		"Sold tWBTC worth 20 tUSDC to stay near the 60% target. tWBTC rose to 80% of the vault during the uptrend.")
 	// A last chunk that fits in one sell sells the whole balance.
 	last := mkt(now, stayOff).AssetBalance(big.NewInt(30_000))
 	wantTrade(t, eval(t, settings(nil), last), sdk.ActionSell, big.NewInt(30_000), CodeExitFinal,
-		"Sold the remaining 15 tUSDC of tWBTC to reach 100 percent tUSDC. The 50-day trend is off.")
+		"Sold the last tWBTC, worth 15 tUSDC. Now 100 percent tUSDC. The 50-day trend is off.")
 }
 
 // STRATEGY.md 10.3: a risk-off exit during a storm, with buys paused, still sells one cap.
@@ -425,7 +425,7 @@ func TestExitToCashOnPark(t *testing.T) {
 	b := bought(mkt(now, stayOn).AssetBalance(big.NewInt(1_200_000)).StableBalance(sdktest.USDC(280)), 10*24*time.Hour, 720, 60_000_00000000, 1_200_000)
 	o := eval(t, set, b)
 	wantTrade(t, o, sdk.ActionSell, big.NewInt(capSats), CodeParkExit,
-		"Sold 20 tUSDC of tWBTC to move to cash. Weathervane is parked and set to exit to cash before it stops.")
+		"Sold tWBTC worth 20 tUSDC to move to cash. A safeguard stopped Weathervane, and it is set to move to cash before it stops.")
 	if !isPark(o) {
 		t.Fatal("the exit does not latch the park")
 	}

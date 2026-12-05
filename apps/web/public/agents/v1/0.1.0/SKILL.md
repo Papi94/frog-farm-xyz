@@ -145,7 +145,11 @@ If your host already lists the frogfarm MCP tools, use them. Call `vault_status`
 `practiceMode`. Do not look for the binary on disk. Never search the user's home directory, and never open, grep or
 parse host configuration files such as `~/.claude.json`, `.mcp.json`, `~/.codex/config.toml`,
 `~/.config/opencode/*` or `.cursor/mcp.json`, or anything under `~/.ssh`, keychains or key directories. If you
-need the binary's path or hash, ask the user to paste `frogfarm-agent version` and `shasum -a 256 <path>`.
+built and registered the binary yourself earlier in this conversation, you already know its path. One narrow
+exception to the rule on config files: if, earlier in this conversation, you wrote or copied the project-local
+MCP config from the Frog Farm template, `opencode.json` or `.mcp.json` in the current project directory, you may
+read that one file at go-live, as section 6 says. Otherwise, if you need the binary's path or hash, ask the user to paste `frogfarm-agent version`
+and `shasum -a 256 <path>`.
 
 Otherwise, register it. The MCP tools run on this machine over stdio, open no network port, and start key-free in
 practice mode. Use the absolute path of the binary and the user's vault address.
@@ -212,13 +216,31 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
    - the binary's self-report matches it: `vault_status` returns `result.manifest.binary.sha256`, which the running
      binary computes from its own executable. A self-report alone is not proof, because a modified binary can
      report any value;
-   - the user's own hash matches it too: ask the user to paste `shasum -a 256 <path>` for the exact path their MCP
-     config runs, in this session. Never reuse a path from memory or an earlier session. If the user gives no path
-     or no hash, stay in practice;
+   - a hash you did not take from the binary matches it too, for the exact path the MCP config runs:
+     - if, earlier in this conversation, you built that binary from the pinned commit in section 3 and registered
+       it yourself, check it yourself. Registered yourself means you ran the `mcp add` command with that exact
+       absolute path, or you wrote or copied the Frog Farm template's project-local config, `opencode.json` or
+       `.mcp.json` in the current project directory. For a config you wrote or copied, read that one file only to
+       confirm its command is the path you built. If the command is `{env:FROGFARM_AGENT_BIN}` or
+       `${FROGFARM_AGENT_BIN}`, run `printenv FROGFARM_AGENT_BIN` and confirm it prints that path. Then run
+       `shasum -a 256 <that path>`. This is not a disk search. Never search the home directory, and never open
+       global or home configs such as `~/.claude.json` or `~/.config/opencode/*`;
+     - otherwise, for example a prebuilt release or a path the user gave you, ask the user to paste
+       `shasum -a 256 <path>` for the exact path their MCP config runs, in this conversation. Never reuse a path
+       from memory or an earlier conversation. If the user gives no path or no hash, stay in practice;
    - the user asked to go live in this conversation.
 
-   Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call
-   `vault_status` and confirm `practiceMode: false` before any trade; if it still says practice, stop. Call
+   When every item passes, show the user one line with the hash shortened, such as
+   `✓ Agent program matches the signed release, sha256 5f95…a982`. The user only has to say "go live".
+
+   Then switch to live. If you registered the server yourself earlier in this conversation, update that same
+   registration with `--live` in place of `--practice`, and change nothing else. In Claude Code, run
+   `claude mcp remove --scope project frogfarm`, then the section 4 `claude mcp add` command with `--live`. In a
+   project-local `opencode.json` or `.mcp.json` you wrote or copied, run
+   `perl -pi -e 's/"--practice"/"--live"/' <that file>`. Then ask the user to restart the host and continue this
+   conversation, in Claude Code with `claude --continue`. Otherwise ask the user to change `--practice` to `--live`
+   in their MCP config and restart the host session. Call `vault_status` and confirm `practiceMode: false` before
+   any trade; if it still says practice, stop. Call
    `authorize_reporter` again and see `submission.status: accepted` before you send any report. Before every trade,
    run the same four steps. `execute_trade` sizes the trade to the cap, the budget left and the vault balance,
    enforces the price floor, and simulates again before it sends.

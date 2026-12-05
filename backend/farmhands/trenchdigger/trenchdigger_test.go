@@ -96,7 +96,7 @@ func TestNoDip(t *testing.T) {
 func TestTriggers(t *testing.T) {
 	// 53,000 to 50,000 is 5.66%.
 	wantBuy(t, eval(t, settings(""), dropped24h(calm(), 53_000_00000000)), 10, CodeDip24h,
-		"Bought 10 tUSDC of tWBTC. tWBTC dropped 5.66% in 24 hours.")
+		"Spent 10 tUSDC on tWBTC. tWBTC dropped 5.66% in 24 hours.")
 	// 4.9% does not fire.
 	wantHold(t, eval(t, settings(""), dropped24h(calm(), 52_576_00000000)), CodeNoDip, "")
 
@@ -104,7 +104,7 @@ func TestTriggers(t *testing.T) {
 	d := flat(40, price)
 	d[25] = 65_000_00000000
 	wantBuy(t, eval(t, settings(""), calm().Daily(d...)), 10, CodeBelowHigh,
-		"Bought 10 tUSDC of tWBTC. tWBTC is 23.07% below its 30 day high of $65,000.")
+		"Spent 10 tUSDC on tWBTC. tWBTC is 23.07% below its 30 day high of $65,000.")
 	// The same high 35 days ago is outside the window.
 	d = flat(40, price)
 	d[3] = 65_000_00000000
@@ -113,7 +113,7 @@ func TestTriggers(t *testing.T) {
 	// A 20-day average of 56,000: 10.71% below.
 	avgOnly := strings.Replace(settings(""), `{"kind":"drop24hPct","pct":5},{"kind":"belowHighPct","days":30,"pct":20},`, "", 1)
 	wantBuy(t, eval(t, avgOnly, calm().Daily(flat(40, 56_000_00000000)...)), 10, CodeBelowAvg,
-		"Bought 10 tUSDC of tWBTC. tWBTC is 10.71% below its 20 day average of $56,000.")
+		"Spent 10 tUSDC on tWBTC. tWBTC is 10.71% below its 20 day average of $56,000.")
 }
 
 func TestDeepestTriggerWins(t *testing.T) {
@@ -148,7 +148,7 @@ func TestDeeperDipTiersStayWithinTheCap(t *testing.T) {
 func TestPacing(t *testing.T) {
 	dip := func() *sdktest.Builder { return dropped24h(calm(), 53_000_00000000) }
 	wantHold(t, eval(t, settings(""), dip().Trade(6*time.Hour, sdk.ActionBuy, sdktest.USDC(10))), CodeCooldown,
-		"Held. The last buy was less than 12 hours ago. Next buy can happen after Dec 4 18:30 UTC.")
+		"The last buy was less than 12 hours ago. The next buy can happen after Dec 4 18:30 UTC.")
 	wantBuy(t, eval(t, settings(""), dip().Trade(13*time.Hour, sdk.ActionBuy, sdktest.USDC(10))), 10, CodeDip24h, "")
 	wantHold(t, eval(t, settings(""), dip().Trade(23*time.Hour, sdk.ActionBuy, sdktest.USDC(10)).Trade(13*time.Hour, sdk.ActionBuy, sdktest.USDC(10))),
 		CodeMaxBuys, "Held. Already bought 2 times in the last 24 hours, the most allowed.")

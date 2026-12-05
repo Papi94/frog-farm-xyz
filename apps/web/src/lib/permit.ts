@@ -2,6 +2,7 @@ import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS,
 import { type Hex } from "viem";
 import type { ActivityItem, GrantView, VaultState } from "./chainReads";
 import { formatDuration, formatTokenAmount, formatUtc, parseAmount } from "./format";
+import { formatBpsPercent } from "./protections";
 import { tokenMeta } from "./tokens";
 import { DEFAULT_MAX_EXECUTIONS_PER_WINDOW, DEFAULT_WINDOW_SECONDS, type GrantParamsInput, type TokenConfigInput } from "./vaultCalls";
 import { parseRateLimit, WINDOW_PRESETS, type WizardForm, type WizardSide } from "./wizard";
@@ -77,10 +78,37 @@ export function permitProtection(first?: OracleSetting, second?: OracleSetting):
 
 export function protectionText(protection: PermitProtection): string {
   switch (protection.kind) {
-    case "unprotected": return "Price check off. The vault sets no Chainlink price floor, so Farmhands bound each trade by a fresh venue quote less your slippage limit.";
-    case "unknown": return "Price protection could not be determined.";
-    case "protected": return `The Chainlink price floor allows up to ${(protection.spreadBps / 100).toFixed(2)}% below the oracle value.`;
+    case "unprotected": return "Price check off. The vault does not compare trades with Chainlink, so Farmhands bound each trade by a fresh venue quote less your slippage limit.";
+    case "unknown": return "The price check could not be read.";
+    case "protected": return `Price check: up to ${formatBpsPercent(protection.spreadBps)} below Chainlink for the pair.`;
   }
+}
+
+/**
+ * The price check for one grant in the Protections tab's terms: the pair figure first, then each token's own
+ * spread, from the same on-chain token settings the vault enforces. With a token's check off it names that token
+ * and the same bound the Protections tab states. Unknown settings fall back to protectionText.
+ */
+export function grantPriceCheckText(grant: GrantView, state: VaultState, config: ChainConfig): string {
+  const protection = grantPermitProtection(grant, state);
+  const setting = (address: string) => state.tokens.find((token) => token.address.toLowerCase() === address.toLowerCase())?.config;
+  const input = tokenMeta(state, grant.tokenIn, config);
+  const output = tokenMeta(state, grant.tokenOut, config);
+  if (protection.kind === "protected") {
+    const inBps = setting(grant.tokenIn)!.maxSpreadBps;
+    const outBps = setting(grant.tokenOut)!.maxSpreadBps;
+    const perToken = inBps === outBps
+      ? `${formatBpsPercent(inBps)} per token`
+      : `${formatBpsPercent(inBps)} for ${input.symbol} · ${formatBpsPercent(outBps)} for ${output.symbol}`;
+    return `Price check: up to ${formatBpsPercent(protection.spreadBps)} below Chainlink · ${perToken}`;
+  }
+  if (protection.kind === "unprotected") {
+    const off = [grant.tokenIn, grant.tokenOut]
+      .filter((address) => setting(address)?.oracleCheckDisabled)
+      .map((address) => tokenMeta(state, address, config).symbol);
+    return `Price check off for ${off.join(" and ")}. The vault does not compare these trades with Chainlink, so Farmhands bound each trade by a fresh venue quote less your slippage limit.`;
+  }
+  return protectionText(protection);
 }
 
 type PermitToken = { symbol: string; decimals?: number };
@@ -128,8 +156,8 @@ export function storedPermitSentence(name: string, grant: PermitLimits & Pick<Gr
 
 export function replacementPermitDiff(original: GrantView, replacement: GrantParamsInput, state: VaultState, config: ChainConfig) {
   return {
-    before: storedPermitSentence("The operator", original, state, config),
-    after: storedPermitSentence("The operator", replacement, state, config),
+    before: storedPermitSentence("Your agent", original, state, config),
+    after: storedPermitSentence("Your agent", replacement, state, config),
   };
 }
 

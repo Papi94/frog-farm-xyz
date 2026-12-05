@@ -2,15 +2,28 @@
 
 import { useId, useState } from "react";
 import { Icon } from "@/components/icons";
+import { PROTECTION_PRESETS } from "@/lib/protections";
 
 const REFERENCE_PRICE = 2000;
 const MIN_PCT = -5.0;
 const MAX_PCT = 1.5;
-const SPREAD_OPTIONS = [
-  { pct: 1.0, label: "1.0% tight" },
-  { pct: 1.5, label: "1.5% medium" },
-  { pct: 2.0, label: "2.0% default" },
-] as const;
+
+/**
+ * The vault's Strict, Standard, and Relaxed choices, stated as the pair total. A swap's minimum output adds the
+ * input and output tokens' spreads, so a pair allows twice the per-token figure.
+ */
+export const PRICE_CHECK_SPREAD_OPTIONS = PROTECTION_PRESETS.map((preset) => ({
+  id: preset.id,
+  pairPct: (preset.maxSpreadBps * 2) / 100,
+  perTokenPct: preset.maxSpreadBps / 100,
+  label: `${preset.label} ${formatPct((preset.maxSpreadBps * 2) / 100)}`,
+}));
+
+const DEFAULT_PAIR_PCT = PRICE_CHECK_SPREAD_OPTIONS.find((option) => option.id === "standard")?.pairPct ?? 2;
+
+function formatPct(pct: number): string {
+  return `${Number.isInteger(pct) ? pct.toFixed(0) : pct.toString()}%`;
+}
 
 function pctToSvgX(pct: number): number {
   const minX = 28;
@@ -71,7 +84,8 @@ function PriceScaleEmblem({ allowed }: { allowed: boolean }) {
 
 export function PriceCheckViz() {
   const sliderId = useId();
-  const [spreadPct, setSpreadPct] = useState<number>(2.0);
+  const [spreadPct, setSpreadPct] = useState<number>(DEFAULT_PAIR_PCT);
+  const perTokenPct = spreadPct / 2;
   const [fillOffsetPct, setFillOffsetPct] = useState<number>(-0.6);
 
   const floorPct = -spreadPct;
@@ -97,17 +111,18 @@ export function PriceCheckViz() {
         <div>
           <span className="docs-viz-tag">Interactive illustration · Example prices, not live data</span>
           <h3 id="viz-price-check-title" className="docs-viz-title">
-            Test the price check floor
+            Test the price check
           </h3>
         </div>
-        <div className="docs-viz-controls" role="group" aria-label="Allowed spread">
-          {SPREAD_OPTIONS.map((opt) => (
+        <div className="docs-viz-controls" role="group" aria-label="Allowed spread for the pair">
+          {PRICE_CHECK_SPREAD_OPTIONS.map((opt) => (
             <button
-              key={opt.pct}
+              key={opt.id}
               type="button"
-              className={`docs-seg-btn ${spreadPct === opt.pct ? "is-active" : ""}`}
-              aria-pressed={spreadPct === opt.pct}
-              onClick={() => setSpreadPct(opt.pct)}
+              className={`docs-seg-btn ${spreadPct === opt.pairPct ? "is-active" : ""}`}
+              aria-pressed={spreadPct === opt.pairPct}
+              title={`${formatPct(opt.perTokenPct)} per token`}
+              onClick={() => setSpreadPct(opt.pairPct)}
             >
               {opt.label}
             </button>
@@ -121,7 +136,7 @@ export function PriceCheckViz() {
           className="docs-price-svg"
           viewBox="0 0 740 202"
           role="img"
-          aria-label={`Price check ruler. Chainlink price is ${formatUsd(REFERENCE_PRICE)}. Allowed floor is ${formatUsd(
+          aria-label={`Price check ruler. Chainlink price is ${formatUsd(REFERENCE_PRICE)}. Minimum allowed price is ${formatUsd(
             floorPrice,
           )}. Current fill is ${formatUsd(fillPrice)} and is ${allowed ? "allowed" : "blocked"}.`}
         >
@@ -141,11 +156,11 @@ export function PriceCheckViz() {
           {/* Outer wooden ruler frame */}
           <rect x="24" y="76" width="692" height="62" rx="13" fill="#fbf5e6" stroke="#162e20" strokeWidth="2.6" />
 
-          {/* Blocked zone: left of floor */}
+          {/* Blocked zone: below the minimum allowed price */}
           <rect x={minX} y="80" width={Math.max(0, floorX - minX)} height="54" rx="9" fill="#f7ddd3" />
           <rect x={minX} y="80" width={Math.max(0, floorX - minX)} height="54" rx="9" fill="url(#ff-blocked-hatch)" />
 
-          {/* Allowed spread band: floor to Chainlink */}
+          {/* Allowed spread band: minimum allowed price to Chainlink */}
           <rect x={floorX} y="80" width={Math.max(0, chainlinkX - floorX)} height="54" fill="#e4f0cf" />
 
           {/* Better than Chainlink zone */}
@@ -156,7 +171,7 @@ export function PriceCheckViz() {
             BLOCKED ZONE
           </text>
           <text x={(floorX + chainlinkX) / 2} y="117" textAnchor="middle" className="docs-svg-band-label is-allowed">
-            {spreadPct.toFixed(1)}% GAP
+            {formatPct(spreadPct)} SPREAD
           </text>
           <text x={(chainlinkX + maxX) / 2} y="117" textAnchor="middle" className="docs-svg-band-label is-allowed">
             AT OR ABOVE
@@ -175,11 +190,11 @@ export function PriceCheckViz() {
             );
           })}
 
-          {/* Price floor boundary stake */}
+          {/* Minimum allowed price boundary */}
           <line x1={floorX} y1="68" x2={floorX} y2="146" stroke="#b04334" strokeWidth="3.2" strokeDasharray="5 3" />
           <rect x={floorX - 66} y="172" width="132" height="24" rx="8" fill="#f9e6df" stroke="#b04334" strokeWidth="1.8" />
           <text x={floorX} y="188" textAnchor="middle" className="docs-svg-pin-label is-blocked">
-            Floor {formatUsd(floorPrice)}
+            Minimum {formatUsd(floorPrice)}
           </text>
 
           {/* Re-stroke Chainlink stake line across track for clarity */}
@@ -254,10 +269,10 @@ export function PriceCheckViz() {
             Fair pool -0.5%
           </button>
           <button type="button" className="docs-mini-btn" onClick={() => setFillOffsetPct(floorPct)}>
-            Exact floor {formatSignedPct(floorPct)}
+            At the minimum {formatSignedPct(floorPct)}
           </button>
-          <button type="button" className="docs-mini-btn" onClick={() => setFillOffsetPct(-3.5)}>
-            Mispriced pool -3.5%
+          <button type="button" className="docs-mini-btn" onClick={() => setFillOffsetPct(-4.5)}>
+            Mispriced pool -4.5%
           </button>
         </div>
       </div>
@@ -288,14 +303,14 @@ export function PriceCheckViz() {
                 diffDollars < 0.01 ? (
                   <>
                     <strong>Allowed.</strong> This fill lands right on the minimum allowed price of{" "}
-                    {formatUsd(floorPrice)}, within your allowed {spreadPct.toFixed(1)}% gap. Your vault lets the swap
-                    settle.
+                    {formatUsd(floorPrice)}, within your {formatPct(spreadPct)} spread for the pair. That is{" "}
+                    {formatPct(perTokenPct)} per token. Your vault lets the swap settle.
                   </>
                 ) : (
                   <>
                     <strong>Allowed.</strong> This fill is {formatUsd(diffDollars)} above the minimum allowed price of{" "}
-                    {formatUsd(floorPrice)}, within your allowed {spreadPct.toFixed(1)}% gap. Your vault lets the swap
-                    settle.
+                    {formatUsd(floorPrice)}, within your {formatPct(spreadPct)} spread for the pair. That is{" "}
+                    {formatPct(perTokenPct)} per token. Your vault lets the swap settle.
                   </>
                 )
               ) : (

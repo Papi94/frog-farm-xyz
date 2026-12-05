@@ -2,7 +2,7 @@
 slug: faq
 title: FAQ
 eyebrow: Guide 10 of 10
-summary: One plain term guide matching the app, plus straight answers on keys, permissions, risks, and networks.
+summary: Terms and short answers.
 readTime: 3 min read
 art: pageIntro
 ctaLabel: Open app
@@ -54,12 +54,12 @@ Revoking cancels the permission on-chain immediately. Every later trade attempt 
 
 ## What is the News Gate?
 
-The **News Gate** is an off-chain pause used by **Weathervane** and **Trench Digger**. It pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. It never forces a trade.
+The **News Gate** is an off-chain pause used by **Weathervane** and **Trench Digger**. It pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack. It never forces a trade.
 
 ## How do I get test funds?
 
-Open **Test funds**. On Hedera testnet, paste any address to get test HBAR plus `tUSDC` and `tWBTC`. On Base Sepolia, claim `tUSDC` and `tWBTC` from the faucet contract with your connected wallet.
+Connect your wallet, then open **Get test funds** from the wallet menu. On Hedera testnet you get test HBAR plus `tUSDC` and `tWBTC`. On Base Sepolia, claim `tUSDC` and `tWBTC` from the faucet contract with your connected wallet.
 
 ## When will Base and Hedera mainnet launch?
 
-Both mainnets are supported in the app and marked as not deployed yet. **Blue Chip**, the Base tokenized stocks Farmhand, will launch after Base mainnet goes live.
+Both mainnets are supported in the app and are not deployed yet. There is no date. **Blue Chip** is a planned Farmhand for tokenized stocks. It is not built yet and needs Base mainnet first.

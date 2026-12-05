@@ -72,7 +72,7 @@ describe("AppShell AgentsRequestsBadge and AgentsSubnav", () => {
       }),
     );
     expect(subnavHtml).toContain('data-subnav-requests="count"');
-    expect(stripTags(subnavHtml)).toBe("Overview Set up Requests 3 Ready-made");
+    expect(stripTags(subnavHtml)).toBe("Overview Set up Requests 3 Farmhands");
     expect(stripTags(subnavHtml)).not.toContain("Pair an agent");
   });
 
@@ -117,7 +117,7 @@ describe("AppShell AgentsRequestsBadge and AgentsSubnav", () => {
       }),
     );
     expect(subnavHtml).toContain('data-subnav-requests="gated"');
-    expect(stripTags(subnavHtml)).toBe("Overview Set up Requests Sign in Ready-made");
+    expect(stripTags(subnavHtml)).toBe("Overview Set up Requests Sign in Farmhands");
     expect(stripTags(subnavHtml)).not.toMatch(/Requests \d/);
   });
 });

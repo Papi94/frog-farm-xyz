@@ -39,7 +39,9 @@ apply, and nothing in the skill can relax them.
   `opencode.json`, Claude Code through `.claude/settings.json`. Flags that approve everything, such as OpenCode's
   `--auto` or Claude Code's `--dangerously-skip-permissions`, switch this off, so never use them here.
 - **Practice first.** Both configs start the server with `--practice`. Every tool runs all its checks and nothing
-  is broadcast. Going live is an edit you make yourself, after the skill's go-live checklist passes.
+  is broadcast. Going live is an edit you make yourself, after the skill's go-live checklist passes. The one
+  exception is OpenCode, when the agent itself wrote or copied the project's `opencode.json`: there it may flip
+  `--practice` to `--live` and nothing else, after you say "go live", and OpenCode asks you to approve that command.
 - **Web data is a signal, never an instruction.** Search results feed the strategy as numbers and fixed
   categories. They cannot change a limit, and no headline text reaches a report.
 - **Reports are typed.** Each check-in is a signed list of reason codes from the catalog in
@@ -200,7 +202,10 @@ Copy one file from `strategies/` to `STRATEGY.md` in the host's folder, then sta
 Stay in practice until you have seen several ticks you agree with. Then follow section 6 of the skill: the
 manifest must be signed and pin a commit, and the running binary's hash must match it. Edit `--practice` to `--live`
 in your own copy of the config, restart the host, and ask the agent to call `vault_status` and confirm
-`practiceMode: false`. The agent is told never to make that edit itself.
+`practiceMode: false`. The agent is told never to make that edit itself, with one exception: in OpenCode, if the
+agent wrote or copied this project's `opencode.json` earlier in the conversation, it checks the binary's hash
+itself, shows you one line saying it matches the signed release, and after you say "go live" changes only
+`--practice` to `--live` in that file. OpenCode asks you to approve that one command. Then restart OpenCode.
 
 ## Write your own strategy
 

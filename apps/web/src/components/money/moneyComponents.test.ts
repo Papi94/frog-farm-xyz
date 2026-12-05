@@ -95,7 +95,7 @@ describe("money BigInt formatters", () => {
 });
 
 describe("MoneyTiles", () => {
-  it("renders all 4 tiles, exact fixture amounts, Chainlink and on-chain badges, and neutral gain badge", () => {
+  it("renders one vault result, the holding comparison, exact fixture amounts, and neutral gain badge", () => {
     const summary = loadSummaryFixture("trench-digger-take-profit");
     const html = renderToStaticMarkup(
       createElement(MoneyTiles, {
@@ -110,19 +110,25 @@ describe("MoneyTiles", () => {
     expect(text).toContain("$505.22");
     expect(text).toContain("$500.00");
     expect(text).toContain("Put in $600.00 · Taken out $100.00");
-    expect(text).toContain("Up $5.22");
-    expect(text).toContain("+1.04%");
-    expect(text).toContain("Ahead $5.22");
-    expect(text).toContain("Market move on deposits");
-    expect(text).toContain("$0.00");
-    expect(text).toContain("+$5.22");
+    // One result for the vault: worth today against net deposited, shown once.
+    expect(text).toContain("Up $5.22 vs net deposited · +1.04%");
+    expect(text.split("Up $5.22").length - 1).toBe(1);
+    expect(text).not.toContain("TOTAL GAIN OR LOSS");
+    // The comparison with holding is the second and last number.
+    expect(text).toContain("COMPARED WITH JUST HOLDING");
+    expect(text).toContain("$5.22 better");
+    expect(text).toContain("If you had just held $500.00");
+    expect(text).not.toContain("Ahead");
+    expect(text).not.toContain("Effect of plan trades");
     expect(text).toContain("350.00 tUSDC");
     expect(text).toContain("0.00293 tWBTC");
-    expect(text).toContain("$52,976.10");
+    expect(text).toContain("Test price feed · tWBTC $52,976.10 · updated");
+    expect(text).toContain("Test prices can differ from real market prices.");
     expect(text).toContain("Chainlink");
     expect(text).toContain("On-chain");
     expect(text).toContain("43922302");
-    expect(text).toContain("Testnet values have no real dollar value.");
+    // One testnet note on the page: the header pill. No repeated footer disclaimer.
+    expect(text).not.toContain("Testnet values have no real dollar value.");
 
     // Hero buttons are Deposit and Withdraw only (UX-AUDIT P6).
     expect(text).toContain("Deposit");
@@ -140,11 +146,11 @@ describe("MoneyTiles", () => {
     const html = renderToStaticMarkup(createElement(MoneyTiles, { summary }));
     const text = stripTags(html);
 
-    expect(text).not.toContain("VS HOLDING DEPOSITS");
+    expect(text).not.toContain("COMPARED WITH JUST HOLDING");
     expect(text).toContain("Partial USD total");
     expect(text).toContain("A held or deposited token has no Chainlink price feed yet.");
     expect(text).toContain("Farmhands can't trade on this network yet. Your vault still holds your tokens.");
-    expect(html).toContain("ff-metric-grid--3");
+    expect(html).toContain("ff-metric-grid--2");
   });
 
   it("gates per-token dollar display on priceStatus === fresh so stale worthTodayUsdE6 never renders dollars", () => {
@@ -553,7 +559,8 @@ describe("PlanResults", () => {
     expect(text).toContain("Buy budget used");
     expect(text).toContain("150");
     expect(text).toContain("200 tUSDC");
-    expect(text).toContain("TRADES BEHIND THE NUMBER");
+    expect(text).toContain("TRADES");
+    expect(text).not.toContain("TRADES BEHIND THE NUMBER");
     expect(text).toContain("50.00 tUSDC");
     expect(text).toContain("0.00097912 tWBTC");
     expect(text).toContain("$51,066.26");
@@ -570,8 +577,15 @@ describe("PlanResults", () => {
     expect(text).toContain("50% tWBTC");
     expect(text).toContain("50% tUSDC");
     expect(text).toContain("Too few trades to judge yet");
-    expect(text).toContain("Up $6.61 since hire");
-    expect(text).toContain("Ahead $6.61 compared with holding deposits");
+    // One number beside the agent's name: the comparison with just holding. No result since hire, no Realized.
+    // The holding comparison is the vault's own figure and says so; the agent's trade count is a separate line.
+    expect(text).toContain("YOUR VAULT VS JUST HOLDING");
+    expect(text).toContain("Your vault is $6.61 better than just holding your deposits.");
+    expect(text).toContain("Weathervane on this plan: 2 buys so far. Too few trades to judge yet.");
+    expect(text).not.toContain("COMPARED WITH JUST HOLDING · 2 TRADES");
+    expect(text).not.toContain("since hire");
+    expect(text).not.toContain("Realized");
+    expect(text).not.toContain("RESULT SINCE HIRE");
     expect(text).toContain("$51,282.05");
     expect(text).toContain("Buying is stopped. Weathervane can still move your tWBTC to cash.");
     expect(text).toContain("Loss stop rule:");
@@ -719,20 +733,22 @@ describe("PlanResults", () => {
     const byoText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: byo })));
     expect(byoText).toContain("Your own agent");
     expect(byoText).toContain("Not run by Frog Farm");
-    expect(byoText).toContain("Waiting for the first signed check.");
+    expect(byoText).toContain("Waiting for the first signed report.");
 
     const overlap = loadSummaryFixture("legacy-overlap");
     const overlapText = stripTags(
       renderToStaticMarkup(createElement(PlanResults, { summary: overlap, onStopOverlap: () => {} })),
     );
-    expect(overlapText).toContain("More than one plan has live permissions on this vault.");
-    expect(overlapText).toContain("Stop the older plan");
+    expect(overlapText).toMatch(/older .* still (has|have) live limits on this vault\./i);
+    expect(overlapText).toMatch(/Stop the older agents?/);
+    expect(overlapText).not.toContain("Hosted plan");
   });
 
   it("renders hosted-settings-missing and hosted-settings-invalid fixtures with catalog copy and never a Farmhand name", () => {
     const missing = loadSummaryFixture("hosted-settings-missing");
     const missingText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: missing })));
-    expect(missingText).toContain("Hosted plan");
+    expect(missingText).toContain("Farmhand · settings missing");
+    expect(missingText).not.toContain("Hosted plan");
     expect(missingText).toContain("This plan's settings aren't on-chain yet, so its Farmhand holds.");
     expect(missingText).toContain("The plan ends on Jan 3, 2027. Your tokens stay in your vault until you withdraw.");
     expect(missingText).not.toContain("Trench Digger");
@@ -742,9 +758,9 @@ describe("PlanResults", () => {
 
     const invalid = loadSummaryFixture("hosted-settings-invalid");
     const invalidText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: invalid })));
-    expect(invalidText).toContain("Hosted plan");
+    expect(invalidText).toContain("Farmhand · settings invalid");
     expect(invalidText).toContain("This plan's settings didn't pass checks, so its Farmhand holds.");
-    expect(invalidText).toContain("The permit has no live grant to buy an asset in the settings.");
+    expect(invalidText).toContain("No live permission lets it buy an asset in the settings.");
     expect(invalidText).toContain("buy-not-granted");
     expect(invalidText).not.toContain("Trench Digger");
     expect(invalidText).not.toContain("Weathervane");
@@ -1035,8 +1051,10 @@ describe("MoneyActions & WalletPreview", () => {
     expect(text).toContain("What can I do with my money right now?");
     expect(text).toContain("Withdraw $155.22 of tWBTC");
     expect(text).toContain("Stop buying");
-    expect(text).toContain("Before your wallet opens:");
-    expect(text).toContain("about 0.06 HBAR");
+    // No hand-holding strip until the owner cancels a wallet prompt.
+    expect(text).not.toContain("Before your wallet opens");
+    expect(text).not.toContain("Your wallet will show");
+    expect(text).not.toContain("never advises");
     expect(text).toContain("Owner wallet only");
   });
 
@@ -1144,7 +1162,7 @@ describe("MoneyActions & WalletPreview", () => {
 
     const tilesText = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: wvSummary })));
     const wvResultsText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: wvSummary })));
-    expect(tilesText).toContain("Chainlink · 18:36 UTC");
+    expect(tilesText).toContain("Oldest price 18:36 UTC");
     expect(wvResultsText).toContain("Chainlink · 18:36 UTC");
     expect(wvResultsText).not.toContain("Chainlink · 02:30 UTC");
 

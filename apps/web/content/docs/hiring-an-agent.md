@@ -5,7 +5,7 @@ eyebrow: Guide 5 of 10
 summary: Every limit your vault checks on-chain, for your own agent or a Farmhand, and how to change or revoke it.
 readTime: 3 min read
 art: pagePermissions
-ctaLabel: Open Permissions
+ctaLabel: Hire a Farmhand
 ctaHref: /permissions
 ---
 

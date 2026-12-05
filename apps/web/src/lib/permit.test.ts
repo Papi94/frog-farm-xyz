@@ -29,7 +29,7 @@ describe("plain-language permits", () => {
       output: { symbol: "NVDAc" }, side: "buy", expiry: { days: "30", at: grant.expiry },
     })).toContain("for 30 days (until 2027-01-03 10:50:00 UTC).");
     const [first, second] = build.input!.tokens.map((token) => token.config);
-    expect(protectionText(permitProtection(first, second))).toContain("2.00%");
+    expect(protectionText(permitProtection(first, second))).toBe("Price check: up to 2% below Chainlink for the pair.");
     expect(permitProtection({ ...first, oracleCheckDisabled: true }, second)).toEqual({ kind: "unprotected" });
     expect(permitProtection(first)).toEqual({ kind: "unknown" });
   });

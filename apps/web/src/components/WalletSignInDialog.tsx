@@ -9,7 +9,7 @@ import { AddressText, Kv, Modal, Notice, Status } from "./ui";
 
 /** Exact plain-language signing explanation shown before requesting a wallet message signature. */
 export const SIGN_IN_PLAIN_COPY =
-  "Sign this message to unlock your private agent details. It is not a transaction and moves no funds.";
+  "Sign this message to see your private agent details. It is not a transaction and moves no funds.";
 
 export function formatSessionExpiry(iso: string): string {
   const parsed = Date.parse(iso);
@@ -106,7 +106,7 @@ export function WalletSignInDialogView({
       >
         <div className="ff-signin-modal-body">
           <p className="ff-signin-lead">
-            Connect the vault owner wallet first, then sign one message to unlock your private agent details.
+            Connect the vault owner wallet first, then sign one message to see your private agent details.
           </p>
           <p className="small muted">{SIGN_IN_PLAIN_COPY}</p>
           <Kv
@@ -198,7 +198,7 @@ export function WalletSignInDialogView({
       {isSignedIn && state.status === "signed-in" ? (
         <div className="ff-signin-modal-body">
           <p className="muted">
-            Private agent reports and check details are unlocked for this owner wallet on {config.name}.
+            You can now see private agent reports for this owner wallet on {config.name}.
           </p>
           <Kv
             rows={[

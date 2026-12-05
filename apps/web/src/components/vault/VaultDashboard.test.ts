@@ -158,7 +158,7 @@ describe("VaultDashboard money-first mount", () => {
 
     // Money-first order: Worth today & gain/loss -> PlanStory -> ValueChart -> PlanResults -> MoneyActions -> Recent activity
     const worthIdx = text.indexOf("Worth today");
-    const gainIdx = text.indexOf("TOTAL GAIN OR LOSS");
+    const gainIdx = text.indexOf("vs net deposited");
     const planIdx = text.indexOf("Active Farmhand plan");
     const chartIdx = text.indexOf("Vault value over time");
     const resultsIdx = text.indexOf("YOUR COST BASIS · OWN BUYS ONLY");
@@ -430,7 +430,7 @@ describe("selectLatestVerifiedReport security boundary", () => {
     );
 
     const text = stripTags(html);
-    expect(text).toContain("Not verified yet");
+    expect(text).toMatch(/Checking signature…|Signature did not verify/);
     expect(text).not.toContain("Matches your signed settings");
     expect(text).not.toContain("Signed by Trench Digger");
     expect(text).not.toContain("What would make it act next");
@@ -487,7 +487,8 @@ describe("VaultActivityFeed (activity.v1)", () => {
 
     const text = stripTags(html);
     expect(text).toContain("Started Trench Digger plan");
-    expect(text).toContain("Hosted plan created on-chain");
+    expect(text).toContain("Farmhand plan created on-chain");
+    expect(text).not.toContain("Hosted plan");
     expect(text).toContain("buy-not-granted");
     expect(text).toContain("Deposited 600.00 tUSDC");
     expect(text).toContain("Withdrew 100.00 tUSDC");
@@ -515,10 +516,10 @@ describe("VaultActivityFeed (activity.v1)", () => {
       }),
     );
     const permitText = stripTags(permitHtml);
-    expect(permitText).toContain("Activity for permit #7");
+    expect(permitText).toContain("Activity for grant #7");
     expect(permitText).toContain("See full vault activity");
     // Unverified checks item never shows Matches your signed settings
-    expect(permitText).toContain("Not verified yet");
+    expect(permitText).toMatch(/Checking signature…|Signature did not verify/);
     expect(permitText).not.toContain("Matches your signed settings");
   });
 });

@@ -59,7 +59,7 @@ describe("U4 audit leftovers", () => {
     expect(legacy[0].displayName).toBe("Browser wallet");
     expect(legacy[0].connector).toBe(injectedFallback);
 
-    expect(CONNECT_STEPS).toEqual(["Connect wallet", "Create vault", "Deposit funds", "Hire a Farmhand"]);
+    expect(CONNECT_STEPS).toEqual(["Connect wallet", "Create vault", "Deposit funds", "Add an agent and sign its limits"]);
 
     const modalSrc = readSource("components/GameModals.tsx");
     expect(modalSrc).toContain("Connect your wallet");
@@ -190,9 +190,9 @@ describe("U4 audit leftovers", () => {
     expect(grouped[0].items).toHaveLength(1);
     expect(grouped[0].summary.label).toBe("Executed");
     expect(grouped[1].items).toHaveLength(2);
-    expect(grouped[1].summary.title).toBe("You stopped 2 permissions");
+    expect(grouped[1].summary.title).toBe("You stopped an agent");
     expect(grouped[2].items).toHaveLength(4);
-    expect(grouped[2].summary.title).toBe("You set permissions · 1 permission");
+    expect(grouped[2].summary.title).toBe("You signed an agent's limits");
     expect(grouped[2].summary.summary).toContain("tUSDC to tWBTC");
     expect(grouped[3].items).toHaveLength(1);
   });

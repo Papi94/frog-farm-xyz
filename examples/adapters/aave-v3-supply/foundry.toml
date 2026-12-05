@@ -1,0 +1,29 @@
+# Standalone Foundry project for a Frog Farm swap adapter. Compiler settings match contracts/foundry.toml, so the
+# bytecode you verify on Sourcify is the bytecode forge builds here.
+[profile.default]
+src = "src"
+out = "out"
+test = "test"
+# Inside the repository these point at the main contracts' pinned submodules, forge-std v1.11.0 and OpenZeppelin
+# v5.4.0, so nothing extra is needed. After you copy this folder out, follow "Use it outside the repository" in
+# README.md: install both into lib/ and swap these two lines for the lib/ ones shown there.
+libs = ["lib"]
+allow_paths = ["../../../contracts/lib", "../../../contracts/src"]
+auto_detect_remappings = false
+remappings = [
+    "forge-std/=../../../contracts/lib/forge-std/src/",
+    "@openzeppelin/contracts/=../../../contracts/lib/openzeppelin-contracts/contracts/",
+    # Fork tests only: the real FrogVault from contracts/src. The adapter itself imports nothing from it.
+    "@frogfarm/=../../../contracts/src/",
+]
+solc_version = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+
+[fuzz]
+# The README quotes a 5,000-run fuzz of the round trip; this makes plain `forge test` reproduce it.
+runs = 5000
+
+[fmt]
+line_length = 120

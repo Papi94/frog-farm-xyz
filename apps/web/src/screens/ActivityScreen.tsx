@@ -20,7 +20,7 @@ export function ActivityScreen() {
       <PageHeading
         eyebrow="On-chain activity"
         title="Activity"
-        description={`Verified on-chain trades, deposits, withdrawals, permission changes, and owner calls for ${scope.vault ? scope.name : "your vault"}.`}
+        description={`Verified on-chain trades, deposits, withdrawals, limit changes, and owner calls for ${scope.vault ? scope.name : "your vault"}.`}
       />
       <VaultGate scope={scope}>
         {(state) => {

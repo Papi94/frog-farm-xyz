@@ -217,7 +217,7 @@ func TestTrenchDiggerThroughTheRunner(t *testing.T) {
 	if rec.Execution == nil || rec.Execution.Status != exec.StatusConfirmed {
 		t.Fatalf("first tick: %+v %+v", rec.SDK.Outcome.Hold, rec.Policy)
 	}
-	if j := rec.SDK.Outcome.Journal; j != "Bought 10 USDC of NVDAc. NVDAc dropped 10% in 24 hours." {
+	if j := rec.SDK.Outcome.Journal; j != "Spent 10 USDC on NVDAc. NVDAc dropped 10% in 24 hours." {
 		t.Fatalf("journal %q", j)
 	}
 	d, _ := decision.Decode(rec.Decision, now)

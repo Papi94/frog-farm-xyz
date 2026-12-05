@@ -138,7 +138,7 @@ describe("Shared UI primitives unification (U2 + U3)", () => {
     const pathStandalone = renderToStaticMarkup(
       createElement(PlanPath, {
         started: { value: "Dec 04 · 200 tUSDC budget" },
-        rightNow: { value: "+3.47% toward +10%", detail: "Last signed check at 12:50 UTC." },
+        rightNow: { value: "+3.47% toward +10%", detail: "Last signed report at 12:50 UTC." },
         howItEnds: { value: "Sell 50% at +10%, then stop" },
       }),
     );

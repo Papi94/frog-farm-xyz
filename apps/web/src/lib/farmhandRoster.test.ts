@@ -151,15 +151,15 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(hostedAvailabilityForChain(blocked)).not.toContain("Hedera");
     // frogfarm-fleet@84532 is live, so Base Sepolia never says the runner is still to come.
     expect(hostedAvailabilityForChain(baseSepolia)).toBe(
-      "Permissions are live on Base Sepolia. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.",
+      "Farmhands are live on Base Sepolia. Frog Farm checks each hired vault every 5 minutes.",
     );
     expect(hostedAvailabilityForChain(baseSepolia)).not.toContain("once the runner is live");
     expect(hostedAvailabilityForChain(hedera)).toBe(
-      "Permissions are live on Hedera testnet. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.",
+      "Farmhands are live on Hedera testnet. Frog Farm checks each hired vault every 5 minutes.",
     );
     // A testnet without a live runner still says so.
     expect(hostedAvailabilityForChain({ ...baseSepolia, hostedRunnerLive: false })).toBe(
-      "Permissions are live on Base Sepolia. Hosted Farmhands start trading once the runner is live.",
+      "Permissions work on Base Sepolia. Farmhands start trading once Frog Farm runs them here.",
     );
   });
 
@@ -323,14 +323,14 @@ describe("farmhandRoster copy and pure status derivation", () => {
       canPair: true,
       liveTrading: true,
       badgeLabel: "Live on Hedera testnet",
-      detail: "Pairing, trading, and signed check-ins are live on Hedera testnet.",
+      detail: "Pairing, trading and signed reports are live on Hedera testnet.",
     });
     expect(byoChainAvailability(84532, "Base Sepolia")).toMatchObject({
       status: "live",
       canPair: true,
       liveTrading: true,
       badgeLabel: "Live on Base Sepolia",
-      detail: "Pairing, trading, and signed check-ins are live on Base Sepolia.",
+      detail: "Pairing, trading and signed reports are live on Base Sepolia.",
     });
     // An unsigned manifest yields honest practice-only copy.
     expect(byoChainAvailability(84532, "Base Sepolia", false)).toMatchObject({
@@ -353,18 +353,23 @@ describe("farmhandRoster copy and pure status derivation", () => {
       badgeLabel: "Not deployed yet",
     });
 
-    // Weathervane decision model only vetoes proposed buys and never reviews sells.
+    // Weathervane's decision model is optional and off by default. It only vetoes buys and never blocks a sell.
+    expect(WEATHERVANE_STEPS[2].title).toBe("Optional decision model");
     expect(WEATHERVANE_STEPS[2].body).toBe(
-      "A decision model can veto a proposed buy; it never starts a trade or reviews a sell.",
+      "A decision model can veto a buy. Off by default. It never starts a trade or blocks a sell.",
     );
+    // No overclaims: there is no signal score, and only test Bitcoin is live today.
+    const stepsText = WEATHERVANE_STEPS.map((step) => `${step.title} ${step.body}`).join(" ");
+    expect(stepsText).not.toMatch(/signal score|double-check|ETH|stocks/i);
+    expect(byId.get("weathervane")!.markets).toBe("Today: test Bitcoin on Hedera testnet and Base Sepolia.");
 
     const blueChipStatus = farmhandAvailabilityStatus(byId.get("blue-chip")!, "unavailable", "Hedera testnet");
     expect(blueChipStatus.stageLabel).toBe(BLUE_CHIP_AVAILABILITY);
-    expect(blueChipStatus.shortLabel).toBe("Base mainnet later");
+    expect(blueChipStatus.shortLabel).toBe("Not built yet");
     expect(blueChipStatus.hireable).toBe(false);
 
     const wvReady = farmhandAvailabilityStatus(byId.get("weathervane")!, "available", "Hedera testnet");
-    expect(wvReady.stageLabel).toBe("Permissions ready on Hedera testnet");
+    expect(wvReady.stageLabel).toBe("Live on Hedera testnet");
     expect(wvReady.hireable).toBe(true);
 
     const wvUndeployed = farmhandAvailabilityStatus(byId.get("weathervane")!, "not-deployed", "Base");
@@ -439,30 +444,30 @@ describe("farmhandRoster copy and pure status derivation", () => {
     const hosted = describeVaultOperators(hedera, [OPERATOR]);
     expect(hosted.isHosted).toBe(true);
     expect(hosted.label).toBe("Hosted Farmhand");
-    expect(hosted.detail).toContain("Runner live");
-    expect(hosted.detail).not.toContain("Waiting for runner");
+    expect(hosted.detail).toContain("Running");
+    expect(hosted.detail).not.toContain("Not running yet");
     const notLive = describeVaultOperators({ ...hedera, hostedRunnerLive: false }, [OPERATOR]);
-    expect(notLive.detail).toContain("Waiting for runner");
+    expect(notLive.detail).toContain("Not running yet");
 
     const baseHosted = describeVaultOperators(baseSepolia, [OPERATOR]);
     expect(baseHosted.isHosted).toBe(true);
-    expect(baseHosted.detail).toContain("Runner live");
-    expect(baseHosted.detail).not.toContain("Waiting for runner");
+    expect(baseHosted.detail).toContain("Running");
+    expect(baseHosted.detail).not.toContain("Not running yet");
     const baseBlocked = describeVaultOperators({ ...baseSepolia, routeUnavailable: "Test pool prices are off." }, [OPERATOR]);
     expect(baseBlocked.detail).toContain("Can't trade on Base Sepolia");
 
     const custom = describeVaultOperators(hedera, [CUSTOM_OP]);
     expect(custom.isHosted).toBe(false);
-    expect(custom.label).toBe("Custom operator");
-    expect(custom.detail).not.toContain("Waiting for runner");
+    expect(custom.label).toBe("Your own agent");
+    expect(custom.detail).not.toContain("Not running yet");
 
     const multiCustom = describeVaultOperators(hedera, [CUSTOM_OP, OWNER]);
     expect(multiCustom.isHosted).toBe(false);
-    expect(multiCustom.label).toBe("Custom operators");
+    expect(multiCustom.label).toBe("Your own agents");
 
     const mixed = describeVaultOperators(hedera, [OPERATOR, CUSTOM_OP]);
     expect(mixed.isHosted).toBe(true);
-    expect(mixed.label).toContain("custom operator");
+    expect(mixed.label).toContain("your own agent");
   });
 
   it("treats native-only vaults as funded and non-empty in FarmMapScreen and VaultScreen summaries", () => {

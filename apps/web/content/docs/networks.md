@@ -15,14 +15,14 @@ Frog Farm is live on two testnets today. Mainnets are supported in the app and n
 
 | Network | Status | Details |
 | --- | --- | --- |
-| **Hedera testnet** | Live testnet | Vaults, permissions, hosted Farmhands, your own agent, and signed reports. Trades use `tUSDC` and `tWBTC`. |
-| **Base Sepolia** | Live testnet | Vaults, permissions, hosted Farmhands, and their signed reports. Your own agent can pair and trade, but there is no intake for its reports here yet. Trades go through Uniswap v3. |
+| **Hedera testnet** | Live testnet | Vaults, permissions, Farmhands, your own agent, and signed reports. Trades use `tUSDC` and `tWBTC`. |
+| **Base Sepolia** | Live testnet | Vaults, permissions, Farmhands, and their signed reports. Your own agent can pair and trade, but there is no intake for its reports here yet. Trades go through Uniswap v3. |
 | **Base** | Not deployed yet | Supported in the app. Planned home for **Blue Chip** once live. |
 | **Hedera** | Not deployed yet | Supported in the app. |
 
 ## Get test funds
 
-Open **Test funds** from the top bar.
+Connect your wallet, then open **Get test funds** from the wallet menu. It also opens by itself when your wallet has no test funds.
 
 - **Hedera testnet:** paste any wallet address and pass a quick check. You get test HBAR for gas plus `tUSDC` and `tWBTC`. No wallet connection or signature is needed. Creating a vault uses about 5 HBAR.
 - **Base Sepolia:** tokens only. Connect your wallet and claim `tUSDC` and `tWBTC` from the faucet contract. You pay the gas, so bring a little Base Sepolia ETH.
@@ -39,4 +39,4 @@ Every deployed factory, swap adapter, Chainlink feed, and RPC endpoint is listed
 
 ## Next step
 
-Browse the unified term guide and common answers in [FAQ](/docs/faq).
+Read terms and short answers in the [FAQ](/docs/faq).
