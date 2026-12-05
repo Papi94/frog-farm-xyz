@@ -47,14 +47,16 @@ import {
   type FaucetStatus,
 } from "@/lib/faucet";
 import { formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
-import { useTx, useWalletTokenBalances } from "@/lib/hooks";
+import { useNativeGasBalance, useTx, useWalletTokenBalances } from "@/lib/hooks";
 import { renderPlanCatalogLine } from "@/lib/reports/catalog";
 import type { TxOutcome, TxState } from "@/lib/tx";
+import { hasNativeGas } from "@/lib/walletFunds";
 
 const BASE_SEPOLIA_CHAIN_ID = 84532;
 const PENDING_POLL_INTERVAL_MS = 5_000;
 const UNKNOWN_POLL_INTERVAL_MS = 15_000;
 const UNCONFIRMED_POLL_INTERVAL_MS = 10_000;
+const ZERO_GAS_POLL_INTERVAL_MS = 15_000;
 export const MAX_DRIP_POLL_DURATION_MS = 10 * 60 * 1_000;
 export const MAX_PENDING_POLL_ATTEMPTS = 120;
 export const MAX_UNKNOWN_POLL_ATTEMPTS = 40;
@@ -1294,8 +1296,11 @@ export interface FaucetCardViewProps {
   txState: TxState;
   claimError?: string;
   cancelled?: boolean;
-  /** When true, the connected wallet has zero native gas on this chain; never prompt for a signature or transaction. */
-  zeroGas?: boolean;
+  /**
+   * The connected wallet's native gas balance on `config.id`. Required so every caller decides: `undefined` means
+   * unknown or still loading and `0n` means empty. Claim and the network switch stay off until it is known and above zero.
+   */
+  nativeBalance: bigint | undefined;
   onClaim: () => void;
   onSwitchChain?: () => void;
   onRetry?: () => void;
@@ -1318,7 +1323,7 @@ export function FaucetCardView({
   txState,
   claimError,
   cancelled = false,
-  zeroGas = false,
+  nativeBalance,
   onClaim,
   onSwitchChain,
   onRetry,
@@ -1335,6 +1340,9 @@ export function FaucetCardView({
   const failedHash = txState.status === "failed" ? txState.hash : undefined;
 
   const wrongChain = Boolean(account && !onChain);
+  const gasUnknown = Boolean(account) && nativeBalance === undefined;
+  const zeroGas = Boolean(account) && nativeBalance !== undefined && !hasNativeGas(nativeBalance);
+  const gasReady = Boolean(account) && hasNativeGas(nativeBalance);
   const blockedByContract =
     state?.status === "paused" ||
     state?.status === "empty" ||
@@ -1361,7 +1369,7 @@ export function FaucetCardView({
                     ? { label: "Need test gas", kind: "warning" }
                     : wrongChain
                       ? { label: "Wrong network", kind: "warning" }
-                      : loading && !status
+                      : (loading && !status) || gasUnknown
                         ? { label: "Checking…", kind: "neutral" }
                         : state?.status === "ready"
                           ? { label: "Ready", kind: "success" }
@@ -1384,10 +1392,17 @@ export function FaucetCardView({
       : !account
         ? "Connect your wallet to claim test tokens."
         : zeroGas && !blockedByContract
-          ? renderPlanCatalogLine("plan-test-funds-zero-gas-blocked")
-          : wrongChain && !onSwitchChain
-            ? `Use ${config.name} in your wallet to claim.`
-            : undefined;
+          ? renderPlanCatalogLine("plan-test-funds-zero-gas-blocked", [
+              { key: "gas", kind: "symbol", value: config.nativeSymbol },
+            ])
+          : gasUnknown && !blockedByContract
+            ? renderPlanCatalogLine("plan-test-funds-gas-checking", [
+                { key: "gas", kind: "symbol", value: config.nativeSymbol },
+                { key: "network", kind: "symbol", value: config.name },
+              ])
+            : wrongChain && !onSwitchChain
+              ? `Use ${config.name} in your wallet to claim.`
+              : undefined;
 
   const claimButtonLabel =
     txState.status === "signing"
@@ -1404,8 +1419,8 @@ export function FaucetCardView({
                 ? cooldownLabel
                 : "Claim test tokens";
 
-  const canClickClaim = Boolean(account && onChain && !zeroGas && state?.status === "ready" && !awaitingReceipt);
-  const showSwitchButton = Boolean(wrongChain && !zeroGas && !blockedByContract && !awaitingReceipt && onSwitchChain);
+  const canClickClaim = Boolean(account && onChain && gasReady && state?.status === "ready" && !awaitingReceipt);
+  const showSwitchButton = Boolean(wrongChain && gasReady && !blockedByContract && !awaitingReceipt && onSwitchChain);
 
   const explorerName = explorerLabel(config);
   const pendingUrl = pendingHash ? explorerUrl(config, "tx", pendingHash) : undefined;
@@ -1421,9 +1436,11 @@ export function FaucetCardView({
         ? "disconnected"
         : zeroGas && !blockedByContract
           ? "zero-gas"
-          : wrongChain && !blockedByContract
-            ? "wrong-chain"
-            : state?.status ?? (loading ? "loading" : readError ? "error" : "idle");
+          : gasUnknown && !blockedByContract
+            ? "checking-gas"
+            : wrongChain && !blockedByContract
+              ? "wrong-chain"
+              : state?.status ?? (loading ? "loading" : readError ? "error" : "idle");
 
   const rootClass = variant === "inline" ? "barn-allow-step faucet-card faucet-card--inline" : "barn-hero-card faucet-card";
 
@@ -1589,7 +1606,8 @@ export interface SubmitFaucetClaimDeps {
   config: ChainConfig;
   account?: Address;
   onChain: boolean;
-  zeroGas?: boolean;
+  /** Native gas balance on `config.id`. Required: `undefined` or `0n` fails closed before any wallet request. */
+  nativeBalance: bigint | undefined;
   txState: TxState;
   statusData?: FaucetStatus;
   runTx: (chainId: number, send: () => Promise<Hex>) => Promise<TxOutcome>;
@@ -1605,16 +1623,17 @@ export interface SubmitFaucetClaimDeps {
 
 /**
  * Pure claim orchestration used by `FaucetCardSession.handleClaim`:
- * blocks duplicate submits while signing/pending/unconfirmed, blocks zero-gas wallets before touching the wallet,
+ * blocks duplicate submits while signing/pending/unconfirmed, blocks wallets whose native gas is zero or not yet known
+ * before touching the wallet,
  * verifies chain + wallet match, simulates via `client.call` and decodes reverts with `faucetErrorMessage`,
  * sends using exact `call.chainId` and `call.to`, and refetches status after confirmed, reverted, unconfirmed, or failed simulation.
  */
 export async function submitFaucetClaim(deps: SubmitFaucetClaimDeps): Promise<TxOutcome | "blocked"> {
-  const { config, account, onChain, zeroGas, txState, statusData } = deps;
+  const { config, account, onChain, nativeBalance, txState, statusData } = deps;
   if (
     !account ||
     !onChain ||
-    zeroGas ||
+    !hasNativeGas(nativeBalance) ||
     txState.status === "signing" ||
     txState.status === "pending" ||
     txState.status === "unconfirmed"
@@ -1697,7 +1716,6 @@ function FaucetCardSession({
   faucet,
   account,
   onChain,
-  zeroGas = false,
   variant,
   onClaimed,
 }: {
@@ -1705,7 +1723,6 @@ function FaucetCardSession({
   faucet: Address;
   account?: Address;
   onChain: boolean;
-  zeroGas?: boolean;
   variant: "card" | "inline";
   onClaimed?: () => void;
 }) {
@@ -1730,6 +1747,12 @@ function FaucetCardSession({
     },
   });
 
+  // The guard reads the wallet's native gas on this chain itself, so no caller can forget it. Shares the cache key with
+  // useTestnetWalletFunds and useLowGasContext; polls only while the balance reads exactly zero.
+  const nativeQuery = useNativeGasBalance(config, account, { pollWhileZero: ZERO_GAS_POLL_INTERVAL_MS });
+  const nativeBalance = nativeQuery.data;
+  const gasReady = hasNativeGas(nativeBalance);
+
   // If an unconfirmed claim subsequently lands on-chain (cooldown observed on poll), clear unconfirmed and refresh balances.
   const resetTx = tx.reset;
   useEffect(() => {
@@ -1745,7 +1768,7 @@ function FaucetCardSession({
       config,
       account,
       onChain,
-      zeroGas,
+      nativeBalance,
       txState: tx.state,
       statusData: statusQuery.data,
       runTx: tx.run,
@@ -1758,7 +1781,7 @@ function FaucetCardSession({
       onCancelled: () => setCancelled(true),
       onError: setClaimError,
     });
-  }, [account, onChain, zeroGas, client, config, tx, wagmi, statusQuery, onClaimed]);
+  }, [account, onChain, nativeBalance, client, config, tx, wagmi, statusQuery, onClaimed]);
 
   const handleRetry = useCallback(async () => {
     if (tx.state.status === "unconfirmed" && client) {
@@ -1797,9 +1820,11 @@ function FaucetCardSession({
       txState={tx.state}
       claimError={displayedError}
       cancelled={cancelled}
-      zeroGas={zeroGas}
+      nativeBalance={nativeBalance}
       onClaim={() => void handleClaim()}
-      onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
+      onSwitchChain={() => {
+        if (gasReady) switchChain({ chainId: config.id as SupportedChainId });
+      }}
       onRetry={() => void handleRetry()}
       variant={variant}
     />
@@ -1819,12 +1844,10 @@ function FaucetCardSession({
 export function FaucetCard({
   variant = "card",
   contextNote,
-  zeroGas = false,
   onClaimed,
 }: {
   variant?: "card" | "inline";
   contextNote?: string;
-  zeroGas?: boolean;
   onClaimed?: () => void;
 }) {
   const { config, account, walletChainId } = useFarm();
@@ -1856,7 +1879,6 @@ export function FaucetCard({
       faucet={faucet}
       account={account}
       onChain={onChain}
-      zeroGas={zeroGas}
       variant={variant}
       onClaimed={onClaimed}
     />
@@ -1874,12 +1896,7 @@ export function useLowGasContext(config: ChainConfig, account?: Address): {
 } {
   const drip = dripConfig(config);
   const enabled = Boolean(drip && account && config.nativeSymbol === "HBAR");
-  const client = usePublicClient({ chainId: config.id });
-  const balanceQuery = useQuery<bigint>({
-    queryKey: ["walletNativeBalance", config.id, account?.toLowerCase() ?? "none"],
-    enabled: Boolean(enabled && client && account),
-    queryFn: () => client!.getBalance({ address: account! }),
-  });
+  const balanceQuery = useNativeGasBalance(config, account, { enabled });
 
   const lowGas = enabled && needsVaultCreationFunds(config, balanceQuery.data);
   const balanceLabel = lowGas && balanceQuery.data !== undefined ? formatNativeBalance(balanceQuery.data, config) : undefined;

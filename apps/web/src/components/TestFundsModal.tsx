@@ -14,6 +14,9 @@ import {
 import { FaucetCard } from "./FaucetCard";
 import { AddressText, Modal, Status } from "./ui";
 
+/** Dialog registry kind for the test funds modal, so its own open state never suppresses its auto-open. */
+export const TEST_FUNDS_DIALOG_KIND = "test-funds";
+
 export interface TestFundsModalViewProps {
   config: ChainConfig;
   account?: Address;
@@ -31,7 +34,8 @@ export interface TestFundsModalViewProps {
 /**
  * Pure presentation for the closable testnet funds modal.
  * Never renders on mainnets (8453, 295) or chains without a configured drip/faucet.
- * Never prompts for a signature or transaction when the wallet holds zero gas.
+ * FaucetCard reads native gas itself and never prompts for a signature, transaction, or network switch until the
+ * wallet's gas on this chain is known and above zero.
  */
 export function TestFundsModalView({
   config,
@@ -56,11 +60,11 @@ export function TestFundsModalView({
   const closeLabel = renderPlanCatalogLine("plan-test-funds-close");
   const recheckLabel = renderPlanCatalogLine("plan-test-funds-recheck");
   const balanceItems = formatWalletBalanceItems(config, nativeBalance, tokenBalances);
-  const zeroGas = !evaluation.hasGas;
 
   return (
     <Modal
       title={title}
+      dialogKind={TEST_FUNDS_DIALOG_KIND}
       onClose={onClose}
       footer={
         <>
@@ -108,11 +112,7 @@ export function TestFundsModalView({
         <p className="small muted ff-test-funds-note">{flowNote}</p>
 
         {faucetSlot ?? (
-          <FaucetCard
-            variant="inline"
-            zeroGas={zeroGas}
-            onClaimed={onClaimed}
-          />
+          <FaucetCard variant="inline" onClaimed={onClaimed} />
         )}
       </div>
     </Modal>

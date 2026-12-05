@@ -52,6 +52,7 @@ const TX_USDC = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 const TX_WBTC = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" as Hex;
 const DAY = 86_400n;
 const noop = () => {};
+const ONE_GAS = 10n ** 15n;
 
 const [tUSDC, tWBTC] = hederaTestnetConfig.tokens;
 const HEDERA_FAUCET = faucetAddress(hederaTestnetConfig)!;
@@ -237,6 +238,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
       config: baseWithFaucet,
       account: ACCOUNT,
       onChain: true,
+      nativeBalance: ONE_GAS,
       txState: { status: "idle" },
       runTx: async (chainId, send) => {
         expect(chainId).toBe(baseWithFaucet.id);
@@ -274,6 +276,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
       config: hederaTestnetConfig,
       account: ACCOUNT,
       onChain: true,
+      nativeBalance: ONE_GAS,
       txState: { status: "unconfirmed", hash: TX_HASH, error: "timeout" },
       runTx: vi.fn(),
       getWalletConnection: () => ({ chainId: hederaTestnetConfig.id, address: ACCOUNT }),
@@ -293,6 +296,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
         config: hederaTestnetConfig,
         account: ACCOUNT,
         onChain: true,
+        nativeBalance: ONE_GAS,
         status: sampleStatus({ state: { status: "ready" } }),
         txState: { status: "unconfirmed", hash: TX_HASH, error: "timeout" },
         onClaim: noop,
@@ -322,6 +326,7 @@ describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guar
       config: hederaTestnetConfig,
       account: ACCOUNT,
       onChain: true,
+      nativeBalance: ONE_GAS,
       txState: { status: "idle" },
       runTx: async (_chainId, send) => {
         try {
@@ -1178,6 +1183,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
           config: chain,
           account: ACCOUNT,
           onChain: true,
+          nativeBalance: ONE_GAS,
           status: sampleStatus(),
           txState: { status: "idle" },
           onClaim: noop,
@@ -1208,6 +1214,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         config: baseWithFaucet,
         account: ACCOUNT,
         onChain: true,
+        nativeBalance: ONE_GAS,
         status: sampleStatus({ faucet: BASE_FAUCET, payouts: basePayouts }),
         txState: { status: "confirmed", hash: TX_HASH },
         onClaim: noop,
@@ -1226,6 +1233,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         config: hederaTestnetConfig,
         account: ACCOUNT,
         onChain: true,
+        nativeBalance: ONE_GAS,
         status: sampleStatus(),
         txState: { status: "idle" },
         onClaim: noop,
@@ -1341,45 +1349,59 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
       ).toBe("");
     }
 
-    // Zero-gas guard: Base Sepolia contract faucet disables claim and never sends a transaction when zeroGas is true.
-    const zeroGasHtml = renderToStaticMarkup(
-      createElement(FaucetCardView, {
+    // Zero-gas guard: the Base Sepolia contract faucet keeps Claim and the network switch off when native gas is zero
+    // or not yet known, and submitFaucetClaim fails closed before any wallet request in both cases.
+    for (const [nativeBalance, expectedState, expectedLine] of [
+      [0n, "zero-gas", "Get test ETH for network fees first. Claim stays off until your wallet has ETH."],
+      [undefined, "checking-gas", "Checking your ETH balance on Base Sepolia before you can claim."],
+    ] as const) {
+      for (const onChain of [true, false]) {
+        const html = renderToStaticMarkup(
+          createElement(FaucetCardView, {
+            config: baseSepoliaConfig,
+            account: ACCOUNT,
+            onChain,
+            nativeBalance,
+            status: sampleStatus(),
+            txState: { status: "idle" },
+            onClaim: noop,
+            onSwitchChain: noop,
+          }),
+        );
+        expect(html).toContain(`data-faucet-state="${expectedState}"`);
+        expect(html).toMatch(/<button[^>]*disabled[^>]*>.*?Claim test tokens<\/button>/);
+        expect(stripTags(html)).toContain(expectedLine);
+        // No chain-switch button: the only enabled-looking control would be "Use Base Sepolia".
+        expect(html).not.toMatch(/<button[^>]*>\s*Use Base Sepolia\s*<\/button>/);
+        expect(html.match(/<button/g)?.length).toBe(1);
+      }
+
+      const runTx = vi.fn();
+      const sendTx = vi.fn();
+      const simulateCall = vi.fn();
+      const getWalletConnection = vi.fn(() => ({ chainId: baseSepoliaConfig.id, address: ACCOUNT }));
+      const blocked = await submitFaucetClaim({
         config: baseSepoliaConfig,
         account: ACCOUNT,
         onChain: true,
-        zeroGas: true,
-        status: sampleStatus(),
+        nativeBalance,
         txState: { status: "idle" },
-        onClaim: noop,
-        onSwitchChain: noop,
-      }),
-    );
-    expect(zeroGasHtml).toContain('data-faucet-state="zero-gas"');
-    expect(zeroGasHtml).toMatch(/<button[^>]*disabled[^>]*>.*?Claim test tokens<\/button>/);
-    expect(stripTags(zeroGasHtml)).toContain("This modal never asks a zero-balance wallet to sign.");
-    expect(stripTags(zeroGasHtml)).not.toContain("Use Base Sepolia");
-
-    const runTx = vi.fn();
-    const sendTx = vi.fn();
-    const blocked = await submitFaucetClaim({
-      config: baseSepoliaConfig,
-      account: ACCOUNT,
-      onChain: true,
-      zeroGas: true,
-      txState: { status: "idle" },
-      statusData: sampleStatus(),
-      runTx,
-      getWalletConnection: () => ({ chainId: baseSepoliaConfig.id, address: ACCOUNT }),
-      simulateCall: vi.fn(),
-      sendTx,
-      refetchStatus: vi.fn(),
-      resetTx: noop,
-      onCancelled: noop,
-      onError: noop,
-    });
-    expect(blocked).toBe("blocked");
-    expect(runTx).not.toHaveBeenCalled();
-    expect(sendTx).not.toHaveBeenCalled();
+        statusData: sampleStatus(),
+        runTx,
+        getWalletConnection,
+        simulateCall,
+        sendTx,
+        refetchStatus: vi.fn(),
+        resetTx: noop,
+        onCancelled: noop,
+        onError: noop,
+      });
+      expect(blocked).toBe("blocked");
+      expect(runTx).not.toHaveBeenCalled();
+      expect(getWalletConnection).not.toHaveBeenCalled();
+      expect(simulateCall).not.toHaveBeenCalled();
+      expect(sendTx).not.toHaveBeenCalled();
+    }
 
     const turnstileHtml = renderToStaticMarkup(
       createElement(TurnstileWidget, { siteKey: "0x4AAAAAAGgHKDL-IhJcRN-d", onToken: noop }),

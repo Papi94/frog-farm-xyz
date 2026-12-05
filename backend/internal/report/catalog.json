@@ -1972,6 +1972,20 @@
       "template": "Not now",
       "fields": []
     },
+    "plan-test-funds-gas-checking": {
+      "group": "plan",
+      "template": "Checking your {gas} balance on {network} before you can claim.",
+      "fields": [
+        {
+          "key": "gas",
+          "kind": "symbol"
+        },
+        {
+          "key": "network",
+          "kind": "symbol"
+        }
+      ]
+    },
     "plan-test-funds-hedera-note": {
       "group": "plan",
       "template": "The testnet drip sends HBAR, tUSDC, and tWBTC to your connected address with no signature needed.",
@@ -2065,8 +2079,13 @@
     },
     "plan-test-funds-zero-gas-blocked": {
       "group": "plan",
-      "template": "Get test ETH for network fees first. This modal never asks a zero-balance wallet to sign.",
-      "fields": []
+      "template": "Get test {gas} for network fees first. Claim stays off until your wallet has {gas}.",
+      "fields": [
+        {
+          "key": "gas",
+          "kind": "symbol"
+        }
+      ]
     },
     "schema-invalid": {
       "group": "plan",

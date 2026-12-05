@@ -11,6 +11,7 @@ import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
+import { useOpenDialogCount } from "@/lib/openDialogs";
 import { renderPlanCatalogLine } from "@/lib/reports/catalog";
 import {
   isTestFundsAvailable,
@@ -24,7 +25,7 @@ import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
 import { usePendingRequests } from "./PendingRequestsContext";
 import { SpotArt } from "./SpotArt";
-import { TestFundsModalView } from "./TestFundsModal";
+import { TEST_FUNDS_DIALOG_KIND, TestFundsModalView } from "./TestFundsModal";
 import { AddressText, Kv, Modal, Notice, Status } from "./ui";
 import { useWalletSessionContext } from "./WalletSessionContext";
 import { WalletSignInControl } from "./WalletSignInControl";
@@ -272,22 +273,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   const closeSearch = useCallback(() => setSearch(false), [setSearch]);
   const closeShed = useCallback(() => setShedOpen(false), [setShedOpen]);
 
+  // Any other open dialog, including ones owned by screens such as PlantFarmModal, holds auto-open until it closes.
+  const otherDialogsOpen = useOpenDialogCount(TEST_FUNDS_DIALOG_KIND) > 0;
   const testFundsScope = account && walletFunds.eligible ? `${config.id}:${account.toLowerCase()}` : null;
   const testFundsDismissed = Boolean(
     testFundsScope && (dismissedTestFundsScopes[testFundsScope] || isTestFundsDismissed(config.id, account)),
   );
-  const testFundsAutoOpen =
-    !connectOpen &&
-    !walletOpen &&
-    !search &&
-    !boundary &&
-    shouldAutoOpenTestFundsModal({
-      config,
-      account,
-      evaluation: walletFunds.evaluation,
-      dismissed: testFundsDismissed,
-      route,
-    });
+  const testFundsAutoOpen = shouldAutoOpenTestFundsModal({
+    config,
+    account,
+    evaluation: walletFunds.evaluation,
+    dismissed: testFundsDismissed,
+    route,
+    otherDialogOpen: connectOpen || walletOpen || search || boundary || otherDialogsOpen,
+  });
   const testFundsOpen = Boolean(testFundsScope && (manualTestFundsScope === testFundsScope || testFundsAutoOpen));
 
   const refetchWalletFunds = walletFunds.refetch;

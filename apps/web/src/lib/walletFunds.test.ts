@@ -12,9 +12,10 @@ import { mock } from "wagmi/connectors";
 import { WalletDialogTestFundsSection } from "@/components/AppShell";
 import { DripCardView, FaucetCardView } from "@/components/FaucetCard";
 import { ConnectStepsBar } from "@/components/GameModals";
-import { TestFundsModalView } from "@/components/TestFundsModal";
+import { TEST_FUNDS_DIALOG_KIND, TestFundsModalView } from "@/components/TestFundsModal";
 import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
 import { dialogTabTarget } from "@/lib/dialogFocus";
+import { countOpenDialogs, registerOpenDialog, subscribeOpenDialogs } from "@/lib/openDialogs";
 import { BASE_SEPOLIA_GAS_FAUCET_URL, type DripStatus } from "@/lib/drip";
 import type { FaucetStatus } from "@/lib/faucet";
 import {
@@ -491,7 +492,7 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
           config: baseSepoliaConfig,
           account: sepoliaConn.address,
           onChain: true,
-          zeroGas: !sepoliaZeroEth.hasGas,
+          nativeBalance: 0n,
           status: sampleContractFaucetStatus(),
           txState: { status: "idle" },
           onClaim: noop,
@@ -503,7 +504,7 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
     const sepoliaText = stripTags(sepoliaModalHtml);
     expect(sepoliaText).toContain("Testnet · no real value");
     expect(sepoliaText).toContain("Test ETH for network fees comes from a public Base Sepolia faucet.");
-    expect(sepoliaText).toContain("This modal never asks a zero-balance wallet to sign.");
+    expect(sepoliaText).toContain("Get test ETH for network fees first. Claim stays off until your wallet has ETH.");
     expect(sepoliaModalHtml).toContain(BASE_SEPOLIA_GAS_FAUCET_URL);
     expect(sepoliaModalHtml).toMatch(/<button[^>]*disabled[^>]*>.*?Claim test tokens<\/button>/);
 
@@ -520,7 +521,7 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
         config: baseSepoliaConfig,
         account: sepoliaConn.address,
         onChain: true,
-        zeroGas: !sepoliaGasOnly.hasGas,
+        nativeBalance: 5n * 10n ** 15n,
         status: sampleContractFaucetStatus(),
         txState: { status: "idle" },
         onClaim: noop,
@@ -537,6 +538,60 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
 
     await disconnect(wagmiConfig);
     expect(getConnection(wagmiConfig).status).toBe("disconnected");
+  });
+
+  it("holds auto-open while any other dialog is open, including create vault, and allows it once they close", () => {
+    const emptyEval = evaluateTestnetWalletFunds({
+      config: baseSepoliaConfig,
+      nativeBalance: 0n,
+      tokenBalances: zeroTokenBalances(baseSepoliaConfig),
+    });
+    const autoOpen = (otherDialogOpen: boolean) =>
+      shouldAutoOpenTestFundsModal({
+        config: baseSepoliaConfig,
+        account: ADDR_A,
+        evaluation: emptyEval,
+        dismissed: false,
+        route: "/",
+        otherDialogOpen,
+      });
+
+    let notified = 0;
+    const unsubscribe = subscribeOpenDialogs(() => {
+      notified += 1;
+    });
+    expect(countOpenDialogs(TEST_FUNDS_DIALOG_KIND)).toBe(0);
+    expect(autoOpen(countOpenDialogs(TEST_FUNDS_DIALOG_KIND) > 0)).toBe(true);
+
+    // PlantFarmModal, connect, wallet, and search all render through the shared Modal, which registers while open.
+    const closePlantFarm = registerOpenDialog();
+    const closeSearch = registerOpenDialog();
+    expect(countOpenDialogs(TEST_FUNDS_DIALOG_KIND)).toBe(2);
+    expect(autoOpen(countOpenDialogs(TEST_FUNDS_DIALOG_KIND) > 0)).toBe(false);
+
+    // The test funds modal itself never counts against its own auto-open.
+    const closeTestFunds = registerOpenDialog(TEST_FUNDS_DIALOG_KIND);
+    closePlantFarm();
+    closeSearch();
+    closeSearch();
+    expect(countOpenDialogs(TEST_FUNDS_DIALOG_KIND)).toBe(0);
+    expect(countOpenDialogs()).toBe(1);
+    expect(autoOpen(countOpenDialogs(TEST_FUNDS_DIALOG_KIND) > 0)).toBe(true);
+    closeTestFunds();
+    expect(countOpenDialogs()).toBe(0);
+    // Three opens and three closes; the repeated close is a no-op.
+    expect(notified).toBe(6);
+    unsubscribe();
+
+    const uiSource = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/ui.tsx"), "utf8");
+    expect(uiSource).toContain("useEffect(() => registerOpenDialog(dialogKind), [dialogKind]);");
+    const plantFarmSource = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/GameModals.tsx"), "utf8");
+    expect(plantFarmSource).toMatch(/export function PlantFarmModal[\s\S]*?<Modal/);
+    const testFundsSource = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/TestFundsModal.tsx"), "utf8");
+    expect(testFundsSource).toContain("dialogKind={TEST_FUNDS_DIALOG_KIND}");
+    const appShellSource = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/AppShell.tsx"), "utf8");
+    expect(appShellSource).toContain("useOpenDialogCount(TEST_FUNDS_DIALOG_KIND) > 0");
+    expect(appShellSource).toContain("otherDialogOpen: connectOpen || walletOpen || search || boundary || otherDialogsOpen");
   });
 
   it("enforces accessible dialog focus trap, Escape dismissal, and backdrop close via shared Modal", () => {
@@ -579,6 +634,14 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
     expect(flowsCss).toContain(".flow-connect-card .ledger-form-body{padding:16px 20px}");
     expect(flowsCss).not.toContain(".flow-connect-card{padding:32px!important}");
     expect(flowsCss).not.toContain(".flow-connect-card{padding:22px!important}");
+    // The Owner wallet rail h2 follows ledger.css on both breakpoints; no flows.css rule may resize it.
+    expect(flowsCss).not.toMatch(/\.flow-connect-card[^{]*h2/);
+    const ledgerCss = readFileSync(path.join(REPO_ROOT, "apps/web/src/styles/ledger.css"), "utf8");
+    expect(ledgerCss).toContain(".vault-ledger-rail h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 1.16rem; }");
+    const gameCss = readFileSync(path.join(REPO_ROOT, "apps/web/src/styles/game.css"), "utf8");
+    for (const token of ["--ff-sage-ink", "--ff-gold-hi", "--ff-gold", "--ff-moss", "--ff-pine"]) {
+      expect(gameCss, token).toMatch(new RegExp(`^\\s*${token}:\\s*#[0-9a-f]{6};`, "m"));
+    }
 
     const connectSrc = readFileSync(path.join(REPO_ROOT, "apps/web/src/screens/ConnectScreen.tsx"), "utf8");
     expect(connectSrc).not.toContain("permission logic;");

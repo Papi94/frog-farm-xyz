@@ -1,14 +1,12 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import type { Address } from "viem";
-import { usePublicClient } from "wagmi";
 import type { ChainConfig, TokenInfo } from "@/config/chains";
 import { dripConfig, formatNativeBalance } from "./drip";
 import { faucetAddress } from "./faucet";
 import { formatTokenAmount } from "./format";
-import { useWalletTokenBalances } from "./hooks";
+import { useNativeGasBalance, useWalletTokenBalances } from "./hooks";
 import { renderPlanCatalogLine } from "./reports/catalog";
 
 export interface StorageLike {
@@ -46,6 +44,11 @@ export interface WalletBalanceItem {
 }
 
 const DISMISSAL_PREFIX = "frogfarm:test-funds-dismissed";
+
+/** True only when the native gas balance is known and above zero. Unknown or loading counts as not yet safe to sign. */
+export function hasNativeGas(balance: bigint | undefined): balance is bigint {
+  return balance !== undefined && balance > 0n;
+}
 
 /** True only on testnets with a configured drip API or faucet contract. Never true on mainnets (8453, 295). */
 export function isTestFundsAvailable(config: ChainConfig): boolean {
@@ -92,7 +95,7 @@ export function evaluateTestnetWalletFunds(opts: {
     };
   }
 
-  const hasGas = nativeBalance > 0n;
+  const hasGas = hasNativeGas(nativeBalance);
   const hasTokens = tokens.length === 0 ? true : hasAnyPositiveToken;
 
   if (hasGas && hasTokens) {
@@ -189,8 +192,11 @@ export function shouldAutoOpenTestFundsModal(opts: {
   evaluation: TestnetWalletFundsEvaluation;
   dismissed: boolean;
   route?: string;
+  /** True while any other dialog is open, such as connect, wallet, search, or create vault. Auto-open waits for it. */
+  otherDialogOpen?: boolean;
 }): boolean {
   if (!opts.account) return false;
+  if (opts.otherDialogOpen) return false;
   if (!isTestFundsAvailable(opts.config)) return false;
   if (opts.route === "/faucet") return false;
   if (opts.dismissed) return false;
@@ -274,20 +280,12 @@ export function formatWalletBalanceItems(
 export function useTestnetWalletFunds(config: ChainConfig, account: Address | undefined) {
   const eligible = isTestFundsAvailable(config);
   const enabled = Boolean(eligible && account);
-  const client = usePublicClient({ chainId: config.id });
-
   const tokenAddresses = useMemo(
     () => (enabled ? testnetTrackedTokens(config).map((token) => token.address) : []),
     [config, enabled],
   );
 
-  const nativeQuery = useQuery<bigint>({
-    queryKey: ["walletNativeBalance", config.id, account?.toLowerCase() ?? "none"],
-    enabled: Boolean(enabled && client && account),
-    staleTime: 30_000,
-    refetchOnReconnect: false,
-    queryFn: () => client!.getBalance({ address: account! }),
-  });
+  const nativeQuery = useNativeGasBalance(config, enabled ? account : undefined);
 
   const tokenQuery = useWalletTokenBalances(config, enabled ? account : undefined, tokenAddresses);
 
