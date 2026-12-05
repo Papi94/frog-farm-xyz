@@ -73,11 +73,16 @@ export function withMaxSlippageBps<T extends FarmhandSettings>(settings: T, bps:
 }
 export const TRENCH_DIGGER_DEFAULT_EXIT = { mode: "hold" } as const satisfies TrenchDiggerExit;
 
-/** New permits use v2. Existing v1 settings still decode and validate as written. */
+/** New permits use v2 for Trench Digger and v3 for Weathervane. Existing older settings still decode and validate as written. */
 export function settingsForNewHire(settings: FarmhandSettings): FarmhandSettings {
-  if (settings.farmhand !== "trench-digger") return settings;
-  const exit = settings.schemaVersion === "2" ? settings.exit : undefined;
-  return { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: exit ?? TRENCH_DIGGER_DEFAULT_EXIT };
+  if (settings.farmhand === "trench-digger") {
+    const exit = settings.schemaVersion === "2" ? settings.exit : undefined;
+    return { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: exit ?? TRENCH_DIGGER_DEFAULT_EXIT };
+  }
+  if (settings.farmhand === "weathervane" && settings.schemaVersion === "2") {
+    return { ...settings, schemaVersion: "3" };
+  }
+  return settings;
 }
 
 function trenchDiggerTakesProfit(settings: TrenchDiggerSettings | TrenchDiggerV2Settings): boolean {

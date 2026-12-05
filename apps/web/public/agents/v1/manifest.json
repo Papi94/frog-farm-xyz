@@ -36,10 +36,10 @@
           "tier": 0
         }
       ],
-      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrl": "https://frogfarm.xyz",
       "appBaseUrls": [
-        "https://ui-game-preview.frogfarm.pages.dev",
-        "https://frogfarm.xyz"
+        "https://frogfarm.xyz",
+        "https://ui-game-preview.frogfarm.pages.dev"
       ],
       "byoIngestUrl": "https://ingest-hedera.frogfarm.xyz",
       "chainId": 296,
@@ -141,10 +141,10 @@
           "tier": 0
         }
       ],
-      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrl": "https://frogfarm.xyz",
       "appBaseUrls": [
-        "https://ui-game-preview.frogfarm.pages.dev",
-        "https://frogfarm.xyz"
+        "https://frogfarm.xyz",
+        "https://ui-game-preview.frogfarm.pages.dev"
       ],
       "chainId": 84532,
       "executeGasLimit": 600000,

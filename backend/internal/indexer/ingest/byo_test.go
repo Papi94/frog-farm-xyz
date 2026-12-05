@@ -459,17 +459,21 @@ func firstFile(t *testing.T, rel string) string {
 func TestBYOGlobalQuota(t *testing.T) {
 	cfg := defaultBYOConfig()
 	cfg.GlobalPerMinute, cfg.GlobalBurst = 60, 3
+	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
 	e := newBYOEnv(t, cfg)
-	// The global bucket is taken before decoding, so junk counts too.
-	for i := 0; i < 3; i++ {
+	// The global bucket is taken only after a signature verifies (Codex I1, Gemini I-2): junk never counts.
+	for i := 0; i < 20; i++ {
 		e.expect(ingest.PathBYOReports, []byte(`{}`), report.CodeMalformed, 400)
 	}
-	r := e.post(ingest.PathBYOAuthorizations, e.ownAuthorization(1))
+	for n := uint64(1); n <= 3; n++ {
+		e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(n), ingest.CodeAccepted, 200)
+	}
+	r := e.post(ingest.PathBYOAuthorizations, e.ownAuthorization(4))
 	if r.Code != ingest.CodeRateLimited || r.http != http.StatusTooManyRequests || r.Status != "retry" || r.RetryAfter != 1 {
 		t.Fatalf("over the global limit: %+v", r)
 	}
 	e.advance(time.Second)
-	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(4), ingest.CodeAccepted, 200)
 }
 
 func TestBYOSignerQuota(t *testing.T) {
@@ -478,8 +482,10 @@ func TestBYOSignerQuota(t *testing.T) {
 	e := newBYOEnv(t, cfg)
 	stranger := devAddress(t, byoStranger)
 	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
+	// An exact resubmission is a duplicate before any bucket (Codex I5).
 	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeDuplicate, 200)
-	r := e.post(ingest.PathBYOAuthorizations, e.ownAuthorization(2))
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(2), ingest.CodeAccepted, 200)
+	r := e.post(ingest.PathBYOAuthorizations, e.ownAuthorization(3))
 	if r.Code != ingest.CodeRateLimited || r.http != http.StatusTooManyRequests || r.RetryAfter != 60 {
 		t.Fatalf("over the signer limit: %+v", r)
 	}
@@ -497,7 +503,7 @@ func TestBYOSignerQuota(t *testing.T) {
 	hold := example(t, "hold.v2/valid/byo-external-custom-code.json")
 	e.expect(ingest.PathBYOReports, e.ownReport(1, report.KindHold, hold), ingest.CodeAccepted, 200)
 	e.advance(60 * time.Second)
-	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(2), ingest.CodeAccepted, 200)
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(3), ingest.CodeAccepted, 200)
 }
 
 func TestBYOLimitsAndRouting(t *testing.T) {

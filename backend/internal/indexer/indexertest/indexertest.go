@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -203,10 +204,14 @@ type FakeGrants struct {
 // NewFakeGrants returns an empty reader.
 func NewFakeGrants() *FakeGrants { return &FakeGrants{grants: map[string]vault.Grant{}} }
 
-// Set stores the on-chain state of a grant.
+// Set stores the on-chain state of a grant. A grant with a nonzero operator and no expiry gets the latest possible
+// one: every real grant has an expiry, and the ingest refuses a grant that has expired at receipt.
 func (f *FakeGrants) Set(v common.Address, id int64, g vault.Grant) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if g.Expiry == 0 && g.Operator != (common.Address{}) {
+		g.Expiry = math.MaxUint64
+	}
 	f.grants[v.Hex()+"/"+big.NewInt(id).String()] = g
 }
 

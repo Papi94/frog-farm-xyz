@@ -85,8 +85,18 @@ type Service struct {
 
 	cacheMu sync.Mutex
 	cache   *poolState
+	// poolRefresh lets one status request at a time refresh the cached hot wallet balances; the others wait for it.
+	poolRefresh sync.Mutex
+	// codeMu guards codeCache: whether an address held code when the status endpoint last asked, so repeated status
+	// reads do not each cost a CodeAt. POST /v1/drip always reads the chain.
+	codeMu    sync.Mutex
+	codeCache map[common.Address]codeEntry
 
 	red *redact.Redactor
+
+	// afterRecord, when set (tests only), runs after a signed transfer is recorded and before the kill switch is
+	// checked for its broadcast: the window a pause can land in.
+	afterRecord func()
 }
 
 // SetRedactor scrubs known secret values (such as a keyed RPC URL) from every error the service logs or stores. Call it
@@ -99,6 +109,11 @@ func (s *Service) clean(msg string) string {
 		msg = s.red.String(msg)
 	}
 	return bounded(msg)
+}
+
+type codeEntry struct {
+	contract bool
+	at       time.Time
 }
 
 type poolState struct {
@@ -142,6 +157,7 @@ func New(ctx context.Context, cfg Settings, chain Chain, signer exec.Signer, ver
 	s := &Service{
 		cfg: cfg, chain: chain, signer: signer, verifier: verifier, store: st, log: log, now: now,
 		done: map[string]chan struct{}{}, queue: make(chan string, cfg.MaxQueue+64),
+		codeCache: map[common.Address]codeEntry{},
 	}
 	if err := s.fillFaucetAmounts(ctx); err != nil {
 		st.Close()
@@ -719,6 +735,7 @@ func (s *Service) process(ctx context.Context, id string) {
 			}
 			s.mu.Lock()
 			status := rec.Legs[i].Status
+			parked := status == LegSent && rec.Legs[i].BroadcastAt.IsZero()
 			off := s.availabilityLocked()
 			s.mu.Unlock()
 			switch status {
@@ -727,8 +744,20 @@ func (s *Service) process(ctx context.Context, id string) {
 					s.log.Warn("drip held: not signing while switched off", "id", rec.ID, "reason", off.Code)
 					return
 				}
-				s.signSend(ctx, rec, i)
+				if held := s.signSend(ctx, rec, i); held != "" {
+					s.log.Warn("drip held: not signing or broadcasting", "id", rec.ID, "asset", rec.Legs[i].Asset, "reason", held)
+					return
+				}
 			case LegSent:
+				if parked {
+					// Signed and recorded but never handed to the node (a pause landed just before the broadcast, or
+					// the process stopped there). Send those exact bytes, at the same nonce, once switched back on.
+					if held := s.broadcast(ctx, rec, i); held != "" {
+						s.log.Warn("drip held: recorded transfer not broadcast while switched off", "id", rec.ID, "asset", rec.Legs[i].Asset, "reason", held)
+						return
+					}
+					continue
+				}
 				s.awaitLeg(ctx, rec, i)
 			}
 			s.mu.Lock()
@@ -806,7 +835,11 @@ func (s *Service) legError(ctx context.Context, rec *Record, i int, msg string) 
 	}
 }
 
-func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
+// signSend signs one planned transfer, records it, and broadcasts it. It returns a non-empty reason when it held the
+// transfer back: without signing (the kill switch went on, the hot wallet is at its floor, or another transfer owns an
+// unsent nonce), the transfer stays planned; after recording (the kill switch went on just before the broadcast), it
+// stays parked. Either way the drip stays pending and the worker tries again later.
+func (s *Service) signSend(ctx context.Context, rec *Record, i int) (held string) {
 	s.mu.Lock()
 	l := rec.Legs[i]
 	msg := s.callMsg(rec.Address, l)
@@ -815,21 +848,33 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 	gas, err := s.chain.EstimateGas(ctx, msg)
 	if err != nil {
 		s.legError(ctx, rec, i, "estimate gas: "+err.Error())
-		return
+		return ""
 	}
 	limit := s.gasLimit(gas)
 	if limit > s.cfg.MaxGasPerTx {
 		s.legError(ctx, rec, i, fmt.Sprintf("gas limit %d above cap %d", limit, s.cfg.MaxGasPerTx))
-		return
+		return ""
 	}
 	price, err := s.chain.SuggestGasPrice(ctx)
 	if err != nil {
 		s.legError(ctx, rec, i, "gas price: "+err.Error())
-		return
+		return ""
 	}
 	if price.Cmp(s.cfg.MaxFeePerGas) > 0 {
 		s.legError(ctx, rec, i, "gas price "+price.String()+" above cap")
-		return
+		return ""
+	}
+	// Admission reserved gas at the price it saw; this signature may cost more. Re-check the balance floor with this
+	// transfer's actual worst-case cost, and hold rather than sign below it.
+	bal, err := s.chain.BalanceAt(ctx, s.signer.Address(), nil)
+	if err != nil {
+		s.legError(ctx, rec, i, "hot balance: "+err.Error())
+		return ""
+	}
+	cost := new(big.Int).Mul(price, new(big.Int).SetUint64(limit))
+	cost.Add(cost, msg.Value)
+	if new(big.Int).Sub(bal, cost).Cmp(s.cfg.MinBalance) < 0 {
+		return "low-balance"
 	}
 	// A transfer keeps the nonce of its first signature for every later attempt, so at most one of its signatures can
 	// ever execute.
@@ -840,31 +885,53 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 	if pinned != nil {
 		nonce = *pinned
 	} else {
+		// Another drip's transfer that owns a nonce but is not in the node's pool (parked before its broadcast, or
+		// dropped and held before its re-signature) is invisible to PendingNonceAt. A fresh signature now could take
+		// that nonce, so hold until the worker has sent it (oldest pending drips are resumed first).
+		s.mu.Lock()
+		reserved := s.nonceReservedLocked(l)
+		s.mu.Unlock()
+		if reserved {
+			return "nonce-reserved"
+		}
 		pn, err := s.chain.PendingNonceAt(ctx, s.signer.Address())
 		if err != nil {
 			s.legError(ctx, rec, i, "nonce: "+err.Error())
-			return
+			return ""
 		}
 		s.mu.Lock()
 		nonce = max(pn, s.nextNonce)
 		s.mu.Unlock()
 	}
 	tx := types.NewTx(&types.LegacyTx{Nonce: nonce, GasPrice: price, Gas: limit, To: msg.To, Value: msg.Value, Data: msg.Data})
+	// The kill switch may have gone on during the reads above. Check it again just before signing, and again (under
+	// the same lock as the record) just before the transaction is recorded for broadcast.
+	s.mu.Lock()
+	off := s.availabilityLocked()
+	s.mu.Unlock()
+	if off != nil {
+		return off.Code
+	}
 	signed, err := s.signer.SignTx(tx)
 	if err != nil {
 		s.legError(ctx, rec, i, "sign failed")
-		return
+		return ""
 	}
 	raw, err := signed.MarshalBinary()
 	if err != nil {
 		s.legError(ctx, rec, i, "encode failed")
-		return
+		return ""
 	}
 
 	// Record the signed transaction before it can reach the network: a crash after this point resumes by waiting for
 	// this exact transaction, never by signing another one for the same transfer.
 	s.mu.Lock()
-	l.Status, l.Nonce, l.TxHash, l.RawTx, l.BroadcastAt, l.Error = LegSent, &nonce, signed.Hash().Hex(), hexutilEncode(raw), s.now(), ""
+	if off := s.availabilityLocked(); off != nil {
+		s.mu.Unlock()
+		return off.Code // never recorded, never broadcast: the signature is discarded
+	}
+	// BroadcastAt stays zero until the transaction is handed to the node: a recorded transfer without it is parked.
+	l.Status, l.Nonce, l.TxHash, l.RawTx, l.BroadcastAt, l.Error = LegSent, &nonce, signed.Hash().Hex(), hexutilEncode(raw), time.Time{}, ""
 	l.PinnedNonce = &nonce
 	l.Attempts++
 	rec.UpdatedAt = s.now()
@@ -873,21 +940,76 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 		l.Attempts--
 		s.mu.Unlock()
 		s.legError(ctx, rec, i, "store write failed; not broadcast")
-		return
+		return ""
 	}
 	s.mu.Unlock()
-
-	sendErr := s.chain.SendTransaction(ctx, signed)
-	s.log.Info("drip transfer sent", "id", rec.ID, "address", rec.Address.Hex(), "asset", l.Asset,
+	s.log.Info("drip transfer signed", "id", rec.ID, "address", rec.Address.Hex(), "asset", l.Asset,
 		"amount", units.Format(l.Amount, l.Decimals), "nonce", nonce, "tx", signed.Hash().Hex(), "gas", limit,
-		"gasPriceWei", price.String(), "sendErr", s.errString(sendErr))
-	if sendErr != nil {
-		// The node may hold it anyway. awaitLeg decides from receipts, never from this error.
-		s.mu.Lock()
-		l.Error = s.clean("send: " + sendErr.Error())
+		"gasPriceWei", price.String())
+	if s.afterRecord != nil {
+		s.afterRecord()
+	}
+	return s.broadcast(ctx, rec, i)
+}
+
+// broadcast sends a recorded transfer's signed bytes. The kill switch is checked once more, after the record was
+// written and immediately before SendTransaction: if it went on, nothing is sent, the transfer stays parked (sent
+// status, BroadcastAt zero, the same nonce and bytes), the drip stays pending, and it returns the reason. Once switched
+// back on, process calls broadcast again with the same bytes; a parked transfer is never taken as dropped, never signed
+// again, and only ever has the one hash.
+func (s *Service) broadcast(ctx context.Context, rec *Record, i int) (held string) {
+	s.mu.Lock()
+	l := rec.Legs[i]
+	if off := s.availabilityLocked(); off != nil {
+		s.mu.Unlock()
+		return off.Code
+	}
+	raw, err := hex.DecodeString(strings.TrimPrefix(l.RawTx, "0x"))
+	var signed types.Transaction
+	if err == nil {
+		err = signed.UnmarshalBinary(raw)
+	}
+	if err != nil || signed.Hash().Hex() != l.TxHash {
+		// Cannot happen for a record this build wrote. Never re-sign: the transfer may still be sent later by hand.
+		l.Status, l.Error = LegUnknown, "recorded transaction unreadable; never broadcast by the drip, never signed again"
 		s.persistLocked(rec)
 		s.mu.Unlock()
+		s.log.Error("drip recorded transaction unreadable", "id", rec.ID, "asset", l.Asset, "tx", l.TxHash)
+		return ""
 	}
+	// Set in memory only until the send returns: a crash in between leaves the record parked, and the restart sends
+	// the same bytes again, which can execute at most once.
+	l.BroadcastAt = s.now()
+	s.mu.Unlock()
+
+	sendErr := s.chain.SendTransaction(ctx, &signed)
+	s.log.Info("drip transfer sent", "id", rec.ID, "address", rec.Address.Hex(), "asset", l.Asset,
+		"nonce", signed.Nonce(), "tx", signed.Hash().Hex(), "sendErr", s.errString(sendErr))
+	s.mu.Lock()
+	if sendErr != nil {
+		// The node may hold it anyway. awaitLeg decides from receipts, never from this error.
+		l.Error = s.clean("send: " + sendErr.Error())
+	}
+	s.persistLocked(rec)
+	s.mu.Unlock()
+	return ""
+}
+
+// nonceReservedLocked reports whether a transfer other than l owns a nonce that may not be in the node's pool: one
+// recorded and not yet finished (parked, or broadcast and awaiting its receipt), or one dropped and waiting to be
+// signed again at its pinned nonce.
+func (s *Service) nonceReservedLocked(l *Leg) bool {
+	for _, rec := range s.store.All() {
+		if rec.Status != StatusPending {
+			continue
+		}
+		for _, o := range rec.Legs {
+			if o != l && (o.Status == LegSent || (o.Status == LegPlanned && o.PinnedNonce != nil)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // awaitLeg polls for the transfer's receipt. Past DropAfter after the broadcast with no receipt (past Hedera's validity
@@ -1083,11 +1205,23 @@ func (s *Service) storePool(native *big.Int, tokens map[common.Address]*big.Int)
 	s.cacheMu.Unlock()
 }
 
-func (s *Service) pool(ctx context.Context) (*poolState, error) {
+func (s *Service) cachedPool() *poolState {
 	s.cacheMu.Lock()
-	c := s.cache
-	s.cacheMu.Unlock()
-	if c != nil && s.now().Sub(c.at) < poolTTL {
+	defer s.cacheMu.Unlock()
+	if c := s.cache; c != nil && s.now().Sub(c.at) < poolTTL {
+		return c
+	}
+	return nil
+}
+
+func (s *Service) pool(ctx context.Context) (*poolState, error) {
+	if c := s.cachedPool(); c != nil {
+		return c, nil
+	}
+	// One refresh at a time: concurrent cold status reads wait for it instead of each reading the chain.
+	s.poolRefresh.Lock()
+	defer s.poolRefresh.Unlock()
+	if c := s.cachedPool(); c != nil {
 		return c, nil
 	}
 	hot := s.signer.Address()
@@ -1159,10 +1293,8 @@ func (s *Service) Status(ctx context.Context, addr *common.Address, clientIP str
 		r = s.capLocked(s.cfg.NativeAmount, now)
 	}
 	s.mu.Unlock()
-	if r == nil && out.Enabled {
-		if code, err := s.chain.CodeAt(ctx, *addr, nil); err == nil && len(code) > 0 {
-			r = refuse(403, "contract-address", "")
-		}
+	if r == nil && out.Enabled && s.isContract(ctx, *addr) {
+		r = refuse(403, "contract-address", "")
 	}
 	switch {
 	case r != nil:
@@ -1173,4 +1305,40 @@ func (s *Service) Status(ctx context.Context, addr *common.Address, clientIP str
 		out.Eligible = true
 	}
 	return out
+}
+
+// codeTTL is how long the status endpoint reuses an address's code check; maxCodeCache bounds the table.
+const (
+	codeTTL      = 10 * time.Minute
+	maxCodeCache = 10_000
+)
+
+// isContract reports whether addr held code at the last check within codeTTL. It is advisory: a read error counts as
+// not a contract, and POST /v1/drip checks the chain itself.
+func (s *Service) isContract(ctx context.Context, addr common.Address) bool {
+	now := s.now()
+	s.codeMu.Lock()
+	e, ok := s.codeCache[addr]
+	s.codeMu.Unlock()
+	if ok && now.Sub(e.at) < codeTTL {
+		return e.contract
+	}
+	code, err := s.chain.CodeAt(ctx, addr, nil)
+	if err != nil {
+		return false
+	}
+	s.codeMu.Lock()
+	defer s.codeMu.Unlock()
+	if len(s.codeCache) >= maxCodeCache {
+		for a, x := range s.codeCache {
+			if now.Sub(x.at) >= codeTTL {
+				delete(s.codeCache, a)
+			}
+		}
+		if len(s.codeCache) >= maxCodeCache {
+			clear(s.codeCache)
+		}
+	}
+	s.codeCache[addr] = codeEntry{contract: len(code) > 0, at: now}
+	return len(code) > 0
 }

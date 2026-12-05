@@ -13,6 +13,8 @@ import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { prepareHireReview, unboundedPriceChecks, type HireReview, type HireScope } from "@/farmhands/settings/prepare";
 import { captureHireSigningApproval, requireHireSigningReview } from "@/farmhands/settings/signing";
 import { readFarmhandSettings, TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
+import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
+import settingsVectors from "../../../../schemas/farmhands/vectors.json";
 import unboundedMainnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet.json";
 import unboundedTestnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-testnet.json";
 import unboundedGuardedFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet-guarded.json";
@@ -2215,5 +2217,112 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(customConfirmed.kind).toBe("confirmed");
     expect(customConfirmed.hireConfirmedAtMs).toBeUndefined();
     expect(customConfirmed.farmhandSlug).toBeUndefined();
+  });
+
+  it("emits weathervane.v3 with final-day exit toggle off by default and on when enabled, updating agreement and fine print", () => {
+    const offDraft = createInitialHireDraft({
+      farmhand: "weathervane",
+      stable,
+      initialAssets: [wbtc],
+    });
+    expect(offDraft.exitBeforeExpiry).toBe(false);
+
+    const offPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: offDraft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    expect(offPlan.settings.farmhand).toBe("weathervane");
+    expect(offPlan.settings.schemaVersion).toBe("3");
+    expect("exitBeforeExpiry" in offPlan.settings).toBe(false);
+    expect(readFarmhandSettings(offPlan.settings, { chainId: 296, stableDecimals: 6 })).toMatchObject({ ok: true });
+    expect(decodeSettingsTransaction(offPlan.transaction.data).value).toEqual(offPlan.settings);
+    const goDefaultVec = settingsVectors.settings.find((v) => v.name === "weathervane.v3/hedera-btc-defaults")!;
+    expect(offPlan.transaction.settingsHash).toBe(goDefaultVec.settingsHash);
+
+    const offView = extractSignedPlanView(offPlan, registry)!;
+    expect(offView.exitBeforeExpiry).toBe(false);
+    expect(offView.finalDayExitLine).toBeNull();
+
+    const offHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(offDraft, { signedPlan: offPlan })),
+    );
+    const offText = stripTags(offHtml);
+    expect(offText).toContain("Sell back to cash before the plan ends");
+    expect(offText).toContain("PUBLIC ON-CHAIN SETTINGS · weathervane.v3");
+    expect(offText).toContain("Off · ordinary trend trading");
+    expect(offText).toContain("Hold up to 60% tWBTC when the 50-day trend is up");
+    expect(offText).not.toContain("24 hours before the plan ends.");
+    expect(offText).not.toContain('"exitBeforeExpiry"');
+    // Checkbox for the final-day exit toggle must be unchecked by default.
+    const offToggleMatch = offHtml.match(/<input type="checkbox"[^>]*\/><span><strong>Sell back to cash before the plan ends<\/strong>/);
+    expect(offToggleMatch).not.toBeNull();
+    expect(offToggleMatch![0]).not.toContain("checked");
+
+    // Enable the final-day exit toggle: emits weathervane.v3 with exitBeforeExpiry: true.
+    const onDraft: HireSettingsDraft = { ...offDraft, exitBeforeExpiry: true };
+    const onPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: onDraft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    expect(onPlan.settings.farmhand).toBe("weathervane");
+    expect(onPlan.settings.schemaVersion).toBe("3");
+    expect(onPlan.settings).toMatchObject({ schemaVersion: "3", exitBeforeExpiry: true });
+    expect(readFarmhandSettings(onPlan.settings, { chainId: 296, stableDecimals: 6 })).toMatchObject({ ok: true });
+    expect(decodeSettingsTransaction(onPlan.transaction.data).value).toEqual(onPlan.settings);
+    const goExitVec = settingsVectors.settings.find((v) => v.name === "weathervane.v3/exit-before-expiry")!;
+    expect(onPlan.transaction.settingsHash).toBe(goExitVec.settingsHash);
+    expect(onPlan.transaction.settingsHash).not.toBe(offPlan.transaction.settingsHash);
+
+    const onView = extractSignedPlanView(onPlan, registry)!;
+    expect(onView.exitBeforeExpiry).toBe(true);
+    expect(onView.finalDayExitLine).toBe("Sells back to tUSDC 24 hours before the plan ends.");
+
+    const onHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(onDraft, {
+          signedPlan: onPlan,
+          review: buildReviewFromPlan(onPlan),
+        }),
+      ),
+    );
+    const onText = stripTags(onHtml);
+    const onToggleMatch = onHtml.match(/<input type="checkbox"[^>]*\/><span><strong>Sell back to cash before the plan ends<\/strong>/);
+    expect(onToggleMatch).not.toBeNull();
+    expect(onToggleMatch![0]).toContain("checked");
+    expect(onText).toContain("30 days · 12% loss stop · Final-day exit");
+    expect(onText).toContain(
+      "Hold up to 60% tWBTC when the 50-day trend is up, and 100% tUSDC cash when it breaks. If Weathervane parks at your loss stop, it stops trading and your tWBTC stays in your vault. Sells back to tUSDC 24 hours before the plan ends.",
+    );
+    expect(onText).toContain("Final day rule");
+    expect(onText).toContain("24h before end");
+    expect(onText).toContain("Sell back to tUSDC 24 hours before the plan ends · exitBeforeExpiry: true");
+    expect(onText).toContain('"exitBeforeExpiry":true');
+    expect(onText).toContain('"schemaVersion":"3"');
+    expect(onText).toContain(goExitVec.settingsHash);
+
+    // Existing weathervane.v2 signed plans remain supported in HireWorkspace.
+    if (offPlan.settings.farmhand !== "weathervane" || offPlan.settings.schemaVersion !== "3") {
+      throw new Error("Expected weathervane.v3 signed settings");
+    }
+    const { exitBeforeExpiry: _omitExit, ...wvBaseSettings } = offPlan.settings;
+    void _omitExit;
+    const legacyV2Plan: SignedHirePlan = {
+      ...offPlan,
+      settings: { ...wvBaseSettings, schemaVersion: "2" },
+    };
+    const legacyHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(offDraft, { signedPlan: legacyV2Plan })),
+    );
+    const legacyText = stripTags(legacyHtml);
+    expect(legacyText).toContain("PUBLIC ON-CHAIN SETTINGS · weathervane.v2");
+    expect(legacyText).toContain("Hold up to 60% tWBTC when the 50-day trend is up");
+    expect(legacyText).not.toContain("24 hours before the plan ends.");
   });
 });

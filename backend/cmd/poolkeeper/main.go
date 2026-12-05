@@ -16,7 +16,9 @@
 //     on failure too, and at the start of each run, so the keeper key never leaves a standing approval;
 //  5. never trades while the house operator has a pending transaction or within -guard-seconds of a fleet tick
 //     the indexer announces (heartbeat nextCheckAt of any vault the operator serves); it waits, up to -max-wait;
-//  6. logs every run as JSON and keeps the day's totals in -state.
+//  6. logs every run as JSON and keeps the day's totals in -state. Before it sends anything for a swap it saves a
+//     reservation of the swap's input there, counted against the daily cap until the swap settles, so a crash or a
+//     failed save after the swap can never let a later run exceed the cap.
 //
 // Its re-centring swaps move the tick, so they also write pool observations for TWAP readers.
 //
@@ -146,18 +148,24 @@ type nonceSource interface {
 	NonceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (uint64, error)
 }
 
+// receiptSource reads transaction receipts; *ethclient.Client is one.
+type receiptSource interface {
+	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
+}
+
 type keeper struct {
-	o      options
-	log    *slog.Logger
-	ec     *ethclient.Client
-	nonces nonceSource
-	clock  func() time.Time
-	abi    abi.ABI
-	key    *ecdsa.PrivateKey
-	from   common.Address
-	chain  *big.Int
-	tokens [2]tokenInfo
-	fee    int64
+	o        options
+	log      *slog.Logger
+	ec       *ethclient.Client
+	nonces   nonceSource
+	receipts receiptSource
+	clock    func() time.Time
+	abi      abi.ABI
+	key      *ecdsa.PrivateKey
+	from     common.Address
+	chain    *big.Int
+	tokens   [2]tokenInfo
+	fee      int64
 }
 
 type tokenInfo struct {
@@ -174,9 +182,25 @@ type poolState struct {
 	Cardinality      uint16
 }
 
+// testnetChains are the only chains poolkeeper runs on. It trades with a hot key and exists only because nobody
+// arbitrages a testnet pool; on a mainnet it would be an unattended trader, so any other chain is refused before the
+// RPC is dialled, the key is read, or a transaction is built.
+var testnetChains = map[uint64]string{84532: "Base Sepolia", 296: "Hedera testnet"}
+
+// requireTestnet refuses every chain outside testnetChains.
+func requireTestnet(chainID uint64) error {
+	if _, ok := testnetChains[chainID]; !ok {
+		return fmt.Errorf("poolkeeper is TESTNET ONLY: chain %d is not an allowed testnet (84532 Base Sepolia, 296 Hedera testnet)", chainID)
+	}
+	return nil
+}
+
 func run(ctx context.Context, o options, logger *slog.Logger) error {
 	ch, err := config.LoadChain(o.chainConfig)
 	if err != nil {
+		return err
+	}
+	if err := requireTestnet(ch.ChainID); err != nil {
 		return err
 	}
 	k := &keeper{o: o, log: logger, clock: time.Now}
@@ -187,12 +211,15 @@ func run(ctx context.Context, o options, logger *slog.Logger) error {
 		return err
 	}
 	defer k.ec.Close()
-	k.nonces = k.ec
+	k.nonces, k.receipts = k.ec, k.ec
 	if k.chain, err = k.ec.ChainID(ctx); err != nil {
 		return err
 	}
 	if k.chain.Uint64() != ch.ChainID {
 		return fmt.Errorf("RPC chain %d, config chain %d", k.chain, ch.ChainID)
+	}
+	if err := requireTestnet(k.chain.Uint64()); err != nil {
+		return err
 	}
 	if !o.dryRun {
 		path := os.Getenv("KEEPER_KEY_FILE")
@@ -224,6 +251,13 @@ func run(ctx context.Context, o options, logger *slog.Logger) error {
 		return err
 	}
 	k.fee = fee.Int64()
+	// One run at a time per state file: a manual run during a timer run would race on nonces, router allowances and
+	// the day's totals.
+	lock, err := lockState(o.stateFile)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	return k.once(ctx)
 }
 
@@ -234,6 +268,7 @@ func (k *keeper) once(ctx context.Context) error {
 	}
 	now := k.clock().UTC()
 	st.rollover(now)
+	k.reconcile(ctx, st, now)
 	if !k.o.dryRun {
 		// Clear any router allowance an interrupted run left, before anything else.
 		if err := k.clearAllowances(ctx, st); err != nil {
@@ -284,8 +319,7 @@ func (k *keeper) once(ctx context.Context) error {
 	r0, r1 := reserves(ps.Liquidity, ps.SqrtP)
 	reserve := []*big.Int{r0, r1}[in]
 	runCap := fraction(reserve, k.o.runBps)
-	dayLeft := new(big.Int).Sub(fraction(reserve, k.o.dayBps), st.spent(in))
-	amountIn, capped := minBig(gross, runCap, dayLeft)
+	amountIn, capped := minBig(gross, runCap, dayRemaining(st, in, reserve, k.o.dayBps))
 	if amountIn.Sign() <= 0 {
 		k.log.Warn("poolkeeper daily cap reached; no swap", append(base, "reason", reason, "tokenIn", k.tokens[in].Symbol)...)
 		st.record(now, "day-cap", reason, nil, false)
@@ -294,6 +328,13 @@ func (k *keeper) once(ctx context.Context) error {
 	// Expected output: exact for a full move, proportional (a lower bound on a convex curve) for a capped one.
 	expectedOut := new(big.Int).Div(new(big.Int).Mul(mv.Out, amountIn), gross)
 	minOut := fraction(expectedOut, 10_000-k.o.slippageBps)
+	if minOut.Sign() <= 0 {
+		// A move this small rounds the floor to zero; never send a swap with amountOutMinimum 0.
+		k.log.Info("poolkeeper move too small for a non-zero minimum output; no swap", append(base, "reason", reason,
+			"tokenIn", k.tokens[in].Symbol, "amountIn", amountIn.String(), "expectedOut", expectedOut.String())...)
+		st.record(now, "too-small", reason, nil, false)
+		return st.save(k.o.stateFile)
+	}
 	plan := append(base, "reason", reason, "tokenIn", k.tokens[in].Symbol, "amountIn", amountIn.String(),
 		"fullMoveIn", gross.String(), "capped", capped, "expectedOut", expectedOut.String(), "minOut", minOut.String(),
 		"sqrtPriceLimitX96", step.String(), "stepped", step.Cmp(target) != 0,
@@ -321,20 +362,6 @@ func (k *keeper) once(ctx context.Context) error {
 	if bal.Cmp(amountIn) < 0 {
 		return fmt.Errorf("keeper holds %s %s, needs %s; top it up", bal, k.tokens[in].Symbol, amountIn)
 	}
-	// Exact approval for this swap only. The allowance is zero here (cleared at the start of the run), and whatever
-	// the swap leaves (a limit-price fill can use a little less) is reset to zero below, on failure too.
-	data, err := k.abi.Pack("approve", k.o.router, amountIn)
-	if err != nil {
-		return err
-	}
-	ah, agas, err := k.send(ctx, tokenIn, data)
-	st.addGas(agas)
-	if err != nil {
-		_ = k.clearAllowances(ctx, st)
-		_ = st.save(k.o.stateFile)
-		return fmt.Errorf("approve: %w", err)
-	}
-	k.log.Info("poolkeeper approved the router for exactly the swap input", "token", k.tokens[in].Symbol, "amount", amountIn.String(), "tx", ah.Hex())
 	type params struct {
 		TokenIn, TokenOut common.Address
 		Fee               *big.Int
@@ -343,35 +370,141 @@ func (k *keeper) once(ctx context.Context) error {
 		AmountOutMinimum  *big.Int
 		SqrtPriceLimitX96 *big.Int
 	}
-	data, err = k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, step})
+	h, gas, err := k.guardedSwap(st, now, in, tokenIn, amountIn, reason, capped, func(beforeSwap func(common.Hash, uint64) error) (common.Hash, *big.Int, error) {
+		// Exact approval for this swap only. The allowance is zero here (cleared at the start of the run), and
+		// whatever the swap leaves (a limit-price fill can use a little less) is reset to zero below, on failure too.
+		data, err := k.abi.Pack("approve", k.o.router, amountIn)
+		if err != nil {
+			return common.Hash{}, nil, swapNotSent(err)
+		}
+		ah, agas, err := k.send(ctx, tokenIn, data, nil)
+		st.addGas(agas)
+		if err != nil {
+			return common.Hash{}, nil, swapNotSent(fmt.Errorf("approve: %w", err))
+		}
+		k.log.Info("poolkeeper approved the router for exactly the swap input", "token", k.tokens[in].Symbol, "amount", amountIn.String(), "tx", ah.Hex())
+		data, err = k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, step})
+		if err != nil {
+			return common.Hash{}, nil, swapNotSent(err)
+		}
+		h, gas, err := k.send(ctx, k.o.router, data, beforeSwap)
+		st.addGas(gas)
+		return h, gas, err
+	})
 	if err != nil {
 		_ = k.clearAllowances(ctx, st)
 		_ = st.save(k.o.stateFile)
 		return err
 	}
-	h, gas, err := k.send(ctx, k.o.router, data)
-	st.addGas(gas)
-	clearErr := k.clearAllowances(ctx, st)
-	if err != nil {
-		st.record(now, "failed", reason, nil, false)
+	if err := k.clearAllowances(ctx, st); err != nil {
 		_ = st.save(k.o.stateFile)
-		return fmt.Errorf("swap: %w", err)
-	}
-	if clearErr != nil {
-		_ = st.save(k.o.stateFile)
-		return clearErr
+		return err
 	}
 	after, err := k.readPool(ctx)
 	if err != nil {
+		_ = st.save(k.o.stateFile)
 		return err
 	}
-	st.addSpent(in, amountIn)
-	st.record(now, "swapped", reason, &h, capped)
 	k.log.Info("poolkeeper re-centred", append(plan, "tx", h.Hex(),
 		"poolPriceAfter", humanPrice(after.SqrtP, k.tokens[0].Decimals, k.tokens[1].Decimals),
 		"deviationBpsAfter", deviationBps(after.SqrtP, target), "stepBpsMoved", deviationBps(after.SqrtP, ps.SqrtP),
 		"tickAfter", after.Tick, "cardinalityAfter", after.Cardinality, "gasWei", gas.String(), "gasSpentTodayWei", st.gas().String())...)
 	return st.save(k.o.stateFile)
+}
+
+// errNotBroadcast marks a send that failed before its transaction reached any node: it can never execute.
+// errSwapNotSent marks a swap attempt that stopped before the swap was signed (its approval failed, for one).
+// errReverted marks a transaction that was mined and reverted. Any other send error is ambiguous: the transaction may
+// still execute.
+var (
+	errNotBroadcast = errors.New("not broadcast")
+	errSwapNotSent  = errors.New("swap not sent")
+	errReverted     = errors.New("reverted")
+)
+
+func notBroadcast(err error) error { return fmt.Errorf("%w (%w)", err, errNotBroadcast) }
+
+func swapNotSent(err error) error { return fmt.Errorf("%w (%w)", err, errSwapNotSent) }
+
+// dayRemaining is how much more of token in the keeper may swap today: the day cap less settled swaps and open
+// reservations, including those a crashed or failed run left.
+func dayRemaining(st *state, in int, reserve *big.Int, dayBps int64) *big.Int {
+	return new(big.Int).Sub(fraction(reserve, dayBps), st.committed(in))
+}
+
+// guardedSwap runs send (the approval and the swap) under a reservation of amountIn against today's cap.
+//
+//  1. The reservation is saved to the state file before send is called. If that save fails, send is never called.
+//  2. send calls beforeSwap with the signed swap's hash and nonce just before broadcasting it; beforeSwap saves them
+//     with the reservation, and if that save fails send must not broadcast (it returns errNotBroadcast).
+//  3. After send: success finalises the reservation into the day's spent total; a failure that proves no tokens moved
+//     (errNotBroadcast, errSwapNotSent, errReverted) releases it; any other failure (a receipt timeout, an ambiguous send error) keeps
+//     it open, counted against the day's cap, for a later run to settle from the receipt.
+//
+// A crash or a failed save at any point leaves at least the reservation on disk, so the next run never overspends.
+func (k *keeper) guardedSwap(st *state, now time.Time, in int, token common.Address, amountIn *big.Int, reason string, capped bool,
+	send func(beforeSwap func(common.Hash, uint64) error) (common.Hash, *big.Int, error)) (common.Hash, *big.Int, error) {
+	res := st.reserve(now, in, token, amountIn)
+	if err := st.save(k.o.stateFile); err != nil {
+		st.release(res)
+		return common.Hash{}, new(big.Int), fmt.Errorf("save swap reservation (nothing sent): %w", err)
+	}
+	h, gas, err := send(func(h common.Hash, nonce uint64) error {
+		res.Tx, res.Nonce = h.Hex(), &nonce
+		return st.save(k.o.stateFile)
+	})
+	if gas == nil {
+		gas = new(big.Int)
+	}
+	switch {
+	case err == nil:
+		st.finalise(res)
+		st.record(now, "swapped", reason, &h, capped)
+		if serr := st.save(k.o.stateFile); serr != nil {
+			// The reservation, with the swap's hash, is still on disk: the next run counts it and settles it.
+			return h, gas, fmt.Errorf("save state after swap %s: %w", h.Hex(), serr)
+		}
+		return h, gas, nil
+	case errors.Is(err, errNotBroadcast) || errors.Is(err, errSwapNotSent) || errors.Is(err, errReverted):
+		st.release(res)
+		st.record(now, "failed", reason, nil, false)
+	default:
+		var tx *common.Hash
+		if res.Tx != "" {
+			t := common.HexToHash(res.Tx)
+			tx = &t
+		}
+		k.log.Warn("poolkeeper swap outcome unknown; its input stays reserved against today's cap", "tx", res.Tx, "amountIn", res.Amount, "err", err.Error())
+		st.record(now, "unsettled", reason, tx, capped)
+	}
+	_ = st.save(k.o.stateFile)
+	return h, gas, fmt.Errorf("swap: %w", err)
+}
+
+// reconcile settles today's open reservations whose swap hash has a receipt: success finalises the input as spent,
+// a revert releases it. One without a receipt (or without a hash: the run stopped before signing) keeps counting.
+func (k *keeper) reconcile(ctx context.Context, st *state, now time.Time) {
+	if k.receipts == nil {
+		return
+	}
+	for _, r := range append([]*reservation(nil), st.Pending...) {
+		if r.Tx == "" {
+			continue
+		}
+		h := common.HexToHash(r.Tx)
+		rc, err := k.receipts.TransactionReceipt(ctx, h)
+		if err != nil || rc == nil {
+			continue
+		}
+		if rc.Status == types.ReceiptStatusSuccessful {
+			st.finalise(r)
+			st.record(now, "swapped", "reconciled", &h, false)
+		} else {
+			st.release(r)
+			st.record(now, "failed", "reconciled-revert", &h, false)
+		}
+		k.log.Info("poolkeeper settled a reserved swap from its receipt", "tx", r.Tx, "status", rc.Status, "amountIn", r.Amount)
+	}
 }
 
 // clearAllowances resets the keeper's allowance to the router to zero for both pool tokens, when it is not already.
@@ -388,7 +521,7 @@ func (k *keeper) clearAllowances(ctx context.Context, st *state) error {
 		if err != nil {
 			return err
 		}
-		h, gas, err := k.send(ctx, t.Address, data)
+		h, gas, err := k.send(ctx, t.Address, data, nil)
 		st.addGas(gas)
 		if err != nil {
 			k.log.Error("ALERT poolkeeper could not reset its router allowance", "token", t.Symbol, "allowance", allowance.String(), "err", err.Error())
@@ -583,12 +716,15 @@ func getJSON(ctx context.Context, url string, v any) error {
 
 // send signs an EIP-1559 transaction from the keeper, sends it, and waits for a successful receipt. It returns the
 // ETH the keeper spent, read as its balance difference so an L2's L1 data fee is included (zero if not measurable).
-func (k *keeper) send(ctx context.Context, to common.Address, data []byte) (common.Hash, *big.Int, error) {
+// beforeBroadcast, when set, runs with the signed transaction's hash and nonce just before it is broadcast; its error
+// stops the broadcast. An error wrapping errNotBroadcast means nothing was broadcast; errReverted, that it was mined
+// and reverted; any other error after the broadcast leaves the outcome unknown.
+func (k *keeper) send(ctx context.Context, to common.Address, data []byte, beforeBroadcast func(common.Hash, uint64) error) (common.Hash, *big.Int, error) {
 	before, err := k.ec.BalanceAt(ctx, k.from, nil)
 	if err != nil {
-		return common.Hash{}, new(big.Int), err
+		return common.Hash{}, new(big.Int), notBroadcast(err)
 	}
-	h, err := k.sendTx(ctx, to, data)
+	h, err := k.sendTx(ctx, to, data, beforeBroadcast)
 	if h == (common.Hash{}) {
 		return h, new(big.Int), err
 	}
@@ -605,40 +741,51 @@ func (k *keeper) send(ctx context.Context, to common.Address, data []byte) (comm
 	return h, spent, err
 }
 
-func (k *keeper) sendTx(ctx context.Context, to common.Address, data []byte) (common.Hash, error) {
+// signTx builds and signs a transaction from the keeper at its pending nonce, within the fee cap and its gas balance.
+func (k *keeper) signTx(ctx context.Context, to common.Address, data []byte) (*types.Transaction, error) {
 	nonce, err := k.ec.PendingNonceAt(ctx, k.from)
 	if err != nil {
-		return common.Hash{}, err
+		return nil, err
 	}
 	head, err := k.ec.HeaderByNumber(ctx, nil)
 	if err != nil {
-		return common.Hash{}, err
+		return nil, err
 	}
 	tip, err := k.ec.SuggestGasTipCap(ctx)
 	if err != nil {
-		return common.Hash{}, err
+		return nil, err
 	}
 	maxFee := new(big.Int).Add(new(big.Int).Mul(head.BaseFee, big.NewInt(2)), tip)
 	if maxFee.Cmp(k.o.maxFeeWei) > 0 {
-		return common.Hash{}, fmt.Errorf("gas price %s wei above the %s wei cap", maxFee, k.o.maxFeeWei)
+		return nil, fmt.Errorf("gas price %s wei above the %s wei cap", maxFee, k.o.maxFeeWei)
 	}
 	gas, err := k.ec.EstimateGas(ctx, ethereum.CallMsg{From: k.from, To: &to, Data: data})
 	if err != nil {
-		return common.Hash{}, fmt.Errorf("estimate: %w", err)
+		return nil, fmt.Errorf("estimate: %w", err)
 	}
 	gas = gas * 13 / 10
 	bal, err := k.ec.BalanceAt(ctx, k.from, nil)
 	if err != nil {
-		return common.Hash{}, err
+		return nil, err
 	}
 	if need := new(big.Int).Mul(maxFee, new(big.Int).SetUint64(gas)); bal.Cmp(need) < 0 {
-		return common.Hash{}, fmt.Errorf("ALERT keeper gas: holds %s wei, needs %s wei", bal, need)
+		return nil, fmt.Errorf("ALERT keeper gas: holds %s wei, needs %s wei", bal, need)
 	}
 	tx := types.NewTx(&types.DynamicFeeTx{ChainID: k.chain, Nonce: nonce, GasTipCap: tip, GasFeeCap: maxFee, Gas: gas, To: &to, Data: data})
-	signed, err := types.SignTx(tx, types.LatestSignerForChainID(k.chain), k.key)
+	return types.SignTx(tx, types.LatestSignerForChainID(k.chain), k.key)
+}
+
+func (k *keeper) sendTx(ctx context.Context, to common.Address, data []byte, beforeBroadcast func(common.Hash, uint64) error) (common.Hash, error) {
+	signed, err := k.signTx(ctx, to, data)
 	if err != nil {
-		return common.Hash{}, err
+		return common.Hash{}, notBroadcast(err)
 	}
+	if beforeBroadcast != nil {
+		if err := beforeBroadcast(signed.Hash(), signed.Nonce()); err != nil {
+			return common.Hash{}, notBroadcast(fmt.Errorf("record %s before broadcast: %w", signed.Hash().Hex(), err))
+		}
+	}
+	// An error here is ambiguous: the node may have taken the transaction anyway.
 	if err := k.ec.SendTransaction(ctx, signed); err != nil {
 		return common.Hash{}, err
 	}
@@ -649,7 +796,7 @@ func (k *keeper) sendTx(ctx context.Context, to common.Address, data []byte) (co
 		r, err := k.ec.TransactionReceipt(wait, h)
 		if err == nil {
 			if r.Status != types.ReceiptStatusSuccessful {
-				return h, fmt.Errorf("tx %s reverted", h.Hex())
+				return h, fmt.Errorf("tx %s %w", h.Hex(), errReverted)
 			}
 			return h, nil
 		}

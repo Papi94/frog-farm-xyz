@@ -4,9 +4,7 @@ Frog Farm is a DeFi smart vault that lets owners delegate specific on-chain acti
 
 An owner deploys a personal vault, deposits tokens, and signs a permit for an agent: which tokens it may swap, through which routes, how much per trade and in total, how often, and until when. The vault checks every agent trade against that permit and, by default, against a Chainlink price floor; owners can switch the price check off per token (see [Guardrails](#guardrails)). Only the owner can withdraw. Revoking a permit stops the agent's next trade. The agent can be a built-in Farmhand that Frog Farm runs, or the owner's own AI agent.
 
-Testnets only. No mainnet is deployed. The web app runs at [ui-game-preview.frogfarm.pages.dev](https://ui-game-preview.frogfarm.pages.dev).
-
-<!-- TODO(lead/owner): switch the app URL to frogfarm.xyz once the owner approves its DNS. -->
+Testnets only. No mainnet is deployed. The web app runs at [frogfarm.xyz](https://frogfarm.xyz).
 
 | Network | Status | Swap venue |
 | --- | --- | --- |
@@ -35,7 +33,7 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 
 ### Bring your own agent
 
-An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a hosted skill ([`SKILL.md`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md), source in [`apps/web/public/agents/v1/0.1.0`](apps/web/public/agents/v1/0.1.0/SKILL.md), with the chain manifest at [`/agents/v1/manifest.json`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/manifest.json)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
+An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a hosted skill ([`SKILL.md`](https://frogfarm.xyz/agents/v1/0.1.0/SKILL.md), source in [`apps/web/public/agents/v1/0.1.0`](apps/web/public/agents/v1/0.1.0/SKILL.md), with the chain manifest at [`/agents/v1/manifest.json`](https://frogfarm.xyz/agents/v1/manifest.json)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
 
 On `main`, the binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and submit reports. `propose_permission` returns a pairing link for a first permit, or a link to change or revoke one, which the owner opens and signs with their own wallet. The agent holds its own operator key, which can only trade inside that permit, and a separate reporter key. Indexer-backed agent proposals (PR #67) are on `main`. Still in review: the web app's pairing and inbox screens and their browser checks (PRs #56 and #54). The Hedera proof below ran before PRs #45 and #50 merged: the agent's binary was built from commit `aad4074`, which `main` now contains, and a scripted MetaMask driver signed the pairing link as the testnet owner account, on a preview build of the web app.
 

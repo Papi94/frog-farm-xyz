@@ -215,6 +215,45 @@ describe("report stream and chain evidence", () => {
       .resolves.toMatchObject([{ result: { code: "stale-nonce" } }]);
   });
 
+  it("lets a new authorization epoch restart the sequence, and keeps order within each epoch", async () => {
+    const operator = privateKeyToAccount(generatePrivateKey());
+    const reporter = privateKeyToAccount(generatePrivateKey());
+    const template = vectors.reports[0].request;
+    if (!isReportRequest(template)) throw new Error("Invalid fixture");
+    const bound = { ...template.report, operator: operator.address, reporter: reporter.address };
+    const evidence = { ...grant, operator: operator.address };
+    const signedAuthorization = async (nonce: string) => {
+      const message = { ...authorization.authorization, vault: grant.vault, operator: operator.address, reporter: reporter.address, nonce, expiresAt: "1801353600" };
+      const draft = { schemaVersion: "1" as const, chainId: grant.chainId, authorization: message, signature: "0x" as Hex };
+      return { ...draft, signature: await operator.signTypedData(typedMessage(draft)) };
+    };
+    const [nonce1, nonce2] = await Promise.all([signedAuthorization("1"), signedAuthorization("2")]);
+    const signedReport = async (sequence: string, issuedAt: bigint, auth: typeof nonce1) => {
+      const draft = {
+        schemaVersion: "1" as const, chainId: grant.chainId, signature: "0x" as Hex,
+        report: { ...bound, kind: "decision" as const, payloadHash: bound.payloadHash as Hex, sequence, issuedAt: issuedAt.toString() },
+        payloadBase64: records[0].payloadBase64,
+      };
+      return { ...draft, signature: await reporter.signTypedData(typedMessage(draft)), receivedAt: Number(issuedAt),
+        authorization: { authorization: auth.authorization, signature: auth.signature } };
+    };
+    const entries = await Promise.all([
+      signedReport("18446744073709551615", now - 30n, nonce1),
+      signedReport("1", now - 20n, nonce2),
+      signedReport("1", now - 10n, nonce2),
+      signedReport("2", now - 25n, nonce2),
+      signedReport("3", now, nonce2),
+    ]);
+    const rows = await verifyStream(entries, nonce2, evidence, now, false);
+    expect(rows.map(({ result }) => result)).toMatchObject([
+      { status: "verified" }, { status: "verified" }, { code: "sequence-not-increasing" },
+      { code: "sequence-not-increasing" }, { status: "verified" },
+    ]);
+    const recovered = await verifyStream(entries.slice(1), nonce2, evidence, now, false);
+    expect(recovered[0]).toMatchObject({ result: { status: "verified" } });
+    expect(recovered[0].gap).toBeUndefined();
+  });
+
   it("uses the chain operator, report time, and grant revocation time", async () => {
     const request = vectors.reports[0].request;
     const issuedAt = BigInt(request.report.issuedAt);

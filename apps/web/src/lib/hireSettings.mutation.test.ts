@@ -59,6 +59,7 @@ const wv: Mutation[] = [
   ["sell budget", row({ sellBudget: "420" })], ["look-back", field({ maDays: 55 })], ["flip buffer", field({ hysteresisPct: 4 })],
   ["target share", field({ riskOnSharePct: 70 })], ["rebalance band", field({ rebalanceBandPct: 12 })],
   ["loss stop", field({ lossParkPct: 16 })], ["loss outcome", field({ onPark: "exit-to-cash" })],
+  ["final-day exit", field({ exitBeforeExpiry: true })],
   ["resume nonce", field({ resumeNonce: 1 })], ["fill-cost alert", field({ fillCostAlertBps: 40 })],
   ["decision model", field({ decisionModel: "shadow" })],
 ];

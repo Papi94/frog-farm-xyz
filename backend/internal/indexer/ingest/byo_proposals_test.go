@@ -288,21 +288,21 @@ func TestBYOProposalNonceTooHigh(t *testing.T) {
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: now, payload: revoke(t, 1)}), ingest.CodeAccepted, 200)
 }
 
-// TestBYOProposalBucket: proposals have their own bucket, taken before the global one, so a proposal flood leaves
-// reports and authorizations their share of the global limit.
+// TestBYOProposalBucket: proposals have their own route bucket. A verified proposal is not charged to it, junk is,
+// and once junk drains it every proposal is refused with 429 before decoding, while the other routes still serve.
 func TestBYOProposalBucket(t *testing.T) {
 	cfg := defaultBYOConfig()
 	cfg.ProposalPerMinute, cfg.ProposalBurst = 1, 1
-	cfg.GlobalPerMinute, cfg.GlobalBurst = 2, 2
+	cfg.GlobalPerMinute, cfg.GlobalBurst = 3, 3
 	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
 	e := newBYOEnv(t, cfg)
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 1, payload: revoke(t, 1)}), ingest.CodeAccepted, 200)
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 2, payload: defaultGrantPayload(t)}), ingest.CodeAccepted, 200)
+	e.expect(ingest.PathBYOProposals, []byte(`{}`), report.CodeMalformed, 400)
 	for range 5 {
-		r := e.post(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 2, payload: defaultGrantPayload(t)}))
-		if r.Code != ingest.CodeRateLimited || r.http != 429 {
-			t.Fatalf("flooding proposal: %+v", r)
-		}
+		e.expect(ingest.PathBYOProposals, []byte(`{}`), ingest.CodeRateLimited, 429)
 	}
-	// The refused proposals took no global token: the one left serves an authorization.
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 3, payload: revoke(t, 1)}), ingest.CodeRateLimited, 429)
+	// The junk took no global token: the third serves an authorization.
 	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
 }
