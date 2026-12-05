@@ -108,8 +108,8 @@ export function SettingsScreen() {
               rows={[
                 ["Owner", account ? <AddressText key="a" address={account} /> : "Not connected"],
                 ["Wallet integration", "Injected browser wallets · EIP-6963"],
-                ["Agent proposals", features.agentProposals ? "Flag on, renders nothing until its guardrails exist" : "Off"],
-                ["Default energy cap", `${DEFAULT_MAX_EXECUTIONS_PER_WINDOW} trades per ${formatDuration(DEFAULT_WINDOW_SECONDS)}`],
+                ["Agent-proposed owner transactions", features.agentProposals ? "Flag on, renders nothing until its guardrails exist" : "Off"],
+                ["Default trade rate limit", `${DEFAULT_MAX_EXECUTIONS_PER_WINDOW} trades per ${formatDuration(DEFAULT_WINDOW_SECONDS)}`],
               ]}
             />
             <Link className="game-btn game-btn-wood game-btn-sm" href="/connect">
@@ -167,7 +167,11 @@ function ChainCard({ config, active, onSwitch }: { config: ChainConfig; active: 
             Use {config.name}
           </button>
         )}
-        <p className="small muted">Testnet deployment addresses come from the checked-in deployment records.</p>
+        <p className="small muted">
+          {config.testnet
+            ? "Testnet deployment addresses come from the checked-in deployment records."
+            : "Mainnet deployment addresses will appear here after release."}
+        </p>
       </div>
     </section>
   );

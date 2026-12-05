@@ -105,7 +105,7 @@ export function buildPrimaryNavItems(
       label: "Vault",
       title: "Deposit tokens, check balances, protections, and permissions. Only you can withdraw.",
       icon: "barn",
-      active: route === "/vault" || route === "/withdraw" || route === "/activity",
+      active: route === "/vault" || route === "/deploy" || route === "/withdraw" || route === "/activity",
       always: false,
     },
     {
@@ -291,7 +291,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     walletSession.state.status === "other-account" ||
     walletSession.state.status === "error";
 
-  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
+  const shedActive = ["/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (

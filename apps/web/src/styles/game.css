@@ -3032,18 +3032,35 @@ body {
 
 @media (max-width: 640px) {
   .ws-tabs {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
   }
 
-  .ws-tabs::-webkit-scrollbar {
-    display: none;
+  .game-folio-sheet .ws-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+    padding-bottom: 12px;
   }
 
   .ws-tab {
     flex: 0 0 auto;
     white-space: nowrap;
+  }
+
+  .game-folio-sheet .ws-tab {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 0.82rem;
+    border: 1.5px solid var(--ff-linen-deep);
+    border-radius: 10px;
+    margin-bottom: 0;
+  }
+
+  .game-folio-sheet .ws-tab.is-active {
+    border-color: var(--ff-ink);
+    box-shadow: inset 0 3px 0 var(--ff-gold);
   }
 }
 

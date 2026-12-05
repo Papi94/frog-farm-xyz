@@ -26,7 +26,7 @@ Yes. **Farmhands can lose money. Your vault limits how much.** Permissions cap p
 
 ## Does Frog Farm hold my keys?
 
-No. You connect your own browser wallet. When **Bring your own agent** launches, you bring your own wallet for it too. Frog Farm never creates or holds keys.
+No. You connect your own browser wallet. With **Bring your own agent**, you bring your own wallet for it too. Frog Farm never creates or holds keys.
 
 ## Are my Farmhand settings private?
 
@@ -46,7 +46,7 @@ The **News Gate** is an off-chain pause used by **Weathervane** and **Trench Dig
 
 ## Why are buys blocked on Base Sepolia?
 
-The public Uniswap v3 test pool on Base Sepolia is mispriced relative to Chainlink feeds. Your vault's price check catches that gap and blocks buys on-chain. Permissions, deposits, hires, and the price check are live on **Hedera testnet** with `tUSDC` and `tWBTC`, and hosted Farmhands start trading once the runner is live.
+The public Uniswap v3 test pool on Base Sepolia is mispriced relative to Chainlink feeds. Your vault's price check catches that gap and blocks buys on-chain. Test funds, deposits, hires, hosted Farmhands, Bring your own agent, and the price check are live on **Hedera testnet** with `tUSDC` and `tWBTC`.
 
 ## When will Base and Hedera mainnet launch?
 

@@ -46,7 +46,7 @@ export function ConnectScreen() {
         }}
       >
         {CONNECT_STEPS.map((label, index) => (
-          <li key={label}>
+          <li key={label} style={{ margin: 0 }}>
             {index + 1}. {label}
           </li>
         ))}

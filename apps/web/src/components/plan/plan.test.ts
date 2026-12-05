@@ -663,6 +663,19 @@ describe("Heartbeat", () => {
     expect(runningLiveNoReportHtml).not.toContain("Waiting for the first signed check");
     assertCopyRules(runningLiveNoReportHtml, "Heartbeat:running-live-null-report");
 
+    const runningPendingProofHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbLive.liveness!,
+        report: null,
+        proof: { status: "pending", verified: false },
+        farmhand: "weathervane",
+        planState: "running",
+      }),
+    );
+    expect(runningPendingProofHtml).toContain("Checking the latest signed check…");
+    expect(runningPendingProofHtml).not.toContain("Latest check details are not available yet.");
+    assertCopyRules(runningPendingProofHtml, "Heartbeat:running-live-pending-proof");
+
     const runningLateNoReportHtml = renderToStaticMarkup(
       createElement(Heartbeat, {
         liveness: { status: "late", lastCheckAt: hbLive.liveness!.lastCheckAt, nextCheckAt: null },
