@@ -77,3 +77,10 @@ func (l *limiter) allow(key string, now time.Time) (bool, time.Duration) {
 	}
 	return false, time.Duration(math.Ceil((1 - b.tokens) / l.rate * float64(time.Second)))
 }
+
+// Per-network drip limit (Config.IPMaxClaims): the default number of drips one client IP may receive per
+// IPCooldown, and the most a config may allow.
+const (
+	DefaultIPMaxClaims = 5
+	MaxIPMaxClaims     = 100
+)
