@@ -150,10 +150,10 @@ func (b *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	if !ok {
 		return hold(sdk.R(sdk.CodeSourceStale, sdk.Name("source", key)))
 	}
-	// The reference check uses the vault's feed whenever the asset has one. An asset with no feed and its price check
-	// off has nothing to check the reference against; the runner's venue quote bounds the fill instead.
+	// The reference check uses the vault's feed whenever the asset has a usable one. An asset with no usable feed and
+	// its price check off has nothing to check the reference against; the runner's venue quote bounds the fill instead.
 	var skipped []sdk.Reason
-	if o := snap.Asset.Token.Oracle; o != nil {
+	if o := snap.Asset.Token.Oracle; o != nil && o.Usable && o.PriceE8 > 0 {
 		if gap := sdk.GapBps(o.PriceE8, ref.Value.PriceE8); gap > MaxRefGapBps {
 			return hold(sdk.R(CodeRefGap, sdk.Bps("gap", gap), sdk.Bps("limit", MaxRefGapBps)))
 		}

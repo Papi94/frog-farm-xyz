@@ -41,6 +41,18 @@ type fixture struct {
 	v    indexertest.Vectors
 }
 
+func TestStatusPublishesAllHouseOperators(t *testing.T) {
+	f := newFixture(t)
+	first, second := common.Address{0xa1}, common.Address{0xb2}
+	f.st.SetPlanConfig(store.PlanConfig{HouseOperators: []common.Address{first, second}})
+	var status store.Status
+	f.getJSON(t, "/v1/status", &status)
+	if len(status.HouseOperators) != 2 || status.HouseOperators[0] != strings.ToLower(first.Hex()) ||
+		status.HouseOperators[1] != strings.ToLower(second.Hex()) || status.ChainID != indexertest.VectorChainID {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+}
+
 func compile(t *testing.T, rel string) *jsonschema.Schema {
 	t.Helper()
 	path, err := filepath.Abs(filepath.Join(indexertest.SchemasDir, rel))

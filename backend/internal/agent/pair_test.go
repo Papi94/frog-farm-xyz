@@ -346,3 +346,32 @@ func TestProposeByAuthorizedReporter(t *testing.T) {
 		t.Fatalf("%+v", vr.Proposal)
 	}
 }
+
+// With the asset's price check off, the agent proposes a grant only through a guarded adapter whose profile allows
+// the check off: a plain adapter is refused with oracle-unchecked, and a guarded adapter in its production profile
+// (oracleRequired) with oracle-check-required, because it would refuse every swap.
+func TestProposeWithPriceCheckOff(t *testing.T) {
+	off := func(required bool) func(c *agenttest.Chain) {
+		return func(c *agenttest.Chain) {
+			c.PriceCheckOff = map[common.Address]bool{agenttest.TWBTC: true}
+			c.OracleRequired = required
+		}
+	}
+	for name, c := range map[string]struct {
+		o    rigOptions
+		code string
+	}{
+		"plain adapter":            {rigOptions{mutate: off(false)}, agent.CodeOracleUnchecked},
+		"guarded, required":        {rigOptions{mutate: off(true), guarded: true}, "oracle-check-required"},
+		"guarded, oracle-optional": {rigOptions{mutate: off(false), guarded: true}, ""},
+	} {
+		r := newRig(t, c.o)
+		e, res := r.call(agent.ToolProposePermission, pairArgs)
+		switch {
+		case c.code == "" && e.Error != nil:
+			t.Errorf("%s: %s", name, res.Text)
+		case c.code != "" && (e.Error == nil || e.Error.Code != c.code):
+			t.Errorf("%s: %s", name, res.Text)
+		}
+	}
+}

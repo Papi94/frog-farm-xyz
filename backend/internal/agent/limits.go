@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
@@ -20,6 +21,9 @@ const (
 	BlockAdapterNotPinned = "adapter-not-pinned"
 	BlockTokenNotPinned   = "token-not-pinned"
 	BlockTokenNotAllowed  = "token-not-allowed"
+	// BlockUnboundedPrice: on a mainnet, a token's price check is off and the adapter is not a guarded adapter, so
+	// nothing on-chain bounds the price (minout.PriceBound). On a testnet priceBound says so without blocking.
+	BlockUnboundedPrice = minout.UnboundedPrice
 	// BlockOracleUnchecked is no longer listed: a token whose vault price check is off trades with its minimum output
 	// bounded by a fresh venue quote less the slippage limit (quote_within_grant), and quote-unavailable blocks when
 	// there is no quote. The code stays reserved so older clients still parse.
@@ -70,7 +74,10 @@ type GrantLimits struct {
 	OracleChecked bool `json:"oracleChecked"`
 	// PriceCheck is "on" when OracleChecked, else "off": the minimum output then comes from a fresh venue quote less
 	// the slippage limit, and the vault only requires it to be non-zero.
-	PriceCheck             string `json:"priceCheck"`
+	PriceCheck string `json:"priceCheck"`
+	// PriceBound is what bounds the price on-chain: vault-floor (check on), guard-twap (check off through a guarded
+	// adapter), or unbounded (check off through a plain adapter, where only the agent's own quote limit applies).
+	PriceBound             string `json:"priceBound"`
 	MaxAmountPerTradeRaw   string `json:"maxAmountPerTradeRaw"`
 	TotalBudgetRaw         string `json:"totalBudgetRaw"`
 	SpentRaw               string `json:"spentRaw"`
@@ -187,7 +194,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 			return nil, fail(CodeRPCUnavailable)
 		}
 	}
-	oracleChecked, allowed := true, true
+	oracleChecked, allowed, checkOff := true, true, false
 	for _, t := range []common.Address{g.TokenIn, g.TokenOut} {
 		cfg, err := vc.GetToken(ctx, t)
 		if err != nil {
@@ -198,6 +205,9 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		}
 		if !cfg.Allowed || cfg.OracleCheckDisabled {
 			oracleChecked = false
+		}
+		if cfg.Allowed && cfg.OracleCheckDisabled {
+			checkOff = true
 		}
 	}
 	priceCheck := "on"
@@ -218,6 +228,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		TokenOut:               a.tokenRef(g.TokenOut),
 		OracleChecked:          oracleChecked,
 		PriceCheck:             priceCheck,
+		PriceBound:             minout.PriceBound(!checkOff, adPinned && ad.Guarded),
 		MaxAmountPerTradeRaw:   dec(g.MaxAmountPerTrade),
 		TotalBudgetRaw:         dec(g.TotalBudget),
 		SpentRaw:               dec(g.Spent),
@@ -274,6 +285,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	add(o.Route == nil, BlockRouteNotPinned)
 	add(o.Route != nil && !o.RouteAllowed, BlockRouteNotAllowed)
 	add(!allowed, BlockTokenNotAllowed)
+	add(o.PriceBound == minout.BoundNone && minout.Mainnet(a.o.Chain.ChainID), BlockUnboundedPrice)
 	add(g.Remaining().Sign() == 0, BlockBudgetUsed)
 	add(rl.Remaining == 0, BlockWindowFull)
 	add(balance.Sign() == 0, BlockNoVaultBalance)

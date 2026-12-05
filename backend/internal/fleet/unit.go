@@ -242,7 +242,8 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 		// the signed settings, or the quote bound alone for a token whose price check is off.
 		Quotes: &minout.Venue{Caller: f.backend, Vault: k.vault, QuoterV2: chain.Uniswap.QuoterV2, V4Quoter: chain.Uniswap.V4Quoter,
 			Guarded: chain.Uniswap.GuardedAdapters},
-		MaxSlippageBps: eng.MaxSlippageBps(),
+		MaxSlippageBps:  eng.MaxSlippageBps(),
+		GuardedAdapters: chain.Uniswap.GuardedAdapters,
 	}, vc, cfg.Resolver)
 	if err != nil {
 		return nil, err

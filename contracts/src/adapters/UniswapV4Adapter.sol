@@ -23,9 +23,11 @@ import {ISwapAdapter} from "../interfaces/ISwapAdapter.sol";
 /// a hooked pool is protected only by the minimum output the vault passes in, which is the vault's oracle floor for
 /// oracle-checked tokens. Owners should grant hooked pools only for tokens with the oracle check enabled.
 ///
-/// The adapter pulls `amountIn` from the caller, pays the PoolManager only what the swap actually owes (at most
-/// `amountIn`), sends the output to `recipient`, which must be the caller, and returns any unused input to the caller. It keeps no balances or
-/// approvals and holds no state besides the PoolManager, so any caller can only spend its own tokens.
+/// The adapter pulls `amountIn` from the caller and requires receiving exactly that (fee-on-transfer input is refused),
+/// pays the PoolManager only what the swap actually owes (at most `amountIn`), sends the output to `recipient`, which
+/// must be the caller, and returns any unused input to the caller, measured from its own balance so stray dust is never
+/// paid out. It keeps no balances or approvals and holds no state besides the PoolManager, so any caller can only spend
+/// its own tokens.
 contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback {
     using SafeERC20 for IERC20;
 
@@ -53,8 +55,11 @@ contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback {
     error NoOutput();
     error InputAboveAmountIn(uint256 owed, uint256 amountIn);
     error InsufficientOutput(uint256 amountOut, uint256 minAmountOut);
+    error ZeroAddress();
+    error InputNotReceived(uint256 received, uint256 amountIn);
 
     constructor(IPoolManager poolManager_) {
+        if (address(poolManager_) == address(0)) revert ZeroAddress();
         poolManager = poolManager_;
     }
 
@@ -71,17 +76,21 @@ contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback {
         // amountSpecified is -int256(amountIn) and the PoolManager accounts in int128.
         if (amountIn > uint256(uint128(type(int128).max))) revert AmountInTooLarge();
 
+        uint256 balanceBefore = IERC20(tokenIn).balanceOf(address(this));
         IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);
-        uint256 paid;
-        (paid, amountOut) = abi.decode(
+        uint256 received = IERC20(tokenIn).balanceOf(address(this)) - balanceBefore;
+        if (received != amountIn) revert InputNotReceived(received, amountIn);
+
+        (, amountOut) = abi.decode(
             poolManager.unlock(abi.encode(CallbackData(key, zeroForOne, tokenIn, tokenOut, amountIn, recipient))),
             (uint256, uint256)
         );
         if (amountOut < minAmountOut) revert InsufficientOutput(amountOut, minAmountOut);
 
-        // Hooks or the price limit can fill less than amountIn. Return the rest so the adapter holds nothing.
-        uint256 unused = amountIn - paid;
-        if (unused != 0) IERC20(tokenIn).safeTransfer(msg.sender, unused);
+        // Hooks or the price limit can fill less than amountIn. Return what is left of this swap's input, measured from
+        // the balance, so the adapter keeps nothing of it and never pays out earlier dust.
+        uint256 balanceAfter = IERC20(tokenIn).balanceOf(address(this));
+        if (balanceAfter > balanceBefore) IERC20(tokenIn).safeTransfer(msg.sender, balanceAfter - balanceBefore);
     }
 
     /// @inheritdoc IUnlockCallback

@@ -12,10 +12,9 @@ import {
   type TokenInfo,
 } from "@/config/chains";
 import { getHireRegistry, sameToken, type HireRegistry, type HireToken } from "@/config/hireRegistry";
-import { ceilDivide } from "@/farmhands/costbasis/costbasis";
 import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
 import type { SettingsTransaction } from "@/farmhands/settings/transaction";
-import { deeperBuySize, TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
+import { TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { validateCustomOperatorAddress } from "@/lib/customBasketSetup";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
@@ -36,9 +35,10 @@ import {
   describeTrigger,
   formatBpsPercent,
   normalizeDecimalAmount,
-  splitBasketByTarget,
+  splitHireBasketByTarget,
   summarizeHireTotals,
   TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
+  trenchDiggerBuyCap,
   validateHireSettings,
   type BasketAssetCheck,
   type ComfortTier,
@@ -48,6 +48,7 @@ import {
   type SignedHirePlan,
   type TrenchDiggerTrigger,
 } from "@/lib/hireSettings";
+import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
 import { parsePercentToBps } from "@/lib/protections";
@@ -120,6 +121,7 @@ export type HireCompletionState =
       settingsSchemaId?: string;
       settingsHash?: Hex;
       settingsBound?: boolean;
+      hireConfirmedAtMs?: number;
       assetCount: number;
     }
   | {
@@ -335,6 +337,129 @@ const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "n
   "not-deployed": "neutral",
 };
 
+export type HireBadgeDisplay = {
+  label: string;
+  kind: "success" | "warning" | "danger" | "neutral" | "info";
+};
+
+/** Resolves the basket token status badge using BasketAssetCheck.oracleCheckRequired, priceBound, and unboundedPrice. */
+export function basketAssetBadge(check: BasketAssetCheck, testnet: boolean): HireBadgeDisplay {
+  if (check.oracleCheckRequired) {
+    return { label: "Price check required", kind: "danger" };
+  }
+  if (check.unboundedPrice === "error" || (check.priceBound === "unbounded" && !testnet)) {
+    return { label: "No on-chain price bound", kind: "danger" };
+  }
+  if (check.unboundedPrice === "warning" || check.priceBound === "unbounded") {
+    return { label: "No on-chain price bound", kind: "warning" };
+  }
+  if (check.priceCheck === "off" || check.priceBound === "guard-twap") {
+    return { label: "Price check off", kind: "neutral" };
+  }
+  return { label: check.label, kind: STATUS_KIND[check.status] };
+}
+
+/** Resolves the overall badge on the Live chain checks card in the hire review list. */
+export function hireReviewChecksBadge(checks: readonly HirePreparationCheck[]): HireBadgeDisplay {
+  if (checks.some((c) => c.severity === "blocking")) {
+    return { label: "Blocked", kind: "danger" };
+  }
+  if (checks.some((c) => c.severity === "warning")) {
+    return { label: "Warning", kind: "warning" };
+  }
+  return { label: "Checks ready", kind: "success" };
+}
+
+/** Resolves the per-check badge in the hire review list, surfacing oracle-check-required and unbounded-price clearly. */
+export function hireCheckStatusBadge(chk: HirePreparationCheck): HireBadgeDisplay {
+  if (chk.code === "oracle-check-required") {
+    return { label: "Price check required", kind: "danger" };
+  }
+  if (chk.code === "unbounded-price") {
+    return chk.severity === "blocking"
+      ? { label: "No on-chain price bound", kind: "danger" }
+      : { label: "Warning", kind: "warning" };
+  }
+  if (chk.severity === "ok") return { label: "Pass", kind: "success" };
+  if (chk.severity === "warning") return { label: "Warning", kind: "warning" };
+  return { label: "Blocked", kind: "danger" };
+}
+
+/** Renders basket price-check, oracle-check-required, and unbounded-price guidance beneath the coin selector tray. */
+export function BasketPriceGuidance({
+  assetChecks,
+  testnet,
+}: {
+  assetChecks: readonly BasketAssetCheck[];
+  testnet: boolean;
+}) {
+  const oracleRequired = assetChecks.filter((check) => Boolean(check.oracleCheckRequired));
+  const unbounded = assetChecks.filter(
+    (check) => !check.oracleCheckRequired && (check.priceBound === "unbounded" || Boolean(check.unboundedPrice)),
+  );
+  const boundedOff = assetChecks.filter(
+    (check) =>
+      check.priceCheck === "off" &&
+      !check.oracleCheckRequired &&
+      check.priceBound !== "unbounded" &&
+      !check.unboundedPrice,
+  );
+  if (oracleRequired.length === 0 && unbounded.length === 0 && boundedOff.length === 0) return null;
+
+  return (
+    <div className="hire-inline-guidance" role="note" aria-label="Price check status">
+      {oracleRequired.map((check) => (
+        <Notice key={`oracle-required-${check.address}`} kind="danger">
+          <strong>Price check required for {check.symbol}.</strong> {check.detail}
+        </Notice>
+      ))}
+      {unbounded.map((check) => {
+        const isError = check.unboundedPrice === "error" || !testnet;
+        return (
+          <Notice key={`unbounded-${check.address}`} kind={isError ? "danger" : "warning"}>
+            <strong>No on-chain price bound for {check.symbol}.</strong> {check.detail}
+          </Notice>
+        );
+      })}
+      {boundedOff.map((check) => (
+        <div key={check.address} className="hire-issue-pill">
+          <span>{check.detail}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Renders the live chain checks list inside the hire review step, including blocking or warning unbounded-price checks. */
+export function HireReviewChecksList({ checks }: { checks: readonly HirePreparationCheck[] }) {
+  if (checks.length === 0) return null;
+  const headerBadge = hireReviewChecksBadge(checks);
+
+  return (
+    <section className="card" aria-label="Live chain checks">
+      <div className="card-head">
+        <h3>Live chain checks</h3>
+        <Status label={headerBadge.label} kind={headerBadge.kind} />
+      </div>
+      <ul className="flow-done-list">
+        {checks.map((chk, idx) => {
+          const itemBadge = hireCheckStatusBadge(chk);
+          return (
+            <li
+              key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}
+              data-check-code={chk.code}
+              data-check-severity={chk.severity}
+            >
+              <Status label={itemBadge.label} kind={itemBadge.kind} />{" "}
+              <span>{chk.text}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function isStableToken(token: TokenInfo): boolean {
   return /USD/i.test(token.symbol);
 }
@@ -389,20 +514,6 @@ export function isMetaMaskCancelError(error: string | undefined): boolean {
 function findRegistryToken(registry: HireRegistry, address: Address): HireToken | undefined {
   if (registry.settlement && sameToken(registry.settlement.address, address)) return registry.settlement;
   return registry.assets.find((token) => sameToken(token.address, address));
-}
-
-function syncTrenchDiggerBuyCap(draft: HireSettingsDraft, stableDecimals: number): HireSettingsDraft {
-  if (draft.farmhand !== "trench-digger") return draft;
-  const rawBuy = parseAmount(normalizeDecimalAmount(draft.buySize), stableDecimals);
-  if (!rawBuy || rawBuy <= 0n) return draft;
-  const largest = deeperBuySize(rawBuy, draft.useDeeperDip ? draft.deeperDipMultiplier : undefined);
-  const wholeCap = ceilDivide(largest, 10n ** BigInt(stableDecimals));
-  const capStr = wholeCap.toString();
-  return {
-    ...draft,
-    totalPerTradeUsd: Number(wholeCap) * Math.max(1, draft.basket.length),
-    basket: draft.basket.map((row) => ({ ...row, buyCap: capStr })),
-  };
 }
 
 function joinAssetSymbols(symbols: readonly string[]): string {
@@ -612,7 +723,6 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
 export function applyBasketCoinToggle(
   prev: HireSettingsDraft,
   token: TokenInfo,
-  stableDecimals: number,
 ): HireSettingsDraft {
   const exists = prev.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
   let nextRows: HireBasketRow[];
@@ -658,13 +768,8 @@ export function applyBasketCoinToggle(
       },
     ];
   }
-  const split = splitBasketByTarget(
-    nextRows,
-    prev.totalPerTradeUsd,
-    prev.totalBudgetUsd,
-    prev.farmhand === "weathervane",
-  );
-  return syncTrenchDiggerBuyCap({ ...prev, basket: split }, stableDecimals);
+  const split = splitHireBasketByTarget({ ...prev, basket: nextRows });
+  return { ...prev, basket: split };
 }
 
 /** Parses the optional slippage % text without ever producing NaN in the hire draft. */
@@ -685,6 +790,48 @@ export function parseSlippagePercentInput(
  * MetaMask via WalletPreview, supports atomic Replace in one signature, and tucks Adjust/Fine Print/Advanced
  * behind progressive disclosure.
  */
+/** Pure keyboard navigation helper for the Weathervane single-select coin radiogroup (WAI-ARIA roving tabindex). */
+export function nextRadioIndex(currentIndex: number, total: number, key: string): number | null {
+  if (total <= 0) return null;
+  if (key === "ArrowRight" || key === "ArrowDown") return (currentIndex + 1) % total;
+  if (key === "ArrowLeft" || key === "ArrowUp") return (currentIndex - 1 + total) % total;
+  if (key === "Home") return 0;
+  if (key === "End") return total - 1;
+  return null;
+}
+
+export function selectHireComfort(onDraftChange: HireWorkspaceProps["onDraftChange"], tier: ComfortTier) {
+  onDraftChange((draft) => ({ ...applyHirePreset(draft, tier), expiryDays: draft.expiryDays }));
+}
+
+function ConfirmedFirstCheckStatus({
+  config,
+  vault,
+  confirmedHire,
+}: {
+  config: ChainConfig;
+  vault: Address;
+  confirmedHire: Extract<HireCompletionState, { kind: "confirmed" }>;
+}) {
+  const firstHeartbeat = useHeartbeat(config, vault, {
+    hireConfirmedAtMs: confirmedHire.hireConfirmedAtMs,
+    verifiedSettingsHash: confirmedHire.settingsHash,
+  });
+  const signedFirstCheck =
+    firstHeartbeat.data?.planId?.toLowerCase() === confirmedHire.hash.toLowerCase() &&
+    firstHeartbeat.verifiedReports.some(
+      ({ result }) => result.status === "verified" && result.settingsHash === confirmedHire.settingsHash,
+    );
+  return (
+    <p className="small muted" role="status">
+      {signedFirstCheck
+        ? "First signed Farmhand check verified."
+        : firstHeartbeat.unavailableMessage ??
+          (firstHeartbeat.error ? "Couldn’t read the first Farmhand check." : "Waiting for the first signed Farmhand check.")}
+    </p>
+  );
+}
+
 export function HireWorkspace({
   config,
   vaultName,
@@ -732,6 +879,7 @@ export function HireWorkspace({
   const finePrintRef = useRef<HTMLDetailsElement>(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const reviewPanelRef = useRef<HTMLElement>(null);
+  const seedTrayRef = useRef<HTMLDivElement>(null);
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
@@ -811,7 +959,9 @@ export function HireWorkspace({
   const blockingIssues = validationIssues.filter((issue) => issue.severity === "error");
   const issueByField = (field: string) => blockingIssues.find((issue) => issue.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
-  const customTotals = useMemo(() => summarizeHireTotals(draft), [draft]);
+  const confirmedHire = completion?.kind === "confirmed" && completion.hireConfirmedAtMs !== undefined ? completion : undefined;
+  const customTotals = useMemo(() => summarizeHireTotals(draft, stableDecimals), [draft, stableDecimals]);
+  const derivedBuyCap = draft.farmhand === "trench-digger" ? trenchDiggerBuyCap(draft, stableDecimals) : undefined;
   const customHeadline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
   const assetChecks = useMemo(
@@ -876,21 +1026,12 @@ export function HireWorkspace({
       .filter((token): token is TokenInfo => Boolean(token));
     const seedAssets = currentAssets.length > 0 ? currentAssets : marketOptions.slice(0, 1);
     onDraftChange(() =>
-      syncTrenchDiggerBuyCap(
-        createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }),
-        stable?.decimals ?? stableDecimals,
-      ),
+      createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }),
     );
   };
 
   const toggleAssetInBasket = (token: TokenInfo) => {
-    onDraftChange((prev) => applyBasketCoinToggle(prev, token, stableDecimals));
-  };
-
-  const pickComfort = (tier: ComfortTier) => {
-    onDraftChange((prev) =>
-      syncTrenchDiggerBuyCap(applyHirePreset(prev, tier), stableDecimals),
-    );
+    onDraftChange((prev) => applyBasketCoinToggle(prev, token));
   };
 
   const setTotalBudget = (wholeAmount: number) => {
@@ -901,27 +1042,26 @@ export function HireWorkspace({
           ? Math.min(prev.totalPerTradeUsd, clean)
           : prev.totalPerTradeUsd;
       const cleared = prev.basket.map((row) => ({ ...row, manualOverride: false }));
-      const split = splitBasketByTarget(cleared, nextPerTrade, clean, prev.farmhand === "weathervane");
-      return syncTrenchDiggerBuyCap(
-        {
-          ...prev,
-          totalPerTradeUsd: nextPerTrade,
-          totalBudgetUsd: clean,
-          basket: split,
-        },
-        stableDecimals,
-      );
+      const nextDraft = {
+        ...prev,
+        totalPerTradeUsd: nextPerTrade,
+        totalBudgetUsd: clean,
+        basket: cleared,
+      };
+      return {
+        ...nextDraft,
+        basket: splitHireBasketByTarget(nextDraft),
+      };
     });
   };
 
   const setTrenchBuySize = (nextRaw: string) => {
-    onDraftChange((prev) => syncTrenchDiggerBuyCap({ ...prev, buySize: nextRaw }, stableDecimals));
+    onDraftChange((prev) => ({ ...prev, buySize: nextRaw }));
   };
 
   const setTrenchExit = (nextExit: TrenchDiggerExit) => {
     onDraftChange((prev) => ({ ...prev, exit: nextExit }));
   };
-
   const updateRow = (address: Address, patch: Partial<HireBasketRow>) => {
     onDraftChange((prev) => {
       const updated = prev.basket.map((row) =>
@@ -929,7 +1069,7 @@ export function HireWorkspace({
       );
       const resplit =
         patch.targetPct !== undefined
-          ? splitBasketByTarget(updated, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane")
+          ? splitHireBasketByTarget({ ...prev, basket: updated })
           : updated;
       return { ...prev, basket: resplit };
     });
@@ -1011,6 +1151,13 @@ export function HireWorkspace({
               </p>
             </Notice>
           )}
+          {!wakeup && confirmedHire && (
+            <ConfirmedFirstCheckStatus
+              config={config}
+              vault={state.address}
+              confirmedHire={confirmedHire}
+            />
+          )}
         </div>
       );
     }
@@ -1052,8 +1199,18 @@ export function HireWorkspace({
           )
         }
         details={
-          config.routeUnavailable ? (
-            <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+          (completion.settingsSchemaId && completion.settingsHash) || config.routeUnavailable ? (
+            <div className="stack">
+              {completion.settingsSchemaId && completion.settingsHash && (
+                <p className="small muted">
+                  Settings saved: <strong>{completion.settingsSchemaId}</strong> · hash{" "}
+                  <span className="mono">{shortAddress(completion.settingsHash)}</span>
+                </p>
+              )}
+              {config.routeUnavailable && (
+                <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+              )}
+            </div>
           ) : undefined
         }
         primary={nextLinks.primary}
@@ -1088,7 +1245,8 @@ export function HireWorkspace({
   }
 
   const simulationOk = review?.simulation !== undefined && "ok" in review.simulation && review.simulation.ok;
-  const reviewAllowsSign = review?.canSign ?? simulationOk;
+  const hasBlockingReviewCheck = Boolean(review?.checks?.some((check) => check.severity === "blocking"));
+  const reviewAllowsSign = (review?.canSign ?? simulationOk) && !hasBlockingReviewCheck;
   const activeRegistryEntry = rosterById.get(draft.farmhand);
   const farmhandUnavailable = activeRegistryEntry !== undefined && activeRegistryEntry.availability !== "available";
   const targetsHostedOperator = draft.farmhand !== "custom" || customTargetsHosted;
@@ -1356,11 +1514,10 @@ export function HireWorkspace({
           {STRATEGY_ROSTER.map((item) => {
             const selected = draft.farmhand === item.id;
             const regEntry = rosterById.get(item.id);
-            const unavailable = regEntry !== undefined && regEntry.availability !== "available";
-            const availabilityBadge =
-              item.id === "custom"
-                ? "Your own agent"
-                : farmhandAvailabilityStatus(item, regEntry?.availability, config.name, config.id).badgeLabel;
+            const availability = farmhandAvailabilityStatus(item, regEntry?.availability, config.name, config.id);
+            const unavailable =
+              (regEntry !== undefined && regEntry.availability !== "available") ||
+              (item.id === "custom" && availability.badgeLabel === "Not deployed yet");
             return (
               <button
                 key={item.id}
@@ -1372,7 +1529,7 @@ export function HireWorkspace({
                 <SpotArt asset={item.activeArt} className="hire-fh-art" />
                 <span className="hire-fh-copy">
                   <strong>{item.name}</strong>
-                  <small>{availabilityBadge}</small>
+                  <small>{availability.badgeLabel}</small>
                   <span className="hire-fh-tag">
                     {item.id === "trench-digger"
                       ? "Buys dips in chunks. Hold, or take profit on your target."
@@ -1662,50 +1819,61 @@ export function HireWorkspace({
               )}
 
               <div
+                ref={seedTrayRef}
                 className="hire-seed-tray"
                 role={draft.farmhand === "weathervane" ? "radiogroup" : "group"}
                 aria-label="Available market coins"
               >
-                {marketOptions.map((token) => {
-                  const inBasket = draft.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
-                  const check = checkByAddr.get(token.address.toLowerCase());
+                {(() => {
                   const isSingleSelect = draft.farmhand === "weathervane";
-                  return (
-                    <button
-                      key={token.address}
-                      type="button"
-                      role={isSingleSelect ? "radio" : undefined}
-                      className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
-                      aria-checked={isSingleSelect ? inBasket : undefined}
-                      aria-pressed={isSingleSelect ? undefined : inBasket}
-                      onClick={() => toggleAssetInBasket(token)}
-                    >
-                      <TokenChip symbol={token.symbol} size="sm" />
-                      {check && (
-                        <Status
-                          label={check.priceCheck === "off" ? "Price check off" : check.label}
-                          kind={check.priceCheck === "off" ? "neutral" : STATUS_KIND[check.status]}
-                        />
-                      )}
-                      <span className="hire-seed-mark" aria-hidden="true">
-                        {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
-                      </span>
-                    </button>
-                  );
-                })}
+                  const selectedIdx = isSingleSelect
+                    ? marketOptions.findIndex((option) =>
+                        draft.basket.some((row) => row.address.toLowerCase() === option.address.toLowerCase()),
+                      )
+                    : -1;
+                  const rovingTabIdx = selectedIdx >= 0 ? selectedIdx : 0;
+                  return marketOptions.map((token, idx) => {
+                    const inBasket = draft.basket.some(
+                      (row) => row.address.toLowerCase() === token.address.toLowerCase(),
+                    );
+                    const check = checkByAddr.get(token.address.toLowerCase());
+                    const badge = check ? basketAssetBadge(check, config.testnet) : undefined;
+                    return (
+                      <button
+                        key={token.address}
+                        type="button"
+                        role={isSingleSelect ? "radio" : undefined}
+                        tabIndex={isSingleSelect ? (idx === rovingTabIdx ? 0 : -1) : undefined}
+                        className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
+                        aria-checked={isSingleSelect ? inBasket : undefined}
+                        aria-pressed={isSingleSelect ? undefined : inBasket}
+                        onClick={() => toggleAssetInBasket(token)}
+                        onKeyDown={
+                          isSingleSelect
+                            ? (event) => {
+                                const next = nextRadioIndex(idx, marketOptions.length, event.key);
+                                if (next === null) return;
+                                event.preventDefault();
+                                toggleAssetInBasket(marketOptions[next]);
+                                seedTrayRef.current
+                                  ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                                  [next]?.focus();
+                              }
+                            : undefined
+                        }
+                      >
+                        <TokenChip symbol={token.symbol} size="sm" />
+                        {badge && <Status label={badge.label} kind={badge.kind} />}
+                        <span className="hire-seed-mark" aria-hidden="true">
+                          {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
+                        </span>
+                      </button>
+                    );
+                  });
+                })()}
               </div>
 
-              {assetChecks.some((check) => check.priceCheck === "off") && (
-                <div className="hire-inline-guidance" role="note" aria-label="Price check status">
-                  {assetChecks
-                    .filter((check) => check.priceCheck === "off")
-                    .map((check) => (
-                      <div key={check.address} className="hire-issue-pill">
-                        <span>{check.detail}</span>
-                      </div>
-                    ))}
-                </div>
-              )}
+              <BasketPriceGuidance assetChecks={assetChecks} testnet={config.testnet} />
 
               {draft.basket.some((row) =>
                 validationIssues.some((issue) => issue.assetAddress?.toLowerCase() === row.address.toLowerCase()),
@@ -1834,21 +2002,24 @@ export function HireWorkspace({
                   const preset = COMFORT_DEFAULTS[tier];
                   const wvMeta = WEATHERVANE_TIER_META[tier];
                   const tdMeta = TRENCH_TIER_META[tier];
+                  const stableLabel = planView?.stableSymbol ?? draft.stableSymbol;
                   const displayWvTargetPct = selected ? currentWvTargetPct : wvMeta.targetPct;
                   const displayWvLossStopPct = selected ? currentWvLossStopPct : wvMeta.lossStopPct;
-                  const displayTdBuySize = selected
-                    ? currentTdBuySize
-                    : String(Math.max(1, Math.min(Number(preset.buySize), currentBudgetWhole)));
-                  const displayCustomPerTrade = selected
-                    ? draft.totalPerTradeUsd
-                    : Math.min(preset.totalPerTradeUsd, currentBudgetWhole);
+                  const displayTdBuySize = selected ? currentTdBuySize : preset.buySize;
+                  const displayCustomPerTrade = selected ? draft.totalPerTradeUsd : preset.totalPerTradeUsd;
+                  const displayHostedBudget = selected
+                    ? `Uses your ${currentTdBudgetFormatted}`
+                    : `${preset.totalBudgetUsd} ${stableLabel} budget`;
+                  const displayCustomBudget = selected
+                    ? `Uses your ${draft.totalBudgetUsd} ${draft.stableSymbol}`
+                    : `${preset.totalBudgetUsd} ${draft.stableSymbol} budget`;
                   return (
                     <button
                       key={tier}
                       type="button"
                       className={`hire-preset-card ${selected ? "is-selected" : ""}`}
                       aria-pressed={selected}
-                      onClick={() => pickComfort(tier)}
+                      onClick={() => selectHireComfort(onDraftChange, tier)}
                     >
                       <div className="hire-preset-card-head">
                         <strong>{draft.farmhand === "weathervane" ? wvMeta.label : tdMeta.label}</strong>
@@ -1868,19 +2039,19 @@ export function HireWorkspace({
                           <>
                             <span className="badge">{displayWvTargetPct}% {assetListLabel} target</span>
                             <span className="badge">{displayWvLossStopPct}% loss stop</span>
-                            <span className="badge">Uses your {currentTdBudgetFormatted}</span>
+                            <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : draft.farmhand === "trench-digger" ? (
                           <>
-                            <span className="badge">{displayTdBuySize} {planView?.stableSymbol ?? draft.stableSymbol} per dip</span>
+                            <span className="badge">{displayTdBuySize} {stableLabel} per dip</span>
                             <span className="badge">{preset.maxTradesPerWindow} trades / {preset.windowHours}h</span>
-                            <span className="badge">Uses your {currentTdBudgetFormatted}</span>
+                            <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : (
                           <>
                             <span className="badge">{displayCustomPerTrade} {draft.stableSymbol} per trade</span>
                             <span className="badge">{selected ? draft.maxTradesPerWindow : preset.maxTradesPerWindow} trades / {selected ? draft.windowHours : preset.windowHours}h</span>
-                            <span className="badge">Uses your {draft.totalBudgetUsd} {draft.stableSymbol}</span>
+                            <span className="badge">{displayCustomBudget}</span>
                           </>
                         )}
                       </div>
@@ -2434,9 +2605,7 @@ export function HireWorkspace({
                         type="checkbox"
                         checked={draft.useDeeperDip}
                         onChange={(e) =>
-                          onDraftChange((prev) =>
-                            syncTrenchDiggerBuyCap({ ...prev, useDeeperDip: e.target.checked }, stableDecimals),
-                          )
+                          onDraftChange((prev) => ({ ...prev, useDeeperDip: e.target.checked }))
                         }
                       />
                       <span>Scale up on deeper dips · {draft.deeperDipMultiplier}x</span>
@@ -2452,12 +2621,7 @@ export function HireWorkspace({
                           max={3}
                           value={draft.deeperDipMultiplier}
                           onChange={(e) =>
-                            onDraftChange((prev) =>
-                              syncTrenchDiggerBuyCap(
-                                { ...prev, deeperDipMultiplier: Number(e.target.value) },
-                                stableDecimals,
-                              ),
-                            )
+                            onDraftChange((prev) => ({ ...prev, deeperDipMultiplier: Number(e.target.value) }))
                           }
                         />
                         <FieldError id={`${fieldId}-mult`} message={issueByField("deeperDipMultiplier")} />
@@ -2608,12 +2772,7 @@ export function HireWorkspace({
                           onDraftChange((prev) => ({
                             ...prev,
                             totalPerTradeUsd: total,
-                            basket: splitBasketByTarget(
-                              prev.basket,
-                              total,
-                              prev.totalBudgetUsd,
-                              prev.farmhand === "weathervane",
-                            ),
+                            basket: splitHireBasketByTarget({ ...prev, totalPerTradeUsd: total }),
                           }));
                         }}
                       />
@@ -2716,9 +2875,11 @@ export function HireWorkspace({
                               <TokenChip symbol={row.symbol} size="sm" />
                               <span className="hire-row-summary">
                                 Buy budget {row.buyBudget} {draft.stableSymbol}
-                                {draft.farmhand !== "trench-digger"
-                                  ? ` · Cap ${row.buyCap} ${draft.stableSymbol}`
-                                  : ""}
+                                {draft.farmhand === "trench-digger"
+                                  ? derivedBuyCap === undefined
+                                    ? ""
+                                    : ` · Cap ${derivedBuyCap} ${draft.stableSymbol} per buy`
+                                  : ` · Cap ${row.buyCap} ${draft.stableSymbol}`}
                               </span>
                               <span className="hire-chevron" aria-hidden="true">
                                 {isOpen ? "▴" : "▾"}
@@ -2728,7 +2889,12 @@ export function HireWorkspace({
                           {isOpen && (
                             <div className="hire-basket-row-detail">
                               <div className="hire-cap-grid">
-                                {draft.farmhand !== "trench-digger" && (
+                                {draft.farmhand === "trench-digger" ? (
+                                  <div className="field">
+                                    <span>Signed cap per buy · {draft.stableSymbol}</span>
+                                    <output>{derivedBuyCap === undefined ? "Choose a valid buy size" : derivedBuyCap.toString()}</output>
+                                  </div>
+                                ) : (
                                   <label className="field">
                                     <span>Buy cap per trade · {draft.stableSymbol}</span>
                                     <input
@@ -3012,26 +3178,7 @@ export function HireWorkspace({
             ))}
 
             {review?.checks && review.checks.length > 0 && (
-              <section className="card" aria-label="Live chain checks">
-                <div className="card-head">
-                  <h3>Live chain checks</h3>
-                  <Status
-                    label={review.checks.some((c) => c.severity === "blocking") ? "Blocked" : "Checks ready"}
-                    kind={review.checks.some((c) => c.severity === "blocking") ? "danger" : "success"}
-                  />
-                </div>
-                <ul className="flow-done-list">
-                  {review.checks.map((chk, idx) => (
-                    <li key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}>
-                      <Status
-                        label={chk.severity === "ok" ? "Pass" : chk.severity === "warning" ? "Warning" : "Blocked"}
-                        kind={chk.severity === "ok" ? "success" : chk.severity === "warning" ? "warning" : "danger"}
-                      />{" "}
-                      <span>{chk.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
+              <HireReviewChecksList checks={review.checks} />
             )}
 
             {review?.preview && (

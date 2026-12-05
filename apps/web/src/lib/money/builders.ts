@@ -2,6 +2,7 @@ import { encodeFunctionData, isAddress, maxUint256, zeroAddress, type Address, t
 import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
 import { sameToken } from "@/config/hireRegistry";
+import { readLiveHireGrantIds } from "@/farmhands/settings/chainFacts";
 import { buildSettingsOnlyTransaction, type SettingsTransaction } from "@/farmhands/settings/transaction";
 import { readFarmhandSettings, type FarmhandSettings } from "@/farmhands/settings/validation";
 import type { GrantView, VaultState } from "../chainReads";
@@ -18,6 +19,17 @@ type MoneyAction = {
   /** Value sent from the wallet. Native withdrawals use the vault's own balance. */
   value: 0n;
 };
+
+export type MoneyRenewalWrite = { to: Address; account: Address; chainId: number; data: Hex; value: 0n };
+type RenewalSnapshot = {
+  request: MoneyRenewalWrite;
+  settingsHash: Hex;
+  operator: Address;
+  reviewedAt: bigint;
+  liveGrantIds: readonly bigint[];
+  originals: readonly GrantView[];
+};
+const renewalSnapshots = new WeakMap<MoneyAction, RenewalSnapshot>();
 
 type PlanGrant = { grant: GrantView; routeHashes: readonly Hex[] };
 type PlanState = Pick<VaultState, "address" | "owner" | "nowSeconds" | "tokens" | "adapters">;
@@ -68,7 +80,7 @@ function planFacts({ config, state, settings, grants }: MoneyPlanContext) {
   const permitTokens = state.tokens.map(({ address, config }) => ({ address, ...config }));
   const enabledAdapters = new Set(state.adapters.filter(({ enabled }) => enabled).map(({ address }) => address.toLowerCase()));
   const allowedTokens = new Set(permitTokens.filter(({ allowed }) => allowed).map(({ address }) => address.toLowerCase()));
-  return { stableDecimals: stable.decimals, settings: checked.settings, permitTokens, enabledAdapters, allowedTokens };
+  return { stableDecimals: stable.decimals, settings: checked.settings, permitTokens, enabledAdapters, allowedTokens, operator: config.farmhandOperator };
 }
 
 function params(grant: GrantView, routeHashes: readonly Hex[], expiry: bigint, budget: bigint): GrantParamsInput {
@@ -99,8 +111,16 @@ function renew(context: MoneyPlanContext, updates: { expiry?: bigint; additions?
   const revokeGrantIds = renewable.map(({ grant }) => grant.id);
   const built = buildSignedHirePlan({ mode: "renew", vault: state.address, chainId: config.id, nowSeconds: state.nowSeconds,
     ...facts, revokeGrantIds, grants: updatesByGrant.map(({ params }) => params) });
-  return { ...withSettings(state, built.transaction), settings: built.settings, grants: updatesByGrant, revokedGrantIds: orderedGrantIds(revokeGrantIds) };
+  const review = { ...withSettings(state, built.transaction), settings: built.settings, grants: updatesByGrant, revokedGrantIds: orderedGrantIds(revokeGrantIds) };
+  renewalSnapshots.set(review, {
+    request: { to: state.address, account: state.owner, chainId: config.id, data: review.data, value: 0n },
+    settingsHash: built.transaction.settingsHash, operator: facts.operator, reviewedAt: state.nowSeconds, liveGrantIds: current,
+    originals: renewable.map(({ grant }) => ({ ...grant })),
+  });
+  return review;
 }
+
+export type MoneyRenewal = ReturnType<typeof renew>;
 
 /** Add explicit raw token budget to selected grants, carrying forward only unspent authority. */
 export function buildExtendPlan(context: MoneyPlanContext, additions: ReadonlyMap<bigint, bigint>, expiry?: bigint) {
@@ -163,6 +183,67 @@ export function buildWithdrawEverything(state: Pick<VaultState, "address" | "own
   return { ...action(state, encodeMulticall(calls.map(({ data }) => data)), calls), withdrawals };
 }
 
-export function simulateMoneyAction(client: Pick<PublicClient, "call">, review: MoneyAction) {
-  return client.call({ to: review.vault, account: review.owner, data: review.data, value: review.value });
+export function simulateMoneyAction(client: Pick<PublicClient, "call">, review: MoneyAction, blockNumber?: bigint) {
+  return client.call({
+    to: review.vault, account: review.owner, data: review.data, value: review.value,
+    ...(blockNumber === undefined ? {} : { blockNumber }),
+  });
+}
+
+type Head = Pick<Awaited<ReturnType<PublicClient["getBlock"]>>, "number" | "hash" | "timestamp">;
+const STALE_RENEWAL = "The plan or its grant usage changed. Reopen the review to use the latest figures.";
+const MAX_RENEWAL_SIMULATIONS = 3;
+
+async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapshot, head: Head) {
+  const { request, operator, reviewedAt, liveGrantIds, originals } = snapshot;
+  if (head.number === null || !head.hash || head.timestamp < reviewedAt) throw new Error("Could not verify the current vault state. Review again.");
+  const blockNumber = head.number;
+  const vault = request.to;
+  const contract = { address: vault, abi: frogVaultAbi, blockNumber } as const;
+  const [owner, firstGrantId, grants] = await Promise.all([
+    client.readContract({ ...contract, functionName: "owner" }),
+    client.readContract({ ...contract, functionName: "nextGrantId" }),
+    Promise.all(originals.map(({ id }) => client.readContract({ ...contract, functionName: "getGrant", args: [id] }))),
+  ]);
+  if (!sameToken(owner, request.account)) throw new Error("The vault owner changed. Reopen the review.");
+  for (let i = 0; i < grants.length; i++) {
+    const current = grants[i];
+    const before = originals[i];
+    if (!(["operator", "adapter", "tokenIn", "tokenOut"] as const).every((key) => sameToken(current[key], before[key])) ||
+        !(["spent", "totalBudget", "maxAmountPerTrade", "expiry", "revoked", "maxExecutionsPerWindow", "windowSeconds"] as const)
+          .every((key) => current[key] === before[key])) throw new Error(STALE_RENEWAL);
+  }
+  const live = await readLiveHireGrantIds(client, { vault, operator, snapshot: { blockNumber, firstGrantId, nowSeconds: head.timestamp } });
+  if (!live || live.length !== liveGrantIds.length || live.some((id, i) => id !== liveGrantIds[i])) throw new Error(STALE_RENEWAL);
+  return blockNumber;
+}
+
+/** Guard the wallet write for Extend and Set a new end date. Never rebuild different calldata at sign time. */
+export async function signMoneyRenewal<T>(client: PublicClient, review: MoneyRenewal, send: (request: MoneyRenewalWrite) => Promise<T>): Promise<T> {
+  const snapshot = renewalSnapshots.get(review);
+  if (!snapshot) throw new Error("Build and review a fresh money action before signing.");
+  const { request } = snapshot;
+  const checkReview = () => {
+    if (review.data !== request.data || review.transaction.data !== request.data || review.transaction.settingsHash !== snapshot.settingsHash ||
+        !sameToken(review.vault, request.to) || !sameToken(review.owner, request.account) || review.value !== request.value) {
+      throw new Error("The money action changed. Reopen the review.");
+    }
+  };
+  checkReview();
+  const getHead = () => client.getBlock({ blockTag: "latest", includeTransactions: false });
+  const [initialHead, chainId] = await Promise.all([getHead(), client.getChainId()]);
+  if (chainId !== request.chainId) throw new Error("The renewal is for a different network. Reopen the review.");
+  const reviewedAction = { ...review, vault: request.to, owner: request.account, data: request.data, value: request.value };
+  let head = initialHead;
+  for (let attempt = 0; attempt < MAX_RENEWAL_SIMULATIONS; attempt++) {
+    const blockNumber = await assertRenewalGrants(client, snapshot, head);
+    await simulateMoneyAction(client, reviewedAction, blockNumber);
+    const latest = await getHead();
+    if (latest.hash === head.hash) {
+      checkReview();
+      return send({ ...request });
+    }
+    head = latest;
+  }
+  throw new Error("Try signing again in a moment.");
 }

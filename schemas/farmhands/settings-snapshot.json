@@ -1,5 +1,5 @@
 {
-  "schemaCommit": "82b4a215ef3d419c305a7cfc063edfe2b7ce3610",
+  "schemaCommit": "2ae916b0aa3b42b8208aec345b6d5970e0a7267b",
   "blobs": [
     {
       "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
@@ -526,6 +526,26 @@
       "gitBlob": "c85c5330216f5b296bdcab37a4ed6514661b9cca"
     },
     {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-adapter-unknown.json",
+      "gitBlob": "479f7aacc02de4d66d7296045234dac42d168e97"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet-guarded.json",
+      "gitBlob": "9bb948dc76da1797b0209baa00e50db191398f58"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet.json",
+      "gitBlob": "d673c7dd4381705f82d7de6f80c824a90bafe17c"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-sell-grant.json",
+      "gitBlob": "0bd9ed269ecc488c51841c8560b67d640a534fd3"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-testnet.json",
+      "gitBlob": "47783aeb763c52802e0d091635b16707d802cd72"
+    },
+    {
       "path": "schemas/examples/farmhands/trench-digger.v2/valid/exit-absent.json",
       "gitBlob": "5b7bc9fd24efdcc9a6053d2d70e8b9c3b6970d2e"
     },
@@ -874,6 +894,10 @@
       "gitBlob": "e839d21771d7b78216983120c1a13f656aeb7d29"
     },
     {
+      "path": "schemas/examples/farmhands/weathervane.v2/rules/unbounded-price-mainnet.json",
+      "gitBlob": "bec53cbab98c6d2641e7878fc7e3a7eb90ca4f9e"
+    },
+    {
       "path": "schemas/examples/farmhands/weathervane.v2/valid/base-eth-exit-to-cash.json",
       "gitBlob": "16f99ef4c43bb60836bb5530c59bab9b910cecf1"
     },
@@ -907,7 +931,7 @@
     },
     {
       "path": "schemas/farmhands/README.md",
-      "gitBlob": "e29fc9266aedd128bddb51723b780dbd6c65972a"
+      "gitBlob": "10415626090f758a23a5746dcb6ff4781a37929a"
     },
     {
       "path": "schemas/farmhands/balancer.v1.schema.json",
@@ -938,5 +962,5 @@
       "gitBlob": "2160e90fe0a675a223a459082e513ffcba99f65a"
     }
   ],
-  "vectorCommit": "82b4a215ef3d419c305a7cfc063edfe2b7ce3610"
+  "vectorCommit": "2ae916b0aa3b42b8208aec345b6d5970e0a7267b"
 }

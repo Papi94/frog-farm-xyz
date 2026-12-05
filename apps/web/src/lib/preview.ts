@@ -1,6 +1,7 @@
 import { getAbiItem, toFunctionSelector, toFunctionSignature, type Address, type Hex } from "viem";
 import { frogVaultAbi } from "@/abi";
-import { DEFAULT_SPREAD_BPS } from "@/config/chains";
+import { DEFAULT_SPREAD_BPS, getChainConfig } from "@/config/chains";
+import type { GuardProfile } from "./priceCheck";
 import { formatBps, formatDuration, formatRawAmount, formatRelative, formatTimestamp } from "./format";
 import { defaultFarmhandEligibility } from "./policy";
 import { formatRoute } from "./route";
@@ -42,6 +43,8 @@ export interface PreviewContext {
   firstGrantId?: bigint;
   /** Grants already on the vault, to flag new grants that duplicate an active one. */
   existingGrants?: readonly ExistingGrant[];
+  /** The chain's guarded adapters with their profiles; defaults to the chain config's list. */
+  guardedAdapters?: readonly GuardProfile[];
 }
 
 export interface ExistingGrant {
@@ -283,7 +286,10 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
         const eligibility = defaultFarmhandEligibility([
           { label: inMeta?.symbol ?? g.tokenIn, config: configAfter(g.tokenIn) },
           { label: outMeta?.symbol ?? g.tokenOut, config: configAfter(g.tokenOut) },
-        ]);
+        ], undefined, {
+          chainId: ctx.chainId, adapter: g.adapter,
+          guardedAdapters: ctx.guardedAdapters ?? getChainConfig(ctx.chainId)?.guardedAdapters ?? [],
+        });
         fields.push({
           label: "default Farmhand",
           value: eligibility.eligible

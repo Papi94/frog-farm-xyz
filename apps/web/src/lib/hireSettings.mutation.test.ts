@@ -1,13 +1,16 @@
 import { decodeFunctionData } from "viem";
 import { expect, it } from "vitest";
 import { frogVaultAbi } from "@/abi";
+import { selectHireComfort } from "@/components/HireWorkspace";
 import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
 import { getHireRegistry, type HireRegistry } from "@/config/hireRegistry";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
 import vectors from "../../../../schemas/farmhands/hire-plan-vectors.json";
-import { applyHirePreset, buildSignedHirePlan, createInitialHireDraft, splitBasketByTarget, TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
+import { buildBasketPermitOptions, buildCanonicalSettings, buildSignedHirePlan, createInitialHireDraft,
+  splitHireBasketByTarget, summarizeHireTotals, trenchDiggerBuyCap, TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS, validateHireSettings,
   type HireBasketRow, type HireSettingsDraft, type HostedHireAdvanced } from "./hireSettings";
+import { initialWizardForm } from "./wizard";
 
 const hedera = getHireRegistry(hederaTestnetConfig);
 const [btc] = hedera.assets;
@@ -37,12 +40,17 @@ function build(draft: HireSettingsDraft, advanced?: HostedHireAdvanced, market: 
 type Mutation = readonly [string, (draft: HireSettingsDraft) => HireSettingsDraft];
 const field = (change: Partial<HireSettingsDraft>) => (draft: HireSettingsDraft) => ({ ...draft, ...change });
 const row = (change: Partial<HireBasketRow>) => (draft: HireSettingsDraft) => ({ ...draft, basket: [{ ...draft.basket[0], ...change }] });
+const selectBusy = (draft: HireSettingsDraft) => {
+  let next = draft;
+  selectHireComfort((update) => { next = update(next); }, "busy");
+  return next;
+};
 const budget = (cap: number, total: number) => (draft: HireSettingsDraft) => ({ ...draft,
-  totalPerTradeUsd: cap, totalBudgetUsd: total, basket: splitBasketByTarget(draft.basket, cap, total, draft.farmhand === "weathervane"),
+  totalPerTradeUsd: cap, totalBudgetUsd: total, basket: splitHireBasketByTarget({ ...draft, totalPerTradeUsd: cap, totalBudgetUsd: total }),
 });
 
 const common: Mutation[] = [
-  ["asset", row({ address: eth.address })], ["comfort", (draft) => applyHirePreset(draft, "busy")],
+  ["asset", row({ address: eth.address })], ["comfort", selectBusy],
   ["date", field({ expiryDays: 21 })], ["window", field({ windowHours: 12 })], ["runs", field({ maxTradesPerWindow: 5 })],
   ["total budget", budget(100, 420)], ["per-asset buy budget", row({ buyBudget: "420" })], ["News Gate", field({ newsGate: "off" })],
 ];
@@ -97,13 +105,60 @@ it("encodes a changed deeper-dip multiplier and sets an exact whole-token cap wi
   expect(build({ ...draft, exit: TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS }).grants.map(({ side }) => side)).toEqual(["buy", "sell"]);
 });
 
+it("ignores stale Trench Digger row caps in the editor summary, validation and both signing paths", () => {
+  const draft = { ...makeDraft("trench-digger"), buySize: "25.25", useDeeperDip: true, deeperDipMultiplier: 1.5 };
+  const edited = row({ buyCap: "stale", buyBudget: "57" })(draft);
+  const cap = trenchDiggerBuyCap(edited, 6);
+  expect(cap).toBe(57n);
+  expect(summarizeHireTotals(edited, 6).sentence).toContain("57 tUSDC cap per buy");
+  expect(validateHireSettings(edited, { chainId: 296, stableDecimals: 6 })).toEqual([]);
+  const review = build(edited);
+  const fromEditor = buildSignedHirePlan({ mode: "hire", settings: buildCanonicalSettings(edited, 296)?.payload,
+    options: buildBasketPermitOptions(edited, initialWizardForm(hederaTestnetConfig)), snapshot: snapshot(registry), registry, liveGrantIds: [] });
+  expect(review.grants[0].params.maxAmountPerTrade).toBe(57_000_000n);
+  expect(fromEditor.transaction.data).toBe(review.transaction.data);
+  const underfunded = row({ buyBudget: "56" })(edited);
+  expect(validateHireSettings(underfunded, { chainId: 296, stableDecimals: 6 })).toMatchObject([{ field: "buyBudget" }]);
+  expect(() => build(underfunded)).toThrow("57 tUSDC signed buy cap");
+});
+
+it("encodes changes from basket target splits and manual budget overrides", () => {
+  const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: registry.settlement, initialAssets: [btc, eth] });
+  const baseline = build(draft);
+  const split = splitHireBasketByTarget({ ...draft, basket: draft.basket.map((row, i) => ({ ...row, targetPct: i === 0 ? 75 : 25 })) });
+  const weighted = build({ ...draft, basket: split });
+  const manual = build({ ...draft, basket: splitHireBasketByTarget({ ...draft, basket: [
+    { ...split[0], buyBudget: "180", manualOverride: true }, split[1],
+  ] }) });
+  const budgets = (plan: typeof baseline) => plan.grants.map(({ params }) => params.totalBudget);
+  expect(budgets(baseline)).toEqual([250_000_000n, 250_000_000n]);
+  expect(budgets(weighted)).toEqual([375_000_000n, 125_000_000n]);
+  expect(budgets(manual)).toEqual([180_000_000n, 125_000_000n]);
+  expect(new Set([baseline, weighted, manual].map(({ transaction }) => transaction.data)).size).toBe(3);
+});
+
+it("the editor's Comfort handler updates Weathervane's totals, strategy settings and signed grants together", () => {
+  const draft = selectBusy(makeDraft("weathervane"));
+  expect(draft).toMatchObject({ comfort: "busy", totalPerTradeUsd: 250, totalBudgetUsd: 2_000,
+    riskOnSharePct: 75, lossParkPct: 16, basket: [{ buyCap: "250", buyBudget: "2000", targetPct: 75 }] });
+  const plan = build(draft);
+  expect(decodeSettingsTransaction(plan.transaction.data).value).toMatchObject({ riskOnSharePct: 75, lossParkPct: 16 });
+  expect(plan.grants[0].params).toMatchObject({ maxAmountPerTrade: 250_000_000n, totalBudget: 2_000_000_000n });
+});
+
 it("signs only hosted Advanced controls and rejects a fee that cannot affect the route", () => {
   const draft = makeDraft("weathervane", base);
   const start = build(draft, undefined, base);
   for (const token of [draft.stableAddress, draft.basket[0].address]) {
     expect(build(draft, { spreadBps: { [token]: 90 } }, base).transaction.data).not.toBe(start.transaction.data);
   }
-  expect(build(draft, { v3Fee: 500 }, base).transaction.data).not.toBe(start.transaction.data);
+  // Use a second configured tier in the fixture, independent of the live pool's default.
+  const [defaultPool] = base.v3Pools;
+  const v3Fee = defaultPool.fee === 3_000 ? 500 : 3_000;
+  const twoTierMarket = { ...base, v3Pools: [defaultPool, { ...defaultPool, fee: v3Fee,
+    address: "0x5555555555555555555555555555555555555555" as const }] };
+  const defaultRoute = build(draft, undefined, twoTierMarket);
+  expect(build(draft, { v3Fee }, twoTierMarket).transaction.data).not.toBe(defaultRoute.transaction.data);
   expect(() => build(draft, { spreadBps: { [draft.stableAddress]: 120 } }, base)).toThrow("Confirm Advanced");
   expect(build(draft, { spreadBps: { [draft.stableAddress]: 120 }, confirmed: true }, base).transaction.data).not.toBe(start.transaction.data);
   expect(() => build(makeDraft("weathervane"), { v3Fee: 500 })).toThrow("cannot be signed");

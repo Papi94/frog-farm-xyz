@@ -52,11 +52,12 @@ export const WEATHERVANE_STEPS = [
   },
 ] as const;
 
+/** Shared roster and docs copy for the hosted Farmhands, true on both testnets where the hosted runner is live. */
 export const HOSTED_FARMHAND_AVAILABILITY =
-  "Live on Hedera testnet. Permissions and hosted Farmhands run on-chain.";
+  "Live on Hedera testnet and Base Sepolia. The hosted runner checks each hired vault every 5 minutes.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY =
-  "Live on Hedera testnet; pairing and simulation on Base Sepolia. Not deployed on mainnets yet.";
+  "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.";
 
 export interface ByoChainAvailability {
   status: "live" | "live-limited" | "not-deployed";
@@ -71,8 +72,7 @@ export interface ByoChainAvailability {
 
 /**
  * Single-source BYO availability derived directly from the pinned agent manifest:
- * - Hedera testnet (296): live pairing, trading, and signed reports.
- * - Base Sepolia (84532): live-limited pairing and simulation.
+ * - Hedera testnet (296) and Base Sepolia (84532): live pairing, trading, and signed reports.
  * - Mainnets and unlisted chains: not deployed yet.
  */
 export function byoChainAvailability(chainId: number, chainName?: string): ByoChainAvailability {
@@ -112,7 +112,7 @@ export function byoChainAvailability(chainId: number, chainName?: string): ByoCh
     ctaLabel: "Not deployed yet",
     badgeLabel: "Not deployed yet",
     badgeKind: "neutral",
-    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet to pair and trade, or Base Sepolia for pairing and simulation.`,
+    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet or Base Sepolia to pair and trade.`,
   };
 }
 
@@ -126,15 +126,20 @@ export function routeUnavailableNotice(
 
 /** Chain-aware availability sentence for the Hire screen so Base Sepolia never shows Hedera testnet copy. */
 export function hostedAvailabilityForChain(
-  config: Pick<ChainConfig, "id" | "name" | "testnet" | "routeUnavailable">,
+  config: Pick<ChainConfig, "id" | "name" | "testnet" | "routeUnavailable" | "hostedRunnerLive">,
 ): string {
   const blocked = routeUnavailableNotice(config);
   if (blocked) return blocked;
-  if (config.id === 296) return HOSTED_FARMHAND_AVAILABILITY;
+  if (config.hostedRunnerLive) return hostedRunnerLiveSentence(config.name);
   if (config.testnet) {
-    return `Live on ${config.name}. Permissions and hosted Farmhands run on-chain.`;
+    return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
   }
   return "";
+}
+
+/** Availability copy for a chain whose hosted Farmhand fleet is running. */
+export function hostedRunnerLiveSentence(chainName: string): string {
+  return `Permissions are live on ${chainName}. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.`;
 }
 
 export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
@@ -382,8 +387,21 @@ export function deriveFarmhandStatus(input: {
     };
   }
 
+  const knownOperator = config.farmhandOperator?.toLowerCase();
+  const usesHostedOperator = Boolean(
+    knownOperator && activeGrants.some((g) => g.operator.toLowerCase() === knownOperator),
+  );
   const swaps = activity.filter((item) => item.kind === "Executed");
 
+  if (config.testnet && usesHostedOperator && !config.hostedRunnerLive) {
+    return {
+      code: "not-running",
+      label: "Waiting to start",
+      kind: "info",
+      sentence: "Permissions are set on-chain. Hosted Farmhands start trading once the runner is live.",
+      pose: "resting",
+    };
+  }
   if (swaps.length > 0) {
     return {
       code: "working",

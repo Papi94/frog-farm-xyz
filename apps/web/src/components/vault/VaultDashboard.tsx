@@ -271,7 +271,7 @@ export function VaultMoneyHeader({
   );
   const originBadge = renderOriginBadge(origin);
   const originAlert = renderOriginAlert(origin);
-  const actionsDisabledByOrigin = origin?.status === "unverified";
+  const actionsDisabledByOrigin = origin?.status !== "verified";
 
   if (summary.status === "ready" && summaryV1 && summary.data) {
     return (
@@ -435,6 +435,7 @@ export function VaultOverviewContent({
   const [holdingNote, setHoldingNote] = useState(false);
 
   const summaryData = summary.data;
+  const originVerified = originStatus === "verified";
   const summaryV1 = useMemo(
     () => (summaryData ? toSummaryV1(summaryData) : null),
     [summaryData],
@@ -696,9 +697,9 @@ export function VaultOverviewContent({
         <EndStateCard
           summary={summaryV1}
           state={endStateKind}
-          allowedActions={originStatus === "unverified" ? [] : allowedActions}
-          onAction={originStatus !== "unverified" && onMoneyAction ? handleAction : undefined}
-          actionHrefs={originStatus === "unverified" ? undefined : actionHrefs}
+          allowedActions={originVerified ? allowedActions : []}
+          onAction={originVerified && onMoneyAction ? handleAction : undefined}
+          actionHrefs={originVerified ? actionHrefs : undefined}
         />
       )}
 
@@ -783,16 +784,18 @@ export function VaultOverviewContent({
           title="No active plan on this vault"
           description="Hire a Farmhand with a clear goal and ending rule, or connect your own agent. Your tokens stay in your vault until you act."
           actions={
-            <>
-              <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
-                Hire a Farmhand
-              </Link>
-              {pairAgentHref && (
-                <Link className="game-btn game-btn-wood game-btn-sm" href={pairAgentHref}>
-                  Connect your own agent
+            originVerified ? (
+              <>
+                <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
+                  Hire a Farmhand
                 </Link>
-              )}
-            </>
+                {pairAgentHref && (
+                  <Link className="game-btn game-btn-wood game-btn-sm" href={pairAgentHref}>
+                    Connect your own agent
+                  </Link>
+                )}
+              </>
+            ) : undefined
           }
         />
       )}
@@ -863,7 +866,7 @@ export function VaultOverviewContent({
             fills={fills.fills}
             nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summaryData.asOf.time}
             explorerBaseUrl={config.chain.blockExplorers?.default.url}
-            onStopOverlap={onStopOverlap}
+            onStopOverlap={originVerified ? onStopOverlap : undefined}
             showTakeProfit={false}
             showPlanPath={false}
             showPartialPricingNotice={false}
@@ -892,7 +895,7 @@ export function VaultOverviewContent({
         </div>
       )}
 
-      {originStatus !== "unverified" && (
+      {originVerified && (
         <MoneyActions
           summary={summaryV1}
           allowedActions={allowedActions}

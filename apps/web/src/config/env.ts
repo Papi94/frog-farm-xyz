@@ -14,6 +14,8 @@ export const rawEnv = {
   baseSepoliaFactory: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS,
   baseSepoliaFactoryDeployBlock: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK,
   baseSepoliaUniswapV3Adapter: process.env.NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS,
+  baseSepoliaTusdc: process.env.NEXT_PUBLIC_BASE_SEPOLIA_TUSDC_ADDRESS,
+  baseSepoliaTwbtc: process.env.NEXT_PUBLIC_BASE_SEPOLIA_TWBTC_ADDRESS,
   baseSepoliaFarmhandOperator: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS,
   baseSepoliaFaucet: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS,
   hederaRpcUrl: process.env.NEXT_PUBLIC_HEDERA_RPC_URL,
@@ -33,6 +35,14 @@ export const rawEnv = {
     84532: process.env.NEXT_PUBLIC_INDEXER_URL_84532,
     295: process.env.NEXT_PUBLIC_INDEXER_URL_295,
     296: process.env.NEXT_PUBLIC_INDEXER_URL_296,
+  },
+  dripUrls: {
+    84532: process.env.NEXT_PUBLIC_DRIP_URL_84532,
+    296: process.env.NEXT_PUBLIC_DRIP_URL_296,
+  },
+  dripTurnstileSiteKeys: {
+    84532: process.env.NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_84532,
+    296: process.env.NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_296,
   },
 } as const;
 
@@ -90,6 +100,43 @@ export function optionalIndexerUrl(chainId: keyof typeof rawEnv.indexerUrls, val
   }
   configWarnings.push(`NEXT_PUBLIC_INDEXER_URL_${chainId} must be a public HTTP(S) URL without credentials, a query, or a fragment.`);
   return undefined;
+}
+
+/**
+ * Public testnet drip API base URL for one chain. Uses `fallback` when unset; set to `"off"` to disable.
+ * Invalid values are ignored with a warning naming the variable only.
+ */
+export function optionalDripUrl(
+  chainId: keyof typeof rawEnv.dripUrls,
+  value = rawEnv.dripUrls[chainId],
+  fallback?: string,
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return fallback;
+  if (/^(?:off|false|none)$/i.test(trimmed)) return undefined;
+  try {
+    const url = new URL(trimmed);
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
+      return url.href.replace(/\/$/, "");
+    }
+  } catch {
+    // Invalid URLs are reported with the variable name only.
+  }
+  configWarnings.push(`NEXT_PUBLIC_DRIP_URL_${chainId} must be a public HTTP(S) URL without credentials, a query, or a fragment.`);
+  return fallback;
+}
+
+/** Public Cloudflare Turnstile site key for a testnet drip API, if configured. */
+export function optionalTurnstileSiteKey(
+  chainId: keyof typeof rawEnv.dripTurnstileSiteKeys,
+  value = rawEnv.dripTurnstileSiteKeys[chainId],
+  fallback?: string,
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return fallback;
+  if (/^[\x21-\x7e]{1,128}$/.test(trimmed)) return trimmed;
+  configWarnings.push(`NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_${chainId} is not a valid site key and was ignored.`);
+  return fallback;
 }
 
 /** Feature flags are off unless explicitly set to "true". */
