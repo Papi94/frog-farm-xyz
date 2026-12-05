@@ -1,5 +1,7 @@
 "use client";
 
+import { GRANT_INVALIDATED_TEXT } from "@/lib/vaultSafety";
+
 import Link from "next/link";
 import { useMemo } from "react";
 import type { Address } from "viem";
@@ -521,21 +523,24 @@ function ActivityRow({
       );
     }
 
+    case "permission-invalidated":
     case "stop": {
+      const invalidated = item.kind === "permission-invalidated";
+      const count = invalidated ? item.grantCount : item.grants.length;
       return (
-        <li className="vault-feed-item" data-activity-kind="stop">
+        <li className="vault-feed-item" data-activity-kind={item.kind}>
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
-              <Status label={item.partial ? "Buying stopped" : "Plan stopped"} kind="danger" />
+              <Status label={invalidated ? "Cancelled" : item.partial ? "Buying stopped" : "Plan stopped"} kind="danger" />
               <span className="badge">On-chain</span>
             </div>
             <span className="small muted mono">{formatUtcDateTime(item.time)}</span>
           </div>
           <p className="vault-feed-headline">
-            {item.partial ? "Stopped part of plan on-chain" : "Stopped plan on-chain"}
+            {invalidated ? GRANT_INVALIDATED_TEXT : item.partial ? "Stopped part of plan on-chain" : "Stopped plan on-chain"}
           </p>
           <p className="small muted mono">
-            {item.grants.length} {item.grants.length === 1 ? "permission" : "permissions"} revoked ·
+            {count} {count === 1 ? "permission" : "permissions"} {invalidated ? "cancelled" : "revoked"} ·
             Block {item.block} · Tx <TxLink config={config} txHash={item.txHash} />
           </p>
         </li>

@@ -70,7 +70,7 @@ function buildRevocationHints(items: readonly GroupedActivityItem[], grantId: bi
     });
   };
   for (const item of items) {
-    if (item.kind === "stop" && item.grants.includes(grantIdStr)) {
+    if ((item.kind === "stop" || item.kind === "permission-invalidated") && item.grants.includes(grantIdStr)) {
       addHint(item.block, item.txHash);
     }
   }

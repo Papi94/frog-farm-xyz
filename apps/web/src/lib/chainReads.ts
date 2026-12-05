@@ -1,3 +1,4 @@
+import { readGrantAuthority, readVaultSafety } from "./vaultSafety";
 import { BaseError, getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
@@ -358,6 +359,7 @@ export type ActivityKind =
   | "GrantCreated"
   | "GrantRateLimitSet"
   | "GrantRevoked"
+  | "GrantInvalidated"
   | "TokenSet"
   | "AdapterSet"
   | "Withdrawn"
@@ -394,6 +396,7 @@ export interface GrantView {
   spent: bigint;
   expiry: bigint;
   revoked: boolean;
+  invalidated?: boolean;
   maxExecutionsPerWindow: number;
   windowSeconds: number;
   windowStart: bigint;
@@ -433,6 +436,7 @@ export interface TokenView {
 export interface VaultState {
   address: Address;
   owner: Address;
+  requireOracle?: boolean;
   nextGrantId: bigint;
   grants: GrantView[];
   /** Grants not loaded because the vault has more than the display limit. */
@@ -468,10 +472,10 @@ type GrantReadClient = Pick<PublicClient, "readContract" | "getBlock">;
 /** Reads one grant and its rate-limit state. Returns undefined for an id the vault never issued. */
 export async function fetchGrant(client: Pick<PublicClient, "readContract">, vault: Address, id: bigint): Promise<GrantView | undefined> {
   const contract = { address: vault, abi: frogVaultAbi } as const;
-  const grant = await client.readContract({ ...contract, functionName: "getGrant", args: [id] });
+  const grant = await readGrantAuthority(client, vault, id);
   if (sameAddress(grant.operator, zeroAddress)) return undefined;
   const [remaining, windowResetsAt] = await client.readContract({ ...contract, functionName: "executionsRemaining", args: [id] });
-  return { id, ...grant, remaining, windowResetsAt };
+  return { id, ...grant, remaining: grant.invalidated ? 0n : remaining, windowResetsAt: grant.invalidated ? 0n : windowResetsAt };
 }
 
 /**
@@ -511,7 +515,7 @@ export async function fetchAllOperatorGrants(
     const rawGrants = await Promise.all(
       ids.map(async (id) => ({
         id,
-        grant: await client.readContract({ ...contract, functionName: "getGrant", args: [id] }),
+        grant: await readGrantAuthority(client, vault, id),
       })),
     );
     const matching = rawGrants.filter(({ grant }) => sameAddress(grant.operator, operator));
@@ -522,7 +526,7 @@ export async function fetchAllOperatorGrants(
           functionName: "executionsRemaining",
           args: [id],
         });
-        return { id, ...grant, remaining, windowResetsAt };
+        return { id, ...grant, remaining: grant.invalidated ? 0n : remaining, windowResetsAt: grant.invalidated ? 0n : windowResetsAt };
       }),
     );
     grants.push(...hydrated);
@@ -578,11 +582,12 @@ export async function fetchVaultState(
 ): Promise<VaultState> {
   const vaultContract = { address: vault, abi: frogVaultAbi } as const;
 
-  const [owner, nextGrantId, block, nativeBalance] = await Promise.all([
+  const [owner, nextGrantId, block, nativeBalance, requireOracle] = await Promise.all([
     client.readContract({ ...vaultContract, functionName: "owner" }),
     client.readContract({ ...vaultContract, functionName: "nextGrantId" }),
     client.getBlock(),
     client.getBalance({ address: vault }).catch(() => undefined),
+    readVaultSafety(client, vault),
   ]);
 
   const firstId = nextGrantId - 1n > MAX_GRANTS_SHOWN ? nextGrantId - MAX_GRANTS_SHOWN : 1n;
@@ -640,6 +645,7 @@ export async function fetchVaultState(
   return {
     address: vault,
     owner,
+    requireOracle: requireOracle ?? false,
     nextGrantId,
     grants,
     omittedGrants: firstId - 1n,

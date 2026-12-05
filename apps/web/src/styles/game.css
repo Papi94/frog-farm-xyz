@@ -4985,6 +4985,32 @@ body {
   padding: var(--pf-space-4);
 }
 
+.money-basket-panel {
+  display: grid;
+  gap: var(--pf-space-2);
+}
+
+.money-basket-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2) var(--pf-space-3);
+}
+
+.money-basket-detail {
+  display: grid;
+  gap: var(--pf-space-1);
+  padding: var(--pf-space-3);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.money-basket-detail p {
+  margin: 0;
+}
+
 .money-chart-legend {
   display: flex;
   align-items: center;

@@ -435,6 +435,7 @@ describe("currentSettingsState and retry rendering", () => {
       getBlock: async () => ({ timestamp: 1000n }),
       readContract: async ({ functionName, args }: { functionName: string; args?: readonly bigint[] }) => {
         if (functionName === "nextGrantId") return nextGrantId;
+        if (functionName === "grantInvalidated") return false;
         if (functionName !== "getGrant") throw new Error("Unexpected read");
         calls.push(args![0]);
         return { operator: "0x000000000000000000000000000000000000beef" };
@@ -563,6 +564,7 @@ describe("currentSettingsState and retry rendering", () => {
       getBlock: async () => ({ timestamp: NOW }),
       readContract: async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
         if (functionName === "nextGrantId") return 6n;
+        if (functionName === "grantInvalidated") return false;
         if (functionName === "getGrant") {
           const id = args![0] as bigint;
           getGrantCalls.push(id);

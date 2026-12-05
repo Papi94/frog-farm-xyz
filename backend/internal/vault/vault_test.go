@@ -44,6 +44,9 @@ func (s stubCaller) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big
 	}
 	out, ok := s[m.Name]
 	if !ok {
+		if m.Name == "grantInvalidated" || m.Name == "requireOracle" {
+			return nil, &dataErr{"0x"}
+		}
 		return nil, &dataErr{"0x" + common.Bytes2Hex(append(ABI.Errors["UnknownGrant"].ID.Bytes()[:4], common.BigToHash(big.NewInt(9)).Bytes()...))}
 	}
 	return m.Outputs.Pack(out...)
@@ -53,6 +56,20 @@ type dataErr struct{ data string }
 
 func (e *dataErr) Error() string          { return "execution reverted" }
 func (e *dataErr) ErrorData() interface{} { return e.data }
+
+func TestOptionalVaultOraclePolicy(t *testing.T) {
+	old := NewClient(stubCaller{}, addr)
+	if required, err := old.RequireOracle(context.Background()); required || err != nil {
+		t.Fatalf("old vault: required %v, err %v", required, err)
+	}
+	hardened := NewClient(stubCaller{"requireOracle": {true}}, addr)
+	if required, err := hardened.RequireOracle(context.Background()); !required || err != nil {
+		t.Fatalf("hardened vault: required %v, err %v", required, err)
+	}
+	if _, err := NewClient(stubCaller{"requireOracle": {"invalid"}}, addr).RequireOracle(context.Background()); err == nil {
+		t.Fatal("nonempty failure was treated as a missing selector")
+	}
+}
 
 func TestReads(t *testing.T) {
 	type grantTuple struct {

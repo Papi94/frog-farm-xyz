@@ -621,6 +621,10 @@
               ]
             }
           }
+        },
+        "invalidated": {
+          "type": "boolean",
+          "description": "A token settings change permanently invalidated this grant."
         }
       }
     },

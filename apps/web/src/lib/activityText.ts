@@ -1,3 +1,4 @@
+import { GRANT_INVALIDATED_TEXT } from "./vaultSafety";
 import type { Address, Hex } from "viem";
 import type { ActivityItem } from "./chainReads";
 import { formatBps, formatDuration, formatUtc, shortAddress } from "./format";
@@ -10,7 +11,7 @@ export const ACTIVITY_FILTERS: { id: ActivityFilter; label: string; kinds: Activ
   { id: "transfers", label: "Inbound token transfers", kinds: ["TokenReceived"] },
   { id: "swaps", label: "Executed swaps", kinds: ["Executed"] },
   { id: "grants", label: "Grants and rate limits", kinds: ["GrantCreated", "GrantRateLimitSet"] },
-  { id: "revocations", label: "Revocations", kinds: ["GrantRevoked"] },
+  { id: "revocations", label: "Revocations", kinds: ["GrantRevoked", "GrantInvalidated"] },
   { id: "settings", label: "Token and adapter settings", kinds: ["TokenSet", "AdapterSet"] },
   { id: "owner", label: "Withdrawals and owner calls", kinds: ["Withdrawn", "OwnerCallExecuted"] },
 ];
@@ -58,6 +59,8 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         kind: "info",
         icon: "clock",
       };
+    case "GrantInvalidated":
+      return { title: GRANT_INVALIDATED_TEXT, summary: `Grant ${id} cannot trade again.`, label: "Cancelled", kind: "danger", icon: "lock" };
     case "GrantRevoked":
       return {
         title: `Grant ${id} revoked`,

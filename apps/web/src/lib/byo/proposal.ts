@@ -1,3 +1,4 @@
+import { protectionReviewAllowsSigning, reviewTokenProtection, type TokenProtectionReview } from "../vaultSafety";
 import { zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import { chainConfigs } from "@/config/chains";
@@ -19,6 +20,7 @@ export type ReviewContext = {
   /** Unix seconds. UI callers normally use the current clock. */
   now?: bigint;
   signal?: AbortSignal;
+  protectionAcknowledgment?: string;
 };
 
 export type GrantTightening = Partial<Pick<GrantFields,
@@ -33,6 +35,7 @@ type Ready = {
    */
   priceBound?: "vault-floor" | "guard-twap" | "unbounded";
   transaction: Transaction;
+  protectionReview?: TokenProtectionReview;
   /** Limits used to build transaction.data, including any owner tightening. */
   grant?: GrantFields;
   assets?: {
@@ -132,7 +135,13 @@ async function grantReview(
   if (setup.tokens.length) calls.push(encodeSetTokens(setup.tokens));
   if (setup.enableAdapter) calls.push(encodeSetAdapter(adapter.address as Address, true));
   calls.push(encodeGrant([{ ...grant, operator }]));
-  return simulated(context, { risk, priceBound: setup.priceBound, grant, assets: { input, output, adapter } }, encodeMulticall(calls));
+  const data = encodeMulticall(calls);
+  const protectionReview = setup.tokens.length ? await reviewTokenProtection(context.client, context.vault, data) : undefined;
+  if (protectionReview && protectionReview.code !== "no-impact" &&
+      !protectionReviewAllowsSigning(protectionReview, context.protectionAcknowledgment)) {
+    return { ...blocked(protectionReview.code), protectionReview };
+  }
+  return simulated(context, { risk, priceBound: setup.priceBound, grant, protectionReview, assets: { input, output, adapter } }, data);
 }
 
 // getGrant is the source of the active IDs. Recent activity or a paged UI list can miss an older grant.
@@ -147,7 +156,7 @@ async function activeGrantIds(context: ReviewContext, live: LiveContext) {
     for (; page.length < GRANT_PAGE_SIZE && id < next; id++) page.push(id);
     const grants = await Promise.all(page.map((grantId) => readGrantState(client, vault, blockNumber, grantId)));
     for (const grant of grants) {
-      if (grant.operator !== zeroAddress && !grant.revoked && grant.expiry >= timestamp) active.push(grant.grantId);
+      if (grant.operator !== zeroAddress && !grant.revoked && !grant.invalidated && grant.expiry >= timestamp) active.push(grant.grantId);
     }
   }
   return active;
@@ -196,7 +205,7 @@ async function reporterStillAuthorized(
   const grantId = BigInt(authorization.grantId);
   const grant = state.grants.find((grant) => grant.grantId === grantId) ??
     await readGrantState(context.client, context.vault, live.blockNumber, grantId);
-  if (!same(grant.operator, verified.proposal.operator) || grant.revoked || grant.expiry < live.timestamp ||
+  if (!same(grant.operator, verified.proposal.operator) || grant.revoked || grant.invalidated || grant.expiry < live.timestamp ||
       BigInt(authorization.expiresAt) < live.timestamp || !live.deployment.readApiUrl) return false;
 
   const { vault, operator, proposer } = verified.proposal;

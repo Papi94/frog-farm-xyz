@@ -1942,6 +1942,9 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
             if (decoded.functionName === "nextGrantId") {
               return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: nextGrantId }));
             }
+            if (decoded.functionName === "grantInvalidated" || decoded.functionName === "requireOracle") {
+              return respond("0x");
+            }
             if (decoded.functionName === "getGrant") {
               const grant = fixture.permit.grants.find(({ grantId }) => BigInt(grantId) === decoded.args[0])!;
               return respond(

@@ -154,6 +154,15 @@ function baseViewProps(
   };
 }
 
+it("hides the token's oracle opt-out when the vault requires Chainlink", () => {
+  const toggle = 'aria-label="Chainlink price check for USDC"';
+  const legacy = renderToStaticMarkup(createElement(VaultProtectionsView, baseViewProps()));
+  const required = renderToStaticMarkup(createElement(VaultProtectionsView,
+    baseViewProps({ state: { ...baseVault, requireOracle: true } })));
+  expect(legacy).toContain(toggle);
+  expect(required).not.toContain(toggle);
+});
+
 describe("VaultProtectionsView", () => {
   it("renders presets, Chainlink rules, Base sequencer line, guarded Uniswap max slippage, and all 5 always-on rules", () => {
     const html = renderToStaticMarkup(createElement(VaultProtectionsView, baseViewProps()));

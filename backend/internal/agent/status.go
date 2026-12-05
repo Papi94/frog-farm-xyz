@@ -128,6 +128,7 @@ type ManifestSource struct {
 // indexerGrant is a grant as /v1/vaults/{v}/grants serves it, decoded into checked types. Fields the agent does not
 // use are ignored.
 type indexerGrant struct {
+	Invalidated          bool      `json:"invalidated"`
 	GrantID              GrantID   `json:"grantId"`
 	Operator             Address   `json:"operator"`
 	Adapter              Address   `json:"adapter"`
@@ -329,7 +330,7 @@ func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *To
 		out.Grants = []GrantRow{}
 		var house, other bool
 		for _, g := range grants {
-			live := !g.Revoked && g.Expiry >= head.Time
+			live := !g.Revoked && !g.Invalidated && g.Expiry >= head.Time
 			out.Grants = append(out.Grants, GrantRow{
 				GrantID: string(g.GrantID), Operator: string(g.Operator), OperatorKind: a.operatorKind(g.operator()),
 				Adapter: string(g.Adapter), TokenIn: string(g.TokenIn), TokenOut: string(g.TokenOut),

@@ -111,6 +111,7 @@ func newWxRigWithExpiry(t *testing.T, simOut func(minOut *big.Int) *big.Int, exp
 	buyGrant := grantTuple{Operator: op, Adapter: adapter, TokenIn: usdc, TokenOut: nvdac,
 		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: new(big.Int), Expiry: uint64(now.Unix() + 86400),
 		MaxExecutionsPerWindow: 4, WindowSeconds: 6 * 3600}
+	c.Return(vaultAddr, vault.ABI, "grantInvalidated", false)
 	c.Handle(vaultAddr, vault.ABI, "getGrant", func(_ ethereum.CallMsg, args []any) ([]byte, error) {
 		g := buyGrant
 		if args[0].(*big.Int).Int64() == wxSellGrant {

@@ -191,6 +191,11 @@
       "template": "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports.",
       "fields": []
     },
+    "grant-invalidated": {
+      "group": "reason",
+      "template": "Permission cancelled because token protection was loosened",
+      "fields": []
+    },
     "input-not-received": {
       "group": "reason",
       "template": "Held. The trading route received less of the token than was sent, which happens with tokens that charge a fee on transfer.",
@@ -1695,6 +1700,11 @@
       "template": "A token's price feed is out of date.",
       "fields": []
     },
+    "grant-invalidated": {
+      "group": "plan",
+      "template": "Permission cancelled because token protection was loosened",
+      "fields": []
+    },
     "liveness-first-check-pending": {
       "group": "plan",
       "template": "Waiting for the first signed check.",
@@ -1888,6 +1898,16 @@
       "template": "The plan runs until you stop it. Your tokens stay in your vault until you withdraw.",
       "fields": []
     },
+    "plan-grant-invalidation-review-unavailable": {
+      "group": "plan",
+      "template": "Could not check every permission affected by this change. Try again.",
+      "fields": []
+    },
+    "plan-grants-will-be-invalidated": {
+      "group": "plan",
+      "template": "Changing token protection will permanently cancel these permissions.",
+      "fields": []
+    },
     "plan-no-cash": {
       "group": "plan",
       "template": "Your vault has less {stable} than one trade needs. Deposit {stable} to keep the plan going.",
@@ -1897,6 +1917,11 @@
           "kind": "symbol"
         }
       ]
+    },
+    "plan-oracle-check-required": {
+      "group": "plan",
+      "template": "This vault requires the Chainlink price check.",
+      "fields": []
     },
     "plan-parked": {
       "group": "plan",
@@ -2000,6 +2025,11 @@
     "unbounded-price": {
       "group": "plan",
       "template": "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow.",
+      "fields": []
+    },
+    "vault-oracle-required": {
+      "group": "plan",
+      "template": "Trading is held because this vault requires the Chainlink price check for every allowed token.",
       "fields": []
     },
     "wrong-target": {

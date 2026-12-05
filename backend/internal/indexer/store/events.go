@@ -32,19 +32,20 @@ var VaultCreatedTopic = factoryABI.Events["VaultCreated"].ID
 // adapter; GrantCreated marks hires. Both are owner-only, and the follower reads the settings suffix of their
 // transactions. Withdrawn is an owner withdrawal, one of the vault's money facts (money.go).
 const (
-	evTokenSet             = "TokenSet"
-	evGrantCreated         = "GrantCreated"
-	evGrantRateLimitSet    = "GrantRateLimitSet"
-	evGrantRevoked         = "GrantRevoked"
-	evExecuted             = "Executed"
-	evOwnerCallExecuted    = "OwnerCallExecuted"
-	evOwnershipTransferred = "OwnershipTransferred"
-	evAdapterSet           = "AdapterSet"
-	evWithdrawn            = "Withdrawn"
+	evTokenSet                = "TokenSet"
+	evTokenProtectionWeakened = "TokenProtectionWeakened"
+	evGrantCreated            = "GrantCreated"
+	evGrantRateLimitSet       = "GrantRateLimitSet"
+	evGrantRevoked            = "GrantRevoked"
+	evExecuted                = "Executed"
+	evOwnerCallExecuted       = "OwnerCallExecuted"
+	evOwnershipTransferred    = "OwnershipTransferred"
+	evAdapterSet              = "AdapterSet"
+	evWithdrawn               = "Withdrawn"
 )
 
 var vaultEventNames = []string{
-	evTokenSet, evGrantCreated, evGrantRateLimitSet, evGrantRevoked, evExecuted, evOwnerCallExecuted,
+	evTokenSet, evTokenProtectionWeakened, evGrantCreated, evGrantRateLimitSet, evGrantRevoked, evExecuted, evOwnerCallExecuted,
 	evOwnershipTransferred, evAdapterSet, evWithdrawn,
 }
 

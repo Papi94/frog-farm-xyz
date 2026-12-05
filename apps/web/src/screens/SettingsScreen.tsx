@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useConnection, useSwitchChain } from "wagmi";
 import { Icon } from "@/components/icons";
 import { useFarm } from "@/components/FarmContext";
@@ -11,7 +11,25 @@ import { features } from "@/config/features";
 import type { SupportedChainId } from "@/config/wagmi";
 import { formatDuration } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
+import {
+  TRADE_NOTIFICATIONS_PREF_KEY,
+  readNotificationPermission,
+  toggleTradeNotificationPreference,
+  type BrowserNotificationPermission,
+} from "@/lib/tradeToast";
 import { DEFAULT_MAX_EXECUTIONS_PER_WINDOW, DEFAULT_WINDOW_SECONDS } from "@/lib/vaultCalls";
+
+export function notificationStatusBadge(
+  enabled: boolean,
+  permission: BrowserNotificationPermission,
+): { label: string; kind: "success" | "warning" | "neutral" } {
+  if (permission === "unsupported") return { label: "Not supported in this browser", kind: "neutral" };
+  if (permission === "denied") return { label: "Blocked in browser settings", kind: "warning" };
+  if (enabled && permission === "granted") return { label: "Enabled", kind: "success" };
+  return { label: "Off", kind: "neutral" };
+}
+
+const subscribeNoop = () => () => {};
 
 export function SettingsScreen() {
   const { account, config: activeConfig, pickChain } = useFarm();
@@ -19,6 +37,32 @@ export function SettingsScreen() {
   const { mutate: switchChain } = useSwitchChain();
   const [compact, setCompact] = useLocalStorage("frogfarm:pref:compact");
   const [motion, setMotion] = useLocalStorage("frogfarm:pref:motion");
+  const [tradeNotificationsPref, setTradeNotificationsPref] = useLocalStorage(TRADE_NOTIFICATIONS_PREF_KEY);
+  const browserNotificationPermission = useSyncExternalStore(
+    subscribeNoop,
+    () => readNotificationPermission(),
+    () => "unsupported" as const,
+  );
+  const [permissionOverride, setPermissionOverride] = useState<BrowserNotificationPermission | null>(null);
+  const notificationPermission = permissionOverride ?? browserNotificationPermission;
+  const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
+  const [requestingNotification, setRequestingNotification] = useState(false);
+
+  const notificationsEnabled = tradeNotificationsPref === "true" && notificationPermission === "granted";
+  const notifBadge = notificationStatusBadge(notificationsEnabled, notificationPermission);
+
+  const handleToggleNotifications = async (nextChecked: boolean) => {
+    setRequestingNotification(true);
+    try {
+      const result = await toggleTradeNotificationPreference(nextChecked);
+      setPermissionOverride(result.permission);
+      setNotificationFeedback(result.feedback ?? null);
+      setTradeNotificationsPref(result.enabled ? "true" : null);
+    } finally {
+      setRequestingNotification(false);
+    }
+  };
+
   return (
     <>
       <PageHeading
@@ -33,6 +77,26 @@ export function SettingsScreen() {
             <p className="muted">Stored in this browser only.</p>
             <Switch label="Compact farm view" description="Tighter cards and rows across the farm." checked={compact === "true"} onChange={(v) => setCompact(v ? "true" : null)} />
             <Switch label="Reduce motion" description="Keep transitions and loading indicators still." checked={motion === "true"} onChange={(v) => setMotion(v ? "true" : null)} />
+            <Switch
+              label="Browser trade notifications"
+              description="Show a desktop alert when a verified on-chain trade executes on one of your vaults."
+              checked={notificationsEnabled}
+              disabled={requestingNotification || notificationPermission === "unsupported"}
+              onChange={(nextChecked) => {
+                void handleToggleNotifications(nextChecked);
+              }}
+            />
+            <div className="actions">
+              <Status label={notifBadge.label} kind={notifBadge.kind} />
+            </div>
+            {notificationFeedback && (
+              <p className="small muted" role="status">
+                {notificationFeedback}
+              </p>
+            )}
+            <p className="small muted">
+              Browser notification permission is requested only when you turn this switch on. Alerts fire only for factory-verified vaults owned by your connected wallet after on-chain receipt verification.
+            </p>
             <p className="small muted">Your system&apos;s reduced-motion preference is also respected.</p>
           </div>
         </section>

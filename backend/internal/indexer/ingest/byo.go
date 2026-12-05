@@ -387,7 +387,7 @@ func (b *BYO) authorization(ctx context.Context, body []byte, adm *admission) ou
 		return o
 	}
 	return b.core.commitAuthorization(ctx, req, va, func(onChain vault.Grant) outcome {
-		if onChain.Revoked {
+		if onChain.Revoked || onChain.Invalidated {
 			return rejected(CodeOperatorMismatch)
 		}
 		return outcome{}
@@ -441,7 +441,7 @@ func (b *BYO) report(ctx context.Context, body []byte, adm *admission) outcome {
 	}
 	// Revoked on-chain but not yet indexed: refuse outright rather than ask the agent to retry.
 	return b.core.commitReport(ctx, req, vr, func(onChain vault.Grant) outcome {
-		if onChain.Revoked {
+		if onChain.Revoked || onChain.Invalidated {
 			return rejected(CodeGrantRevoked)
 		}
 		return outcome{}

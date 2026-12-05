@@ -1,5 +1,7 @@
 "use client";
 
+import { reviewTokenProtection } from "@/lib/vaultSafety";
+
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef } from "react";
 import { decodeFunctionData, isHex, size, type Address, type Hex } from "viem";
@@ -19,7 +21,7 @@ import { encodeMulticall, type VaultCall } from "@/lib/vaultCalls";
 import type { BasketPermitOptions } from "./basket";
 import { hireReadClient, HIRE_READ_TIMEOUT_MS, readLiveHireGrantIds } from "./chainFacts";
 import { readCurrentFarmhandSettings, SettingsOwnerCheckRetryError, type SettingsChainConfig } from "./current";
-import { prepareHireReview, type HirePreparationCheck, type HireReview, type HireScope } from "./prepare";
+import { prepareHireReview, tokenProtectionCheck, type HirePreparationCheck, type HireReview, type HireScope } from "./prepare";
 import { assertNoHostedOperatorGrant, captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
 import { readFarmhandSettings, type FarmhandSettings } from "./validation";
 
@@ -44,7 +46,7 @@ export function useHireFarmhand(scope: HireScope) {
     return result;
   }, [clearReview, scope]);
 
-  const prepareCustomHire = useCallback(async (calls: readonly VaultCall[]): Promise<HireReview> => {
+  const prepareCustomHire = useCallback(async (calls: readonly VaultCall[], protectionAcknowledgment?: string): Promise<HireReview> => {
     clearReview();
     const id = pending.current;
     const { config, vault, account, ownerActions } = scope;
@@ -96,6 +98,8 @@ export function useHireFarmhand(scope: HireScope) {
       }
     }
     const client = hireReadClient(config);
+    const protectionReview = await reviewTokenProtection(client, vault, data);
+    const protectionCheck = tokenProtectionCheck(protectionReview, protectionAcknowledgment);
     const simulationCheck = await withRouteDeadline<HirePreparationCheck>(
       client.call({ account, to: vault, data })
         .then((): HirePreparationCheck => ({ code: "simulation-passed", severity: "ok", text: "The exact transaction simulated successfully." }))
@@ -110,8 +114,9 @@ export function useHireFarmhand(scope: HireScope) {
       mode: "custom",
       customTransaction,
       simulation: passed ? "passed" : "failed",
-      checks: [simulationCheck],
-      canSign: passed,
+      checks: protectionCheck ? [protectionCheck, simulationCheck] : [simulationCheck],
+      protectionReview, protectionAcknowledgment,
+      canSign: passed && protectionCheck?.severity !== "blocking",
     };
     if (id === pending.current) active.current = captureHireSigningApproval(result);
     return result;
@@ -147,6 +152,9 @@ export function useHireFarmhand(scope: HireScope) {
           throw new Error("Active Farmhand permissions changed. Reopen the hire review.");
         }
       }
+      const protection = await reviewTokenProtection(client, vault, data);
+      const protectionCheck = tokenProtectionCheck(protection, approval.protectionAcknowledgment);
+      if (protectionCheck?.severity === "blocking") throw new Error(protectionCheck.text);
       await client.call({ account, to: vault, data });
       const connection = getConnection(wagmi);
       requireHireSigningReview(scope, active.current, review);
@@ -171,7 +179,7 @@ export function useHireFarmhand(scope: HireScope) {
   return {
     registry: getHireRegistry(scope.config),
     prepareHire: (settings: unknown, options: BasketPermitOptions, operator?: Address) => prepare({ mode: "hire", settings, options, operator }),
-    prepareSignedHire: (draft: HireSettingsDraft, options: { advanced?: HostedHireAdvanced; replaceGrantIds?: readonly bigint[] } = {}) =>
+    prepareSignedHire: (draft: HireSettingsDraft, options: { advanced?: HostedHireAdvanced; replaceGrantIds?: readonly bigint[]; protectionAcknowledgment?: string } = {}) =>
       prepare({ mode: "hire", draft, ...options }),
     prepareCustomHire,
     prepareSettingsUpdate: (settings: unknown, operator?: Address) => prepare({ mode: "settings-only", settings, operator }),

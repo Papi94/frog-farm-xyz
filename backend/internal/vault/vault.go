@@ -61,6 +61,7 @@ var revertCodes = map[string]string{
 	"ObservationTooShort":      CodePoolHistoryShort,
 	"PoolNotFound":             CodePoolNotFound,
 	"OracleCheckRequired":      CodeOracleCheckRequired,
+	"GrantInvalidated":         CodeGrantInvalidated,
 	"InputNotReceived":         CodeInputNotReceived,
 	"UnsupportedTokenDecimals": CodeTokenDecimals,
 	"UnsupportedFeedDecimals":  CodeFeedDecimals,
@@ -73,7 +74,7 @@ var revertCodes = map[string]string{
 
 // SimulationCodes lists every code SimulationCode can return, sorted.
 func SimulationCodes() []string {
-	return []string{CodeFeedDecimals, CodeInputNotReceived, CodeOracleCheckRequired, CodeOutputBelowFloor,
+	return []string{CodeFeedDecimals, CodeGrantInvalidated, CodeInputNotReceived, CodeOracleCheckRequired, CodeOutputBelowFloor,
 		CodePoolHistoryShort, CodePoolNotFound, CodePoolOracleDeviation, CodePoolQuoteOverflow,
 		CodePoolSpotTwapDeviation, CodeTokenDecimals}
 }
@@ -122,7 +123,10 @@ type Grant struct {
 	WindowSeconds          uint32
 	WindowStart            uint64
 	ExecutionsInWindow     uint32
+	Invalidated            bool // Read separately from the getGrant tuple on hardened vaults.
 }
+
+const CodeGrantInvalidated = "grant-invalidated"
 
 // Exists reports whether the grant was created.
 func (g Grant) Exists() bool { return g.Operator != (common.Address{}) }
@@ -196,7 +200,49 @@ func (c *Client) GetGrant(ctx context.Context, id *big.Int) (Grant, error) {
 		return Grant{}, err
 	}
 	g := *abi.ConvertType(vals[0], new(Grant)).(*Grant)
+	if g.Exists() && !g.Revoked {
+		g.Invalidated, err = c.optionalBool(ctx, "grantInvalidated", id)
+		if err != nil {
+			return Grant{}, err
+		}
+	}
 	return g, nil
+}
+
+// RequireOracle reports the vault's immutable policy. Older vaults lack this selector.
+func (c *Client) RequireOracle(ctx context.Context) (bool, error) {
+	return c.optionalBool(ctx, "requireOracle")
+}
+
+// optionalBool distinguishes a missing selector from an RPC failure or a revert carrying a reason.
+func (c *Client) optionalBool(ctx context.Context, method string, args ...any) (bool, error) {
+	data, err := ABI.Pack(method, args...)
+	if err != nil {
+		return false, err
+	}
+	out, err := c.caller.CallContract(ctx, ethereum.CallMsg{To: &c.address, Data: data}, nil)
+	if err != nil {
+		var de dataError
+		if errors.As(err, &de) {
+			if de.ErrorData() == "0x" || (de.ErrorData() == nil && err.Error() == "execution reverted") {
+				return false, nil
+			}
+		} else if err.Error() == "execution reverted" {
+			return false, nil
+		}
+		return false, fmt.Errorf("call %s: %w", method, WrapRevert(err))
+	}
+	if len(out) == 0 {
+		return false, nil
+	}
+	if len(out) != 32 {
+		return false, fmt.Errorf("call %s: invalid bool response length", method)
+	}
+	vals, err := ABI.Unpack(method, out)
+	if err != nil {
+		return false, fmt.Errorf("unpack %s: %w", method, err)
+	}
+	return vals[0].(bool), nil
 }
 
 // Owner reads the vault's current owner (Ownable2Step owner(), not the pending owner).

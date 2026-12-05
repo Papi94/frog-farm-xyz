@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -355,5 +356,34 @@ func TestTrenchDiggerExitSchemaPaths(t *testing.T) {
 		if err != nil || len(issues) != 1 || issues[0] != (Issue{CodeSchemaInvalid, path}) {
 			t.Errorf("%s: %v %v, want %s", name, issues, err, path)
 		}
+	}
+}
+
+func TestRequiredOracleWithCheckOffHasItsOwnReason(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(schemasDir, "examples/farmhands/trench-digger.v1/rules/amount-above-cap.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Settings json.RawMessage `json:"settings"`
+		Permit   permitFixture   `json:"permit"`
+	}
+	if err := json.Unmarshal(b, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	permit := fixture.Permit.permit(t)
+	permit.StableDecimals = nil
+	permit.RequireOracle = true
+	var data Common
+	if err := json.Unmarshal(fixture.Settings, &data); err != nil {
+		t.Fatal(err)
+	}
+	permit.Tokens = []PermitToken{{Address: common.HexToAddress(data.Stable), Allowed: true, OracleCheckDisabled: true}}
+	_, issues, err := Check(fixture.Settings, permit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(issues, func(i Issue) bool { return i.Code == CodeVaultOracleRequired && i.Path == "/stable" }) {
+		t.Fatalf("expected vault-specific hold, got %v", issues)
 	}
 }

@@ -356,7 +356,7 @@ func (h *Handler) commitAuthorization(ctx context.Context, req report.Authorizat
 	if g.Operator != a.Operator {
 		return rejected(CodeOperatorMismatch)
 	}
-	if !a.IsRevocation() && (g.Revoked || g.Expiry <= now) {
+	if !a.IsRevocation() && (g.Revoked || g.Invalidated || g.Expiry <= now) {
 		// authorization-response.v1 has no grant-revoked code.
 		return rejected(CodeOperatorMismatch)
 	}
@@ -449,7 +449,7 @@ func (h *Handler) commitReport(ctx context.Context, req report.ReportRequest, vr
 		}
 	}
 	now := uint64(max(rec.ReceivedAt, 0))
-	if g.Revoked || g.Expiry <= now {
+	if g.Revoked || g.Invalidated || g.Expiry <= now {
 		return rejected(CodeGrantRevoked)
 	}
 	if !withinSkew(r.IssuedAt, h.cfg.Now()) {

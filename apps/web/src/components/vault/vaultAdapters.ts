@@ -298,6 +298,7 @@ export function filterActivityByPermit(
         return item.grantId === target;
       case "hire":
       case "stop":
+      case "permission-invalidated":
         return item.grants.includes(target);
       default:
         return false;

@@ -373,6 +373,8 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 			return nil, &ToolError{Code: CodeUnknownGrant, Field: field}
 		case a.o.Chain.IsHouseOperator(gs.Operator):
 			return nil, &ToolError{Code: CodeHouseOperator, Field: field}
+		case gs.Invalidated:
+			return nil, &ToolError{Code: vault.CodeGrantInvalidated, Field: field}
 		case gs.Revoked:
 			return nil, &ToolError{Code: CodeGrantRevoked, Field: field}
 		case i > 0 && gs.Operator != operator:
