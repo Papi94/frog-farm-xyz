@@ -840,7 +840,7 @@ export function PlanResults({
           {(isByo || showStatusBadge) && (
             <div className="actions">
               {isByo && <Status label="Not run by Frog Farm" kind="info" />}
-              {showStatusBadge && <Status {...statusBadge} />}
+              {showStatusBadge && <Status label={statusBadge.label} kind={statusBadge.kind} />}
             </div>
           )}
         </header>

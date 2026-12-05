@@ -1,4 +1,6 @@
 import { formatUnits } from "viem";
+import { describePausedActivity } from "@/components/plan/catalogAdapter";
+import type { ReportPayloadV2 } from "@/components/plan/types";
 import type { StatusKind } from "@/components/ui";
 import type {
   PlanEndReason,
@@ -282,7 +284,10 @@ export function deriveEndStateKind(plan: SummaryPlan | null): PlanEndStateKind |
   return null;
 }
 
-export function describeSummaryStatus(summary: VaultSummaryV1): { label: string; kind: StatusKind } {
+export function describeSummaryStatus(
+  summary: VaultSummaryV1,
+  latestReport?: ReportPayloadV2 | null,
+): { label: string; kind: StatusKind; detail?: string } {
   if (summary.chainNote === "chain-no-trading") {
     return { label: "Can't trade on this network", kind: "warning" };
   }
@@ -305,7 +310,14 @@ export function describeSummaryStatus(summary: VaultSummaryV1): { label: string;
   }
   if (plan.activity === "sell-only") return { label: `${name} · Buying stopped`, kind: "warning" };
   if (plan.activity === "no-cash") return { label: `${name} · Out of cash`, kind: "warning" };
-  if (plan.activity === "paused") return { label: `${name} · Paused`, kind: "warning" };
+  if (plan.activity === "paused") {
+    const paused = describePausedActivity(plan.latest?.reasonCode, latestReport);
+    return {
+      label: `${name} · ${paused.label}`,
+      kind: paused.kind,
+      ...(paused.detail ? { detail: paused.detail } : {}),
+    };
+  }
   if (plan.activity === "holding") return { label: `${name} · Holding position`, kind: "info" };
   if (plan.activity === "buying") return { label: `${name} · Buying`, kind: "success" };
   if (plan.activity === "selling") return { label: `${name} · Selling`, kind: "info" };

@@ -52,6 +52,7 @@ import {
   resolveOlderOverlapGrants,
   resolvePlanGrantsFromState,
   resolveVaultNowSeconds,
+  selectLatestVerifiedReport,
   toPlanFills,
   type ExecutionRefreshState,
 } from "@/components/vault/vaultAdapters";
@@ -1036,6 +1037,37 @@ function VaultBody({
     onRetry: () => void activityQuery.refetch(),
   };
 
+  const headerLatestReport = useMemo(() => {
+    const plan = summaryData?.plan ?? null;
+    const grantIds = plan ? plan.grants.map((grant) => grant.grantId) : [];
+    const preferredGrantId = plan?.latest?.grantId ?? null;
+    const fromHeartbeat = selectLatestVerifiedReport(heartbeatQuery.verifiedReports, {
+      grantIds,
+      preferredGrantId,
+      proofsPending: heartbeatQuery.proofsPending,
+    });
+    if (fromHeartbeat.report) {
+      return { report: fromHeartbeat.report, sessionAddress: heartbeatQuery.sessionAddress ?? null };
+    }
+    if (activityProofsQuery.data && activityProofsQuery.data.size > 0) {
+      const fromActivity = selectLatestVerifiedReport([...activityProofsQuery.data.values()], {
+        grantIds,
+        preferredGrantId,
+      });
+      if (fromActivity.report) {
+        return { report: fromActivity.report, sessionAddress: activityQuery.sessionAddress ?? null };
+      }
+    }
+    return { report: null, sessionAddress: null };
+  }, [
+    summaryData?.plan,
+    heartbeatQuery.verifiedReports,
+    heartbeatQuery.proofsPending,
+    heartbeatQuery.sessionAddress,
+    activityProofsQuery.data,
+    activityQuery.sessionAddress,
+  ]);
+
   return (
     <>
       <VaultMoneyHeader
@@ -1048,6 +1080,9 @@ function VaultBody({
         withdrawHref={originVerified ? withdrawHref : undefined}
         onRefreshAll={refreshAll}
         fallbackHero={state ? <Summary scope={scope} state={state} onStock={openStock} /> : undefined}
+        latestReport={headerLatestReport.report}
+        payloadSessionAddress={headerLatestReport.sessionAddress}
+        walletSession={walletSession}
       />
 
       {staleCheck?.hasStalePrice && summaryStatus !== "ready" && (

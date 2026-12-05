@@ -12,6 +12,7 @@ import { PlanPath } from "../ui/PlanPath";
 import { Notice, Status, type StatusKind } from "../ui";
 import {
   catalogDisplayName,
+  describePausedActivity,
   formatUtcDay,
   isHostedSettingsUnverified,
   renderCatalogReason,
@@ -84,8 +85,10 @@ function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } 
       return { label: "Sell-only", kind: "warning" };
     case "no-cash":
       return { label: "Needs cash", kind: "warning" };
-    case "paused":
-      return { label: "Paused", kind: "warning" };
+    case "paused": {
+      const paused = describePausedActivity(plan.latest?.reasonCode);
+      return { label: paused.label, kind: paused.kind };
+    }
     case "holding":
       return { label: "Holding", kind: "success" };
     default:
@@ -204,7 +207,10 @@ function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: st
  * Resolves the "Right now" beat directly from plan state and budget progress without repeating
  * the header status badge, Heartbeat's liveness line, or WatchLine's watch[] triggers.
  */
-function planRightNowBeat(plan: VaultPlanSummary): { value: string; detail?: string } {
+function planRightNowBeat(
+  plan: VaultPlanSummary,
+  latestReport: ReportPayloadV2 | null,
+): { value: string; detail?: string } {
   if (plan.kind === "hosted" && plan.settingsStatus === "missing") {
     return { value: "Waiting for on-chain settings" };
   }
@@ -240,8 +246,10 @@ function planRightNowBeat(plan: VaultPlanSummary): { value: string; detail?: str
         value: `Needs ${primaryAsset?.stable.symbol ?? "cash"} for next buy`,
         detail: spendSummary,
       };
-    case "paused":
-      return { value: "Trading paused", detail: spendSummary };
+    case "paused": {
+      const paused = describePausedActivity(plan.latest?.reasonCode, latestReport);
+      return { value: paused.rightNowLabel, detail: paused.detail ?? spendSummary };
+    }
     case "holding":
       return {
         value: primaryAsset ? `Holding ${primaryAsset.asset.symbol}` : "Holding current balance",
@@ -356,7 +364,7 @@ export function PlanStory({
             value: planStartedValue(plan),
             detail: term ? `Day ${term.dayNow} of ${term.totalDays}` : undefined,
           }}
-          rightNow={planRightNowBeat(plan)}
+          rightNow={planRightNowBeat(plan, safeLatestReport)}
           howItEnds={planHowItEndsBeat(plan)}
           activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
         />
@@ -406,6 +414,7 @@ export function PlanStory({
         settingsInvalidCode={plan.settingsInvalidCode}
         planState={plan.state}
         activity={plan.activity}
+        latestReasonCode={plan.latest?.reasonCode ?? null}
         endReason={plan.endReason}
         config={config}
         omitLeadingReason={headline.usedPrimaryReason}

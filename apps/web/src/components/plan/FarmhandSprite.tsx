@@ -3,6 +3,7 @@
 import "@/styles/plan.css";
 import { art, type ArtAsset } from "@/art/manifest";
 import { SpotArt } from "../SpotArt";
+import { isRoutinePauseReasonCode } from "./catalogAdapter";
 import type {
   LivenessStatus,
   PlanActivity,
@@ -37,16 +38,21 @@ export function deriveSpriteState(input: {
   endReason?: PlanEndReason;
   liveness?: LivenessStatus;
   reportState?: string;
+  reasonCode?: string | null;
   unverifiedHosted?: boolean;
 }): SpriteMotionState {
   if (input.unverifiedHosted) {
     return "idle";
   }
+  const routinePaused =
+    input.planState !== "parked" &&
+    input.reportState !== "parked" &&
+    (input.activity === "paused" || input.reportState === "paused") &&
+    isRoutinePauseReasonCode(input.reasonCode);
   if (
     input.planState === "parked" ||
     input.reportState === "parked" ||
-    input.activity === "paused" ||
-    input.reportState === "paused"
+    (!routinePaused && (input.activity === "paused" || input.reportState === "paused"))
   ) {
     return "parked";
   }

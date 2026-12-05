@@ -8,6 +8,7 @@ import type {
   PlanState,
   ReportField,
   ReportFieldKind,
+  ReportPayloadV2,
   ReportReason,
 } from "./types";
 
@@ -363,4 +364,83 @@ export function settingsHashMatches(
 ): boolean {
   if (!reportSettingsHash || !expectedSettingsHash) return false;
   return reportSettingsHash.toLowerCase() === expectedSettingsHash.toLowerCase();
+}
+
+/** News Gate event codes that temporarily pause new buys for a scheduled or active news window. */
+export const NEWS_PAUSE_REASON_CODES: ReadonlySet<string> = new Set([
+  "news-fomc",
+  "news-cpi",
+  "news-hack",
+  "news-panic",
+  "news-stable-depeg",
+  "news-usdt-depeg",
+]);
+
+export function isNewsPauseReasonCode(code: string | null | undefined): boolean {
+  return Boolean(code && NEWS_PAUSE_REASON_CODES.has(code));
+}
+
+export function isRoutinePauseReasonCode(code: string | null | undefined): boolean {
+  return code === "cooldown" || isNewsPauseReasonCode(code);
+}
+
+/** Extracts a valid unix-seconds `next` field from a verified cooldown hold report payload. */
+export function extractCooldownNextTime(latestReport?: ReportPayloadV2 | null): string | undefined {
+  if (!latestReport || latestReport.state !== "paused") return undefined;
+  if (!("reasonCode" in latestReport) || latestReport.reasonCode !== "cooldown") return undefined;
+  const reason = latestReport.reasons.find((entry) => entry.code === "cooldown");
+  const nextField = reason?.fields.find((field) => field.key === "next" && field.kind === "time");
+  if (!nextField) return undefined;
+  const sec = Number(nextField.value);
+  if (!Number.isFinite(sec) || sec <= 0) return undefined;
+  return nextField.value;
+}
+
+export interface PausedActivityDescription {
+  /** Short badge label rendered from schemas/reports/catalog.json. */
+  label: string;
+  /** PlanPath "Right now" headline rendered from schemas/reports/catalog.json. */
+  rightNowLabel: string;
+  /** Calm "info" for expected routine waits; "warning" for buy limits or unknown pause reasons. */
+  kind: "info" | "warning";
+  /** Optional detail rendered from catalog.json when cooldown carries a verified next-buy time. */
+  detail?: string;
+  /** True when the pause is an expected routine wait rather than an alert. */
+  routine: boolean;
+}
+
+/**
+ * Classifies a `paused` plan activity strictly by its typed reasonCode, rendering every phrase from catalog.json.
+ * - Cooldown -> calm info ("Resting between buys", plus "Next buy after HH:MM UTC" when verified report carries `next`).
+ * - News window codes -> calm info ("Waiting out a news event").
+ * - Max buys reached ("max-buys-today") -> warning ("Buy limit reached").
+ * - Unknown / missing / outage pause codes -> fail-safe warning ("Paused" / "Trading paused").
+ */
+export function describePausedActivity(
+  reasonCode: string | null | undefined,
+  latestReport?: ReportPayloadV2 | null,
+): PausedActivityDescription {
+  const code = reasonCode ?? (latestReport && "reasonCode" in latestReport ? latestReport.reasonCode : null);
+  if (code === "cooldown") {
+    const label = renderPlanCatalogLine("plan-paused-cooldown");
+    const nextUnix = extractCooldownNextTime(latestReport);
+    const detail = nextUnix
+      ? renderPlanCatalogLine("plan-paused-cooldown-next", [{ key: "next", kind: "time", value: nextUnix }])
+      : undefined;
+    return { label, rightNowLabel: label, kind: "info", detail, routine: true };
+  }
+  if (isNewsPauseReasonCode(code)) {
+    const label = renderPlanCatalogLine("plan-paused-news");
+    return { label, rightNowLabel: label, kind: "info", routine: true };
+  }
+  if (code === "max-buys-today") {
+    const label = renderPlanCatalogLine("plan-paused-max-buys");
+    return { label, rightNowLabel: label, kind: "warning", routine: false };
+  }
+  return {
+    label: renderPlanCatalogLine("plan-paused-default"),
+    rightNowLabel: renderPlanCatalogLine("plan-paused-trading"),
+    kind: "warning",
+    routine: false,
+  };
 }

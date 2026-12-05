@@ -12,6 +12,7 @@ import {
 } from "../SignedFlowState";
 import {
   deriveSpriteState,
+  describePausedActivity,
   FarmhandSprite,
   Heartbeat,
   PLAN_ACTION_COPY,
@@ -1136,5 +1137,167 @@ describe("SignedFlowState HireWakeupScene", () => {
     expect(tradedWakeupHtml).not.toContain("Signed by Trench Digger");
     expect(tradedWakeupHtml).not.toContain("Waiting for the first signed check.");
     assertCopyRules(tradedWakeupHtml, "HireWakeupScene:traded");
+  });
+});
+
+describe("Routine paused activities vs alert pauses in PlanStory and FarmhandSprite", () => {
+  const cooldownReport: HoldPayloadV2 = {
+    schemaVersion: "2",
+    strategy: { name: "trench-digger", version: "2.0.0", rulebook: "trench-digger-2.0.0" },
+    provider: { name: "rules" },
+    settingsHash: tdPlan.settings?.hash,
+    dryRun: false,
+    state: "paused",
+    reasonCode: "cooldown",
+    reasons: [
+      {
+        code: "cooldown",
+        fields: [
+          { key: "every", kind: "seconds", value: "21600" },
+          { key: "next", kind: "time", value: "1796457371" },
+          { key: "wait", kind: "seconds", value: "10080" },
+        ],
+      },
+    ],
+    watch: [],
+    checkedAt: "1796447305",
+    nextCheckAt: "1796447605",
+    coalesce: { count: "39", sinceAt: "1796436072" },
+    checks: [{ name: "cooldown", ok: false }],
+  };
+
+  it("renders cooldown, news window, max-buys, unknown pauses, and real parked stops with matching copy catalog labels and sprite states", () => {
+    const pausedPlan = (reasonCode: string | null): VaultPlanSummary => ({
+      ...tdPlan,
+      state: "running",
+      activity: "paused",
+      latest: reasonCode === null ? null : { grantId: "5", sequence: "116", reasonCode },
+    });
+
+    // 1. Cooldown -> calm info badge, Next buy detail in Right now beat, Resting sprite (not Parked)
+    expect(describePausedActivity("cooldown", cooldownReport)).toEqual({
+      label: "Resting between buys",
+      rightNowLabel: "Resting between buys",
+      kind: "info",
+      detail: "Next buy after 07:56 UTC",
+      routine: true,
+    });
+    expect(
+      deriveSpriteState({ planState: "running", activity: "paused", reasonCode: "cooldown", liveness: "live" }),
+    ).toBe("waiting");
+
+    const cooldownHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("cooldown"),
+        latestReport: cooldownReport,
+        proof: TEST_VERIFIED_PROOF,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(cooldownHtml).toContain("badge-info");
+    expect(cooldownHtml).toContain("Resting between buys");
+    expect(cooldownHtml).toContain("Next buy after 07:56 UTC");
+    expect(cooldownHtml).toContain('data-sprite-state="waiting"');
+    expect(cooldownHtml).toContain(">Resting<");
+    expect(cooldownHtml).not.toContain("Trading paused");
+    expect(cooldownHtml).not.toContain(">Parked<");
+    assertCopyRules(cooldownHtml, "PlanStory:cooldown");
+
+    // 2. News window -> calm info badge "Waiting out a news event" and Resting sprite
+    for (const newsCode of [
+      "news-fomc",
+      "news-cpi",
+      "news-hack",
+      "news-panic",
+      "news-stable-depeg",
+      "news-usdt-depeg",
+    ]) {
+      expect(describePausedActivity(newsCode), newsCode).toEqual({
+        label: "Waiting out a news event",
+        rightNowLabel: "Waiting out a news event",
+        kind: "info",
+        routine: true,
+      });
+      expect(
+        deriveSpriteState({ planState: "running", activity: "paused", reasonCode: newsCode, liveness: "live" }),
+      ).toBe("waiting");
+    }
+
+    const newsHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("news-fomc"),
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(newsHtml).toContain("badge-info");
+    expect(newsHtml).toContain("Waiting out a news event");
+    expect(newsHtml).not.toContain("Trading paused");
+    assertCopyRules(newsHtml, "PlanStory:news");
+
+    // 3. Max buys reached -> warning badge "Buy limit reached"
+    expect(describePausedActivity("max-buys-today")).toEqual({
+      label: "Buy limit reached",
+      rightNowLabel: "Buy limit reached",
+      kind: "warning",
+      routine: false,
+    });
+    expect(
+      deriveSpriteState({ planState: "running", activity: "paused", reasonCode: "max-buys-today", liveness: "live" }),
+    ).toBe("parked");
+
+    const maxBuysHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("max-buys-today"),
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(maxBuysHtml).toContain("badge-warning");
+    expect(maxBuysHtml).toContain("Buy limit reached");
+    assertCopyRules(maxBuysHtml, "PlanStory:max-buys");
+
+    // 4. Unknown / null paused reason -> fail-safe warning "Paused" / "Trading paused"
+    expect(describePausedActivity("unrecognized-pause")).toEqual({
+      label: "Paused",
+      rightNowLabel: "Trading paused",
+      kind: "warning",
+      routine: false,
+    });
+    expect(describePausedActivity(null)).toEqual({
+      label: "Paused",
+      rightNowLabel: "Trading paused",
+      kind: "warning",
+      routine: false,
+    });
+
+    const unknownHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: pausedPlan("unrecognized-pause"),
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(unknownHtml).toContain("badge-warning");
+    expect(unknownHtml).toContain(">Paused<");
+    expect(unknownHtml).toContain("Trading paused");
+    assertCopyRules(unknownHtml, "PlanStory:unknown-pause");
+
+    // 5. Real parked stop stays "Parked" / "Paused at your loss stop" even if reasonCode were cooldown
+    const parkedHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: { ...pausedPlan("cooldown"), state: "parked" },
+        latestReport: null,
+        nowSeconds: "1796447456",
+        config: hedera,
+      }),
+    );
+    expect(parkedHtml).toContain("Paused at your loss stop");
+    expect(parkedHtml).toContain('data-sprite-state="parked"');
+    assertCopyRules(parkedHtml, "PlanStory:parked");
   });
 });

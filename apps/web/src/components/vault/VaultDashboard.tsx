@@ -13,6 +13,7 @@ import type { HistoryRange, MoneyActionKind, PlanFill } from "@/components/money
 import { DEFAULT_CHART_RANGES, ValueChart } from "@/components/money/ValueChart";
 import { PlanStory } from "@/components/plan/PlanStory";
 import { proofSignerLabel } from "@/components/plan/catalogAdapter";
+import type { ReportPayloadV2 } from "@/components/plan/types";
 import { EmptyState, explorerUrl, Notice, Status } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
@@ -130,6 +131,12 @@ export interface VaultMoneyHeaderProps {
   onRefreshAll?: () => void;
   /** Live on-chain vault hero shown while /summary is loading, unavailable, or errored. */
   fallbackHero?: ReactNode;
+  /** Optional browser-verified latest v2 report payload for header cooldown detail. */
+  latestReport?: ReportPayloadV2 | null;
+  /** Owner wallet address when latestReport came from an authenticated include-mode read. */
+  payloadSessionAddress?: Address | null;
+  /** Current wallet sign-in session for gating authenticated owner payloads. */
+  walletSession?: WalletSessionState;
 }
 
 export interface VaultOverviewContentProps {
@@ -263,6 +270,9 @@ export function VaultMoneyHeader({
   withdrawHref,
   onRefreshAll,
   fallbackHero,
+  latestReport = null,
+  payloadSessionAddress = null,
+  walletSession,
 }: VaultMoneyHeaderProps) {
   const summaryV1 = useMemo(
     () => (summary.data ? toSummaryV1(summary.data) : null),
@@ -295,6 +305,9 @@ export function VaultMoneyHeader({
           withdrawHref={actionsDisabledByOrigin ? undefined : withdrawHref}
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
           originBadge={originBadge}
+          latestReport={latestReport}
+          payloadSessionAddress={payloadSessionAddress}
+          walletSession={walletSession}
         />
 
         {originAlert}
@@ -464,15 +477,32 @@ export function VaultOverviewContent({
   );
   const activePlanGrantIdSet = useMemo(() => new Set(activePlanGrantIds), [activePlanGrantIds]);
 
-  const verifiedSelection = useMemo(
-    () =>
-      selectLatestVerifiedReport(heartbeat.verifiedReports, {
-        grantIds: activePlanGrantIds,
-        preferredGrantId: plan?.latest?.grantId ?? null,
-        proofsPending: heartbeat.proofsPending,
-      }),
-    [heartbeat.verifiedReports, activePlanGrantIds, plan?.latest?.grantId, heartbeat.proofsPending],
-  );
+  const verifiedSelection = useMemo(() => {
+    const fromHeartbeat = selectLatestVerifiedReport(heartbeat.verifiedReports, {
+      grantIds: activePlanGrantIds,
+      preferredGrantId: plan?.latest?.grantId ?? null,
+      proofsPending: heartbeat.proofsPending,
+    });
+    if (fromHeartbeat.report || !verifiedActivityReports || verifiedActivityReports.size === 0) {
+      return { ...fromHeartbeat, sessionAddress: heartbeat.sessionAddress ?? null };
+    }
+    const fromActivity = selectLatestVerifiedReport([...verifiedActivityReports.values()], {
+      grantIds: activePlanGrantIds,
+      preferredGrantId: plan?.latest?.grantId ?? null,
+    });
+    if (fromActivity.report) {
+      return { ...fromActivity, sessionAddress: activity.sessionAddress ?? null };
+    }
+    return { ...fromHeartbeat, sessionAddress: heartbeat.sessionAddress ?? null };
+  }, [
+    heartbeat.verifiedReports,
+    heartbeat.proofsPending,
+    heartbeat.sessionAddress,
+    verifiedActivityReports,
+    activity.sessionAddress,
+    activePlanGrantIds,
+    plan?.latest?.grantId,
+  ]);
 
   const effectiveLiveness = useMemo<PlanLiveness | null>(() => {
     if (!plan) return null;
@@ -733,7 +763,7 @@ export function VaultOverviewContent({
                 : "visible"
             }
             onSignIn={onSignIn}
-            payloadSessionAddress={heartbeat.sessionAddress}
+            payloadSessionAddress={verifiedSelection.sessionAddress}
             walletSession={walletSession}
           />
 
@@ -967,6 +997,37 @@ export function VaultDashboard({
   fallbackHero,
   ...overview
 }: VaultDashboardProps) {
+  const headerLatest = useMemo(() => {
+    const plan = overview.summary.data?.plan ?? null;
+    const grantIds = plan ? plan.grants.map((grant) => grant.grantId) : [];
+    const preferredGrantId = plan?.latest?.grantId ?? null;
+    const fromHeartbeat = selectLatestVerifiedReport(overview.heartbeat.verifiedReports, {
+      grantIds,
+      preferredGrantId,
+      proofsPending: overview.heartbeat.proofsPending,
+    });
+    if (fromHeartbeat.report) {
+      return { report: fromHeartbeat.report, sessionAddress: overview.heartbeat.sessionAddress ?? null };
+    }
+    if (overview.verifiedActivityReports && overview.verifiedActivityReports.size > 0) {
+      const fromActivity = selectLatestVerifiedReport([...overview.verifiedActivityReports.values()], {
+        grantIds,
+        preferredGrantId,
+      });
+      if (fromActivity.report) {
+        return { report: fromActivity.report, sessionAddress: overview.activity.sessionAddress ?? null };
+      }
+    }
+    return { report: null, sessionAddress: null };
+  }, [
+    overview.summary.data?.plan,
+    overview.heartbeat.verifiedReports,
+    overview.heartbeat.proofsPending,
+    overview.heartbeat.sessionAddress,
+    overview.verifiedActivityReports,
+    overview.activity.sessionAddress,
+  ]);
+
   return (
     <div className="stack vault-dashboard">
       <VaultMoneyHeader
@@ -980,6 +1041,9 @@ export function VaultDashboard({
         withdrawHref={withdrawHref}
         onRefreshAll={onRefreshAll}
         fallbackHero={fallbackHero}
+        latestReport={headerLatest.report}
+        payloadSessionAddress={headerLatest.sessionAddress}
+        walletSession={overview.walletSession}
       />
       <VaultOverviewContent {...overview} originStatus={overview.originStatus ?? origin?.status} />
     </div>

@@ -12,6 +12,7 @@ import {
   formatCatalogField,
   formatUtcClock,
   isHostedSettingsUnverified,
+  isRoutinePauseReasonCode,
   proofSignerLabel,
   renderCatalogReason,
   renderHostedSettingsLine,
@@ -50,9 +51,10 @@ export interface HeartbeatProps {
   settingsStatus?: PlanSettingsStatus | null;
   /** Settings verifier code from /summary or /heartbeat when settingsStatus === "invalid". */
   settingsInvalidCode?: string | null;
-  /** Optional plan state, activity, and end reason to map sprite pose faithfully. */
+  /** Optional plan state, activity, latest reason code, and end reason to map sprite pose faithfully. */
   planState?: PlanState;
   activity?: PlanActivity;
+  latestReasonCode?: string | null;
   endReason?: PlanEndReason;
   /** Optional chain config for ProofPill explorer links. */
   config?: ChainConfig;
@@ -123,6 +125,7 @@ export function Heartbeat({
   settingsInvalidCode = null,
   planState,
   activity,
+  latestReasonCode = null,
   endReason,
   config,
   compact = false,
@@ -144,16 +147,25 @@ export function Heartbeat({
   const effectiveFarmhand = unverifiedHosted
     ? null
     : farmhand ?? (kind === "hosted" ? safeReport?.strategy.name ?? null : null);
+  const effectiveReasonCode =
+    latestReasonCode ?? (safeReport && "reasonCode" in safeReport ? safeReport.reasonCode : null);
+  const routinePaused =
+    planState !== "parked" &&
+    safeReport?.state !== "parked" &&
+    (activity === "paused" || safeReport?.state === "paused") &&
+    isRoutinePauseReasonCode(effectiveReasonCode);
   const spriteState = deriveSpriteState({
     planState,
     activity,
     endReason,
     liveness: liveness.status,
     reportState: safeReport?.state,
+    reasonCode: effectiveReasonCode,
     unverifiedHosted,
   });
   const isResting =
     unverifiedHosted ||
+    routinePaused ||
     planState === "parked" ||
     planState === "finished" ||
     safeReport?.state === "parked" ||

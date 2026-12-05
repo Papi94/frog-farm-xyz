@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
+import type { Address } from "viem";
 import { art } from "@/art/manifest";
 import { Icon } from "@/components/icons";
+import type { ReportPayloadV2 } from "@/components/plan/types";
 import { SpotArt } from "@/components/SpotArt";
 import { Notice, Status } from "@/components/ui";
 import { MetricTile, MetricTileGrid } from "@/components/ui/MetricTile";
+import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
 import {
   describeSummaryStatus,
@@ -44,6 +47,12 @@ export interface MoneyTilesProps {
   originBadge?: ReactNode;
   /** Optional initial selected asset tab ("all" or lowercase token address) when the vault holds several assets. */
   initialSelectedToken?: string;
+  /** Optional browser-verified latest v2 report payload for surfacing cooldown next-buy time in the header. */
+  latestReport?: ReportPayloadV2 | null;
+  /** Owner wallet address when latestReport came from an authenticated include-mode read. */
+  payloadSessionAddress?: Address | null;
+  /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
+  walletSession?: WalletSessionState;
 }
 
 /**
@@ -62,13 +71,17 @@ export function MoneyTiles({
   explorerBaseUrl,
   originBadge,
   initialSelectedToken = "all",
+  latestReport = null,
+  payloadSessionAddress = null,
+  walletSession,
 }: MoneyTilesProps) {
   const basketTabsId = useId();
   const [selectedTokenKey, setSelectedTokenKey] = useState<string>(initialSelectedToken.toLowerCase());
   const { money } = summary;
   const referenceTime = nowSeconds ?? summary.asOf.time;
   const heading = vaultName ?? `Vault ${shortAddress(summary.vault)}`;
-  const statusBadge = describeSummaryStatus(summary);
+  const safeLatestReport = sessionMatchesPayload(payloadSessionAddress, walletSession) ? latestReport : null;
+  const statusBadge = describeSummaryStatus(summary, safeLatestReport);
   const chainNoteText = formatChainNote(summary.chainNote);
   const hasComparison = money.marketMoveUsdE6 !== null;
   const ownerUrl = formatExplorerAddressUrl(explorerBaseUrl, summary.owner);
@@ -336,7 +349,8 @@ export function MoneyTiles({
           <div className="read-permit-badges">
             {originBadge}
             {summary.testnet && <Status label="Testnet USD · no real value" kind="warning" />}
-            <Status {...statusBadge} />
+            <Status label={statusBadge.label} kind={statusBadge.kind} />
+            {statusBadge.detail && <span className="small muted">{statusBadge.detail}</span>}
             {money.pricing.partial && <Status label="Partial USD total" kind="warning" />}
           </div>
         </div>
