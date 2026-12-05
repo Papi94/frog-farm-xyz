@@ -127,9 +127,9 @@ func Pinned() Manifest {
 				RPCURLs:      []string{"https://testnet.hashio.io/api"},
 				ReadAPIURL:   "https://indexer-hedera.frogfarm.xyz",
 				BYOIngestURL: "https://ingest-hedera.frogfarm.xyz",
-				// frogfarm.xyz does not resolve yet; the testnet app is served from the Pages preview.
-				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
-				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
+				// frogfarm.xyz is the testnet app; the Pages preview stays pinned as a second origin.
+				AppBaseURL:   "https://frogfarm.xyz",
+				AppBaseURLs:  []string{"https://frogfarm.xyz", "https://ui-game-preview.frogfarm.pages.dev"},
 				NativeSymbol: "HBAR",
 				Factory:      common.HexToAddress("0x6b78579c70ea83507a79FC7c8ca881c7aC19272F"),
 				HouseOperators: []common.Address{
@@ -164,8 +164,8 @@ func Pinned() Manifest {
 				RPCURLs:    []string{"https://sepolia.base.org"},
 				ReadAPIURL: "https://indexer-base.frogfarm.xyz",
 				// No BYO ingest listener runs for Base Sepolia.
-				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
-				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
+				AppBaseURL:   "https://frogfarm.xyz",
+				AppBaseURLs:  []string{"https://frogfarm.xyz", "https://ui-game-preview.frogfarm.pages.dev"},
 				NativeSymbol: "ETH",
 				Factory:      common.HexToAddress("0x725Ac6355fA3D7D0A722f2b32021916a16837B16"),
 				HouseOperators: []common.Address{

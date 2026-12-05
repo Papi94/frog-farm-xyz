@@ -36,7 +36,7 @@ The binary adds no Go module dependencies.
 | `--live` | off | Broadcasts for real and turns practice off. Passing it with `--practice` is an error. `--practice=false` without `--live` is also an error. |
 | `--testnet-only` | on | Refuses non-testnet chains. In this release no mainnet is deployed, so they are refused either way. |
 | `--rpc URL` | first pinned | Must be one of the chain's pinned RPC URLs. |
-| `--app-url URL` | first pinned | The Frog Farm app that pairing and inbox links open. Must be one of the chain's pinned `appBaseUrls`. On Hedera testnet the default is `https://ui-game-preview.frogfarm.pages.dev`, because `frogfarm.xyz` does not resolve yet. |
+| `--app-url URL` | first pinned | The Frog Farm app that pairing and inbox links open. Must be one of the chain's pinned `appBaseUrls`. On both testnets the default is `https://frogfarm.xyz`; the preview deployment `https://ui-game-preview.frogfarm.pages.dev` is also pinned. |
 | `--state-dir DIR` | `$FROGFARM_AGENT_STATE_DIR`, else `~/.frogfarm-agent` | The operator lock, the revert breaker, report sequences, nonces and the latest reporter authorization per grant. Created `0700` on first use by a signing tool. |
 | `--json` | on | Accepted for compatibility. Output is always JSON. |
 
