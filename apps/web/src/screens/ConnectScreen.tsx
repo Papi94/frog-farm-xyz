@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useConnection, useConnect, useConnectors, useSwitchChain, type Connector } from "wagmi";
 import { useFarm, useFarmVaults } from "@/components/FarmContext";
-import { CONNECT_STEPS, selectWalletConnectors, useHasLegacyEthereum } from "@/components/GameModals";
+import { ConnectStepsBar, selectWalletConnectors, useHasLegacyEthereum } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
 import { AddressText, ChainLabel, EmptyState, PageHeading, Status } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
@@ -29,28 +29,7 @@ export function ConnectScreen() {
         title={account ? "Your wallet" : "Connect your wallet"}
         description="Your wallet owns your vault. Your Farmhand only gets the permissions you sign."
       />
-      <ol
-        aria-label="Getting started steps"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "8px 18px",
-          listStyle: "none",
-          margin: "0 0 18px",
-          padding: "10px 14px",
-          borderRadius: "12px",
-          border: "1.5px solid var(--line)",
-          background: "var(--ff-linen)",
-          fontSize: "0.86rem",
-          fontWeight: 700,
-        }}
-      >
-        {CONNECT_STEPS.map((label, index) => (
-          <li key={label} style={{ margin: 0 }}>
-            {index + 1}. {label}
-          </li>
-        ))}
-      </ol>
+      <ConnectStepsBar connected={Boolean(account)} />
       <div className="flow-entry-grid">
         <section className="vault-ledger flow-connect-card ledger-form">
           <header className="vault-ledger-rail"><h2><Icon name="wallet" /> Owner wallet</h2></header>
@@ -118,7 +97,7 @@ export function ConnectScreen() {
                 ))}
               </div>
             </fieldset>
-            <p className="small muted">Base and Hedera share the vault&apos;s permission logic; deployments and tokens are configured per chain.</p>
+            <p className="small muted">Each network has its own vaults and tokens.</p>
           </div>
         </section>
         <div className="flow-entry-empty">

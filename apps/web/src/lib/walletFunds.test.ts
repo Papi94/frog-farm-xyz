@@ -11,6 +11,7 @@ import { connect, disconnect, getConnection, switchChain } from "wagmi/actions";
 import { mock } from "wagmi/connectors";
 import { WalletDialogTestFundsSection } from "@/components/AppShell";
 import { DripCardView, FaucetCardView } from "@/components/FaucetCard";
+import { ConnectStepsBar } from "@/components/GameModals";
 import { TestFundsModalView } from "@/components/TestFundsModal";
 import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
 import { dialogTabTarget } from "@/lib/dialogFocus";
@@ -557,5 +558,30 @@ describe("mocked wagmi connector flow, menu reopen, zero-gas safety, and modal f
     expect(uiSource).toContain("dialogTabTarget");
     expect(uiSource).toContain("e.target === e.currentTarget && onClose()");
     expect(uiSource).toContain('aria-label="Close dialog"');
+  });
+
+  it("renders ConnectStepsBar progress with aria-current='step', check mark on step 1 when connected, flush ledger rail CSS, and plain connect footnote", () => {
+    const disconnectedHtml = renderToStaticMarkup(createElement(ConnectStepsBar, { connected: false }));
+    expect(disconnectedHtml).toContain('aria-label="Getting started steps"');
+    expect(disconnectedHtml).toContain('class="ff-connect-step is-current" aria-current="step"');
+    expect(disconnectedHtml).toMatch(/aria-current="step">.*?Connect wallet<\/span><\/li>/);
+    expect(disconnectedHtml).not.toContain("is-done");
+    expect(disconnectedHtml).not.toContain("style=");
+
+    const connectedHtml = renderToStaticMarkup(createElement(ConnectStepsBar, { connected: true }));
+    expect(connectedHtml).toMatch(/class="ff-connect-step is-done">.*?<svg[^>]*>.*?Connect wallet<\/span><\/li>/);
+    expect(connectedHtml).toMatch(/class="ff-connect-step is-current" aria-current="step">.*?Create vault<\/span><\/li>/);
+    expect(connectedHtml).not.toContain("style=");
+
+    const flowsCss = readFileSync(path.join(REPO_ROOT, "apps/web/src/styles/flows.css"), "utf8");
+    expect(flowsCss).toContain(".flow-connect-card{padding:0!important}");
+    expect(flowsCss).toContain(".flow-connect-card .ledger-form-body{padding:20px}");
+    expect(flowsCss).toContain(".flow-connect-card .ledger-form-body{padding:16px 20px}");
+    expect(flowsCss).not.toContain(".flow-connect-card{padding:32px!important}");
+    expect(flowsCss).not.toContain(".flow-connect-card{padding:22px!important}");
+
+    const connectSrc = readFileSync(path.join(REPO_ROOT, "apps/web/src/screens/ConnectScreen.tsx"), "utf8");
+    expect(connectSrc).not.toContain("permission logic;");
+    expect(connectSrc).not.toContain("style={{");
   });
 });
