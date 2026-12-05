@@ -374,7 +374,7 @@ export const baseSepoliaConfig: ChainConfig = {
   name: "Base Sepolia",
   shortName: "base-sepolia",
   rpcUrl: urlOr("NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL", rawEnv.baseSepoliaRpcUrl, "https://base-sepolia-rpc.publicnode.com"),
-  indexerUrl: optionalIndexerUrl(baseSepolia.id),
+  indexerUrl: optionalIndexerUrl(baseSepolia.id) ?? "https://indexer-base.frogfarm.xyz/",
   testnet: true,
   factory: baseSepoliaFactory ?? getAddress(baseSepoliaDeployment.factory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK", rawEnv.baseSepoliaFactoryDeployBlock) ??

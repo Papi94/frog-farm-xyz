@@ -30,3 +30,13 @@ it("uses explicit endpoints per chain and leaves other chains disconnected", asy
   expect(getChainConfig(295)?.indexerUrl).toBeUndefined();
   expect(getChainConfig(8453)?.indexerUrl).toBeUndefined();
 });
+
+it("falls back to the public testnet indexers when no endpoint is set", async () => {
+  vi.resetModules();
+  for (const id of ["296", "84532", "295", "8453"]) vi.stubEnv(`NEXT_PUBLIC_INDEXER_URL_${id}`, undefined);
+  const { getChainConfig } = await import("./chains");
+  expect(getChainConfig(296)?.indexerUrl).toBe("https://indexer-hedera.frogfarm.xyz/");
+  expect(getChainConfig(84532)?.indexerUrl).toBe("https://indexer-base.frogfarm.xyz/");
+  expect(getChainConfig(295)?.indexerUrl).toBeUndefined();
+  expect(getChainConfig(8453)?.indexerUrl).toBeUndefined();
+});
