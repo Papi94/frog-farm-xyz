@@ -7,8 +7,9 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/mcp"
 )
 
-// Tool names. ToolNames is the complete, fixed list (PLAN D1a): five key-free read tools, two proposal tools that
-// build owner-reviewed links, and four tools that sign with the agent's own keys. There is no owner-key tool, no raw
+// Tool names. ToolNames is the complete, fixed list (PLAN D1a, plus propose_adapter for agent-built adapters): five
+// key-free read tools, three proposal tools that build owner-reviewed links, and four tools that sign with the
+// agent's own keys. There is no owner-key tool, no raw
 // signing or calldata tool, and no key-management tool, and none may be added.
 const (
 	ToolVaultStatus       = "vault_status"
@@ -17,6 +18,7 @@ const (
 	ToolSimulateTrade     = "simulate_trade"
 	ToolActivity          = "activity"
 	ToolProposePermission = "propose_permission"
+	ToolProposeAdapter    = "propose_adapter"
 	ToolProposeSettings   = "propose_settings"
 	ToolExecuteTrade      = "execute_trade"
 	ToolSignReport        = "sign_report"
@@ -27,7 +29,7 @@ const (
 // ToolNames lists every tool in tools/list order.
 var ToolNames = []string{
 	ToolVaultStatus, ToolGrantLimits, ToolQuoteWithinGrant, ToolSimulateTrade, ToolActivity,
-	ToolProposePermission, ToolProposeSettings,
+	ToolProposePermission, ToolProposeAdapter, ToolProposeSettings,
 	ToolExecuteTrade, ToolSignReport, ToolSubmitReport, ToolAuthorizeReporter,
 }
 
@@ -133,6 +135,20 @@ var toolDefs = []toolDef{
 			`, "maxExecutionsPerWindow": {"type": "integer", "minimum": 1, "maximum": 12}` +
 			`, "windowSeconds": {"type": "integer", "minimum": 3600, "maximum": 86400}, ` + reasonProp + `}}`,
 		run: (*Agent).proposePermission,
+	},
+	{
+		name:        ToolProposeAdapter,
+		title:       "Propose adapter",
+		description: "Ask the owner to enable an adapter the agent built and deployed (an adapter.enable request). The binary reads the adapter's runtime code from the chain and computes its codehash itself, and refuses an address with no code, the vault, a pinned token, the agent's own addresses, or an adapter the vault already has enabled. Pairs use pinned tokens only. Signs with the local operator key and returns an /inbox/ link; in live mode it also sends the request to the Frog Farm inbox, in practice mode it sends nothing. The owner's browser re-runs every adapter check before it offers setAdapter(adapter, true); a grant that uses the adapter is a separate propose_permission." + dataNote,
+		schema: `{"type": "object", "additionalProperties": false, "required": ["adapter", "sourceUrl", "routeEncoding", "pairs", "purpose"], "properties": {` + vaultProp +
+			`, "adapter": ` + addressProp +
+			`, "sourceUrl": {"type": "string", "maxLength": 512, "pattern": "^https://", "description": "The verified source: Sourcify preferred, or a block explorer's verified-contract page."}` +
+			`, "routeEncoding": {"type": "string", "enum": ["uniswap-v3-path", "custom"]}` +
+			`, "routeVectors": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "maxLength": 1026, "pattern": "^0x([0-9a-fA-F]{2})+$"}, "description": "Example route bytes for swap, one per pair or more. Required for custom."}` +
+			`, "pairs": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "additionalProperties": false, "required": ["tokenIn", "tokenOut"], "properties": {"tokenIn": ` + addressProp + `, "tokenOut": ` + addressProp + `}}}` +
+			`, "purpose": {"type": "string", "minLength": 1, "maxLength": 140, "description": "One plain-text line the owner reads: what the adapter does."}}}`,
+		key: keyOperator,
+		run: (*Agent).proposeAdapter,
 	},
 	{
 		name:        ToolProposeSettings,

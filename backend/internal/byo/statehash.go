@@ -51,6 +51,7 @@ type AdapterState struct {
 //	permit.grant:  grants none,                 tokens [tokenIn, tokenOut], adapters [adapter]
 //	permit.change: grants replaceGrantIds,      tokens [tokenIn, tokenOut], adapters [adapter]
 //	permit.revoke: grants grantIds,             tokens none,                adapters none
+//	adapter.enable: grants none,                tokens none,                adapters [adapter]
 func StateInputs(p Payload) (grantIDs []*big.Int, tokens []common.Address, adapters []common.Address) {
 	switch p.Kind {
 	case KindPermitChange:
@@ -61,6 +62,9 @@ func StateInputs(p Payload) (grantIDs []*big.Int, tokens []common.Address, adapt
 	if p.Grant != nil && (p.Kind == KindPermitGrant || p.Kind == KindPermitChange) {
 		tokens = []common.Address{p.Grant.TokenIn, p.Grant.TokenOut}
 		adapters = []common.Address{p.Grant.Adapter}
+	}
+	if p.Kind == KindAdapterEnable && p.Adapter != nil {
+		adapters = []common.Address{p.Adapter.Adapter}
 	}
 	return grantIDs, tokens, adapters
 }

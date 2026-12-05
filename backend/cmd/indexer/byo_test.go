@@ -23,7 +23,7 @@ func TestStartBYO(t *testing.T) {
 
 	var cfg config.Config
 	cfg.ChainID = 31337
-	stop, err := startBYO(cfg, st, indexertest.NewFakeGrants(), nil, logger, errc)
+	stop, err := startBYO(cfg, st, indexertest.NewFakeGrants(), nil, nil, logger, errc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,13 +34,13 @@ func TestStartBYO(t *testing.T) {
 		Listen: "127.0.0.1:0", SignerPerMinute: 12, SignerBurst: 6, MaxSigners: 360, GlobalPerMinute: 300, GlobalBurst: 60,
 		HouseOperators: []common.Address{common.HexToAddress("0x8959000000000000000000000000000000d05b00")},
 	}
-	stop, err = startBYO(cfg, st, indexertest.NewFakeGrants(), nil, logger, errc)
+	stop, err = startBYO(cfg, st, indexertest.NewFakeGrants(), nil, nil, logger, errc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stop()
 	cfg.BYOIngest.HouseOperators = nil
-	if _, err := startBYO(cfg, st, indexertest.NewFakeGrants(), nil, logger, errc); err == nil {
+	if _, err := startBYO(cfg, st, indexertest.NewFakeGrants(), nil, nil, logger, errc); err == nil {
 		t.Fatal("started without house operators")
 	}
 }

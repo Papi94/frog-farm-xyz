@@ -1,9 +1,11 @@
 package indexertest
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"encoding/json"
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -145,4 +147,74 @@ func SignProposalWith(t testing.TB, chainID uint64, spec ProposalSpec, proposerK
 		t.Fatal(err)
 	}
 	return req
+}
+
+// AdapterRuntime is stand-in adapter runtime code (PUSH1 0 PUSH1 0 REVERT), the code of schemas/byo/adapter-vectors.json.
+var AdapterRuntime = []byte{0x60, 0x00, 0x60, 0x00, 0xfd}
+
+// AdapterSpec is an adapter.enable payload: the adapter with code, one pair, and a short purpose.
+func AdapterSpec(chainID uint64, v, adapter common.Address, code []byte) byo.AdapterEnable {
+	return byo.AdapterEnable{
+		ChainID: chainID, Vault: v, Adapter: adapter, Codehash: crypto.Keccak256Hash(code),
+		SourceURL:     "https://repo.sourcify.dev/contracts/full_match/" + new(big.Int).SetUint64(chainID).String() + "/" + adapter.Hex() + "/",
+		RouteEncoding: byo.RouteEncodingUniswapV3Path,
+		Pairs: []byo.AdapterPair{{
+			TokenIn:  common.HexToAddress("0x600d000000000000000000000000000000000001"),
+			TokenOut: common.HexToAddress("0x9a65000000000000000000000000000000000002"),
+		}},
+		Purpose: "Swap tUSDC for tWBTC through my adapter.",
+	}
+}
+
+// AdapterPayload is an adapter.enable payload's canonical bytes.
+func AdapterPayload(t testing.TB, a byo.AdapterEnable) []byte {
+	t.Helper()
+	b, err := byo.MarshalAdapterEnable(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// FakeCode is an in-memory CodeReader that counts its calls.
+type FakeCode struct {
+	mu    sync.Mutex
+	code  map[common.Address][]byte
+	err   error
+	calls int
+}
+
+// NewFakeCode returns an empty FakeCode: every account has no code.
+func NewFakeCode() *FakeCode { return &FakeCode{code: map[common.Address][]byte{}} }
+
+// Set sets an account's code.
+func (f *FakeCode) Set(a common.Address, code []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.code[a] = code
+}
+
+// SetErr makes every read fail with err, or succeed again with nil.
+func (f *FakeCode) SetErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+// Calls returns how many reads were made.
+func (f *FakeCode) Calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// CodeAt returns the account's code at any block.
+func (f *FakeCode) CodeAt(_ context.Context, a common.Address, _ *big.Int) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.code[a], nil
 }

@@ -17,7 +17,8 @@ package store
 //   - permit.revoke: every grant in grantIds has a GrantRevoked;
 //   - permit.grant: a GrantCreated for the proposal's operator that "Tighten and sign" can build from the proposed
 //     grant (byo.Tightens, pinned by schemas/byo/tighten-vectors.json with the browser);
-//   - permit.change: both of the above, for replaceGrantIds and grant, where the new grant is not a replaced one.
+//   - permit.change: both of the above, for replaceGrantIds and grant, where the new grant is not a replaced one;
+//   - adapter.enable: an AdapterSet(adapter, true) on the vault.
 //
 // A new grant executes at most one proposal: permit.change proposals are matched first, then permit.grant, each
 // newest first, and the first match claims the grant. So when an old proposal and the one that superseded it both
@@ -102,6 +103,7 @@ type ProposalView struct {
 	GrantIDs     []string            `json:"grantIds"`
 	SupersededBy *common.Hash        `json:"supersededBy"`
 	Executed     *ProposalExecution  `json:"executed"`
+	AdapterWatch *AdapterWatch       `json:"adapterWatch"`
 	Request      byo.ProposalRequest `json:"request"`
 }
 
@@ -121,6 +123,8 @@ type proposalState struct {
 	id           common.Hash
 	executed     *ProposalExecution
 	supersededBy *common.Hash
+	// adapterChanged latches a read of an adapter.enable proposal's adapter that differed from its codehash.
+	adapterChanged bool
 }
 
 func (ps *proposalState) open(now uint64) bool {
@@ -233,7 +237,7 @@ func (st *state) matchProposals(vault common.Address) {
 	}
 	// permit.change first: a multicall(revoke, grant) is a change, so its new grant must not go to a pending
 	// permit.grant with the same parameters.
-	for _, kind := range []string{byo.KindPermitChange, byo.KindPermitGrant, byo.KindPermitRevoke} {
+	for _, kind := range []string{byo.KindPermitChange, byo.KindPermitGrant, byo.KindPermitRevoke, byo.KindAdapterEnable} {
 		list := ix.byVault[vault]
 		for i := len(list) - 1; i >= 0; i-- {
 			if ps := list[i]; ps.payload.Kind == kind && ps.executed == nil {
@@ -245,6 +249,9 @@ func (st *state) matchProposals(vault common.Address) {
 
 // matchOne returns the execution that satisfies ps, or nil, and claims the new grant it uses.
 func matchOne(v *vaultState, ps *proposalState, claimed map[string]bool) *ProposalExecution {
+	if ps.payload.Kind == byo.KindAdapterEnable {
+		return v.firstEnable(ps)
+	}
 	var revokes *ProposalExecution
 	if ids := ps.touchedGrants(); len(ids) > 0 {
 		if revokes = revokedAll(v, ps, ids); revokes == nil {
@@ -468,7 +475,9 @@ func (s *Store) Proposals(vault common.Address, pendingOnly bool, now uint64, cu
 			page.NextCursor = &next
 			break
 		}
-		page.Items = append(page.Items, ps.view(now))
+		item := ps.view(now)
+		item.AdapterWatch = s.st.adapterWatch(ps)
+		page.Items = append(page.Items, item)
 	}
 	return page, true, nil
 }

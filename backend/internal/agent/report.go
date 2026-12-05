@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -354,6 +355,13 @@ func (a *Agent) sign(ctx context.Context, in reportArgs, requireSubmitted bool) 
 	if terr := checkReportPayload(in.Kind, payload); terr != nil {
 		return nil, terr
 	}
+	// issuedAt is at least this clock reading, taken after the payload was built: a checkedAt the binary filled in
+	// (fromQuote, fromExecute) can never be later. An agent-supplied checkedAt that is later is refused, never
+	// rewritten; verifiers reject checkedAt > issuedAt as clock-skew.
+	now = uint64(a.o.Now().Unix())
+	if checkedAfter(payload, now) {
+		return nil, &ToolError{Code: CodeCheckedAtAfterIssuedAt, Field: "/payload/checkedAt"}
+	}
 	notAfter := uint64(math.MaxUint64)
 	if _, va := a.loadAuthorization(id); va != nil && va.Authorization.Reporter == rep && va.Authorization.Operator == g.Operator {
 		notAfter = va.Authorization.ExpiresAt
@@ -386,6 +394,23 @@ func (a *Agent) sign(ctx context.Context, in reportArgs, requireSubmitted bool) 
 		GrantID: id.String(), Kind: in.Kind, Sequence: req.Report.Sequence, IssuedAt: req.Report.IssuedAt,
 		PayloadHash: req.Report.PayloadHash, SignedRequest: &req,
 	}, nil
+}
+
+// CodeCheckedAtAfterIssuedAt refuses a report whose payload checkedAt is later than the time it would be signed at.
+// Re-run the check and sign again.
+const CodeCheckedAtAfterIssuedAt = "checked-at-after-issued-at"
+
+// checkedAfter reports whether payload has a checkedAt later than now. A missing or unparsable checkedAt is left to
+// the payload schema.
+func checkedAfter(payload []byte, now uint64) bool {
+	var p struct {
+		CheckedAt *string `json:"checkedAt"`
+	}
+	if json.Unmarshal(payload, &p) != nil || p.CheckedAt == nil {
+		return false
+	}
+	t, err := strconv.ParseUint(*p.CheckedAt, 10, 64)
+	return err == nil && t > now
 }
 
 // Submission is the submit_report and authorize_reporter outcome.
@@ -618,6 +643,11 @@ const ingestTimeout = 15 * time.Second
 // postIngest sends one request to the pinned BYO ingest and decodes its answer strictly. It never follows a
 // redirect, never retries (the agent decides), and returns only codes: nothing the server sends passes through.
 func (a *Agent) postIngest(ctx context.Context, path string, body []byte) (Submission, *ToolError) {
+	return a.postIngestCodes(ctx, path, body, report.IsCode)
+}
+
+// postIngestCodes is postIngest for a route whose answer codes isCode accepts.
+func (a *Agent) postIngestCodes(ctx context.Context, path string, body []byte, isCode func(string) bool) (Submission, *ToolError) {
 	base := a.o.Chain.BYOIngestURL
 	if base == "" || config.CheckIngestURL(base) != nil {
 		return Submission{}, fail(CodeIngestNotConfigured)
@@ -667,7 +697,7 @@ func (a *Agent) postIngest(ctx context.Context, path string, body []byte) (Submi
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	valid := dec.Decode(&ans) == nil && ans.SchemaVersion == report.SchemaVersion && report.IsCode(ans.Code) &&
+	valid := dec.Decode(&ans) == nil && ans.SchemaVersion == report.SchemaVersion && isCode(ans.Code) &&
 		(ans.Status == SubmitAccepted || ans.Status == SubmitRejected || ans.Status == SubmitRetry) &&
 		(ans.RetryAfterSeconds == nil || (*ans.RetryAfterSeconds >= 0 && *ans.RetryAfterSeconds <= 3600))
 	if !valid {

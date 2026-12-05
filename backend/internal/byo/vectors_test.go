@@ -112,9 +112,11 @@ type fingerprintDoc struct {
 	Display        string   `json:"display"`
 }
 
-func loadVectors(t *testing.T) vectorsDoc {
+func loadVectors(t *testing.T) vectorsDoc { return loadVectorFile(t, "vectors.json") }
+
+func loadVectorFile(t *testing.T, name string) vectorsDoc {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(schemasDir, "byo", "vectors.json"))
+	b, err := os.ReadFile(filepath.Join(schemasDir, "byo", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +193,34 @@ func checkFingerprint(t *testing.T, f *fingerprintDoc) {
 
 // TestVectors runs every case in schemas/byo/vectors.json through this package: hashes, verification, the expected
 // rejection code, fingerprints, stateHash, links, and byte-equal re-signing of every positive bundle.
-func TestVectors(t *testing.T) {
-	doc := loadVectors(t)
+func TestVectors(t *testing.T) { runVectors(t, loadVectors(t)) }
+
+// TestAdapterVectors runs schemas/byo/adapter-vectors.json the same way. Its adapter-* cases are rejected requests.
+// Each positive payload is also byte-equal to MarshalAdapterEnable of its parsed form.
+func TestAdapterVectors(t *testing.T) {
+	doc := loadVectorFile(t, "adapter-vectors.json")
+	runVectors(t, doc)
+	positives := 0
+	for _, c := range doc.Cases {
+		if !strings.HasPrefix(c.Name, "proposal-") {
+			continue
+		}
+		positives++
+		v, err := VerifyProposalRequest([]byte(c.Vector.BundleJSON), doc.ChainID)
+		if err != nil || v.Parsed.Adapter == nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		b, err := MarshalAdapterEnable(*v.Parsed.Adapter)
+		if err != nil || string(b) != c.Vector.Payload {
+			t.Errorf("%s: MarshalAdapterEnable gives %s (%v), want %s", c.Name, b, err, c.Vector.Payload)
+		}
+	}
+	if positives != 1 {
+		t.Fatalf("%d positive adapter cases, want 1", positives)
+	}
+}
+
+func runVectors(t *testing.T, doc vectorsDoc) {
 	vault := common.HexToAddress(doc.Vault)
 	if got := crypto.Keccak256Hash([]byte(DomainType)).Hex(); got != doc.TypeHashes["EIP712Domain"] {
 		t.Errorf("EIP712Domain type hash %s, want %s", got, doc.TypeHashes["EIP712Domain"])
@@ -233,7 +261,7 @@ func TestVectors(t *testing.T) {
 				v.State.check(t)
 			case strings.HasPrefix(c.Name, "pairing-"):
 				checkPairing(t, doc, v, keys)
-			case strings.HasPrefix(c.Name, "proposal-"):
+			case strings.HasPrefix(c.Name, "proposal-"), strings.HasPrefix(c.Name, "adapter-"):
 				checkProposal(t, doc, v, keys)
 			default:
 				t.Fatalf("no check for case %s", c.Name)
@@ -321,6 +349,19 @@ func checkProposal(t *testing.T, doc vectorsDoc, v *vectorDoc, keys map[common.A
 		if CodeOf(err) != v.ExpectedError {
 			t.Fatalf("got error %v, want code %s", err, v.ExpectedError)
 		}
+		// The ingest's order (signatures, then the payload) refuses it too, with the same code when the signature
+		// is valid.
+		req, derr := DecodeProposalRequest([]byte(v.BundleJSON))
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		vs, serr := req.VerifySignatures(doc.ChainID)
+		if serr == nil {
+			serr = vs.CheckPayload()
+		}
+		if serr == nil {
+			t.Fatalf("VerifySignatures and CheckPayload accepted a request Verify rejects with %s", v.ExpectedError)
+		}
 		return
 	}
 	if err != nil {
@@ -392,7 +433,7 @@ func mustUint(t *testing.T, s string) uint64 {
 // TestEmbeddedSchemasMatchSpec keeps the embedded copies equal to the files under schemas/.
 func TestEmbeddedSchemasMatchSpec(t *testing.T) {
 	for _, name := range []string{"proposal.permit.grant.v1.schema.json", "proposal.permit.change.v1.schema.json",
-		"proposal.permit.revoke.v1.schema.json"} {
+		"proposal.permit.revoke.v1.schema.json", "proposal.adapter.enable.v1.schema.json"} {
 		embedded, err := schemaFS.ReadFile("schemas/" + name)
 		if err != nil {
 			t.Fatal(err)

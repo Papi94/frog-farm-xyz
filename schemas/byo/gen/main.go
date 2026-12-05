@@ -1,5 +1,6 @@
 // Command gen writes schemas/byo/vectors.json, the shared test vectors for bring-your-own agent pairing bundles,
-// proposal requests, the 4-word fingerprint, and the proposal stateHash.
+// proposal requests, the 4-word fingerprint, and the proposal stateHash, and schemas/byo/adapter-vectors.json, the
+// same kind of vectors for adapter.enable proposals (agent-built adapters).
 //
 // It deliberately does not use backend/internal/byo. EIP-712 hashing goes through go-ethereum's signer/core/apitypes
 // with the types read from eip712-byo.json, the stateHash preimage through go-ethereum's accounts/abi, and the
@@ -8,8 +9,8 @@
 //
 // Run it from backend/, whose go.mod provides go-ethereum:
 //
-//	go run ../schemas/byo/gen/main.go          # rewrite ../schemas/byo/vectors.json
-//	go run ../schemas/byo/gen/main.go -check   # fail if the file is out of date
+//	go run ../schemas/byo/gen/main.go          # rewrite ../schemas/byo/vectors.json and adapter-vectors.json
+//	go run ../schemas/byo/gen/main.go -check   # fail if either file is out of date
 //
 // The signing keys are anvil's public development accounts 1 (operator), 2 (reporter) and 3 (stranger), derived from
 // anvil's published test mnemonic. They protect nothing and must never hold funds on a live network.
@@ -327,6 +328,17 @@ func run(dir string, check bool) error {
 	if err != nil {
 		return err
 	}
+	if err := write(dir+"/byo/vectors.json", v, check); err != nil {
+		return err
+	}
+	av, err := g.adapterVectors()
+	if err != nil {
+		return err
+	}
+	return write(dir+"/byo/adapter-vectors.json", av, check)
+}
+
+func write(out string, v any, check bool) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -334,7 +346,6 @@ func run(dir string, check bool) error {
 	if err := enc.Encode(v); err != nil {
 		return err
 	}
-	out := dir + "/byo/vectors.json"
 	if check {
 		cur, err := os.ReadFile(out)
 		if err != nil {
@@ -943,5 +954,133 @@ func (g *gen) vectors() (*vectorsFile, error) {
 	add("state-hash-permit-grant", "stateHash of a permit.grant: no grants, tUSDC and tWBTC configs, the adapter flag.",
 		&vector{State: grantState})
 	add("state-hash-permit-revoke", "stateHash of a permit.revoke: the revoked grant's struct only.", &vector{State: revokeState})
+	return f, nil
+}
+
+// Agent-built adapters. The adapter address is a low-entropy placeholder like the others; the codehash is keccak256
+// of a fixed stand-in runtime code, so cast can recompute it.
+const (
+	customAdapterHex = "0xada0000000000000000000000000000000000001"
+	adapterSourceURL = "https://repo.sourcify.dev/contracts/full_match/296/0xada0000000000000000000000000000000000001/"
+	adapterPurpose   = "Swap tUSDC for tWBTC through my limit-order adapter at the oracle price."
+)
+
+// adapterRuntime stands in for the adapter's runtime code: PUSH1 0 PUSH1 0 REVERT.
+var adapterRuntime = []byte{0x60, 0x00, 0x60, 0x00, 0xfd}
+
+// adapterPayload returns adapter.enable payload bytes in schema member order. Each argument replaces its field.
+func adapterPayload(chain uint64, vault, adapter, purpose string) string {
+	codehash := hexutil.Encode(crypto.Keccak256(adapterRuntime))
+	route := tUSDCHex + "0001f4" + tWBTCHex[2:]
+	return `{"schemaVersion":"1","kind":"adapter.enable","chainId":` + u(chain) + `,"vault":"` + vault + `","adapter":"` +
+		adapter + `","codehash":"` + codehash + `","sourceUrl":"` + adapterSourceURL +
+		`","routeEncoding":"uniswap-v3-path","routeVectors":["` + route + `"],"pairs":[{"tokenIn":"` + tUSDCHex +
+		`","tokenOut":"` + tWBTCHex + `"}],"purpose":"` + purpose + `"}`
+}
+
+// adapterVectors returns the adapter.enable vectors. The stateHash of adapter.enable covers only the adapter's
+// isAdapterEnabled word: no grants, no tokens.
+func (g *gen) adapterVectors() (*vectorsFile, error) {
+	base, err := g.vectors()
+	if err != nil {
+		return nil, err
+	}
+	f := &vectorsFile{
+		SchemaVersion: "1",
+		Status:        "filled",
+		Description: "Vectors for adapter.enable proposal requests (proposal.adapter.enable.v1), in the format of vectors.json. " +
+			"The payload's chainId and vault must equal the request's, the adapter must not be the vault or a pair token, and " +
+			"the purpose is at most 140 characters of plain text; each failure is payload-invalid. The codehash is keccak256 " +
+			"of runtime code 0x60006000fd. Only the operator may sign adapter.enable (reporter-not-authorized otherwise). stateHash " +
+			"covers only isAdapterEnabled(adapter). Keys are anvil's public development " +
+			"accounts.",
+		Generator:        base.Generator,
+		ChainID:          chainID,
+		Vault:            vaultHex,
+		AppBaseURL:       appBaseURL,
+		Accounts:         base.Accounts,
+		TypeHashes:       base.TypeHashes,
+		DomainSeparators: base.DomainSeparators,
+	}
+	add := func(name, desc string, v *vector) {
+		f.Cases = append(f.Cases, testCase{Name: name, Description: desc, Vector: v})
+	}
+	state, err := stateHash(nil, nil, []adapterState{{Adapter: customAdapterHex, Enabled: false}})
+	if err != nil {
+		return nil, err
+	}
+	auth, authDigest, err := g.authorization()
+	if err != nil {
+		return nil, err
+	}
+	good := adapterPayload(chainID, vaultHex, customAdapterHex, adapterPurpose)
+	v, _, err := g.proposal(proposalSpec{signer: g.operator, nonce: 1, kind: "adapter.enable", payload: good,
+		expiresIn: day, state: state})
+	if err != nil {
+		return nil, err
+	}
+	add("proposal-adapter-enable", "An adapter.enable proposal signed by the operator: one tUSDC to tWBTC pair, a uniswap-v3-path "+
+		"route vector, and a Sourcify link. The adapter is not enabled at basedOnBlock.", v)
+
+	_, byReporter, err := g.proposal(proposalSpec{signer: g.reporter, nonce: 2, kind: "adapter.enable", payload: good,
+		expiresIn: day, state: state, auth: auth})
+	if err != nil {
+		return nil, err
+	}
+	rj, err := compactJSON(byReporter)
+	if err != nil {
+		return nil, err
+	}
+	add("adapter-by-reporter", "Rejected: the reporter, validly signed and carrying the operator's ReporterAuthorization for grant 7, "+
+		"asks for adapter.enable. A reporter speaks only for its own grant; only the operator may sign this vault-level request.",
+		&vector{Bundle: byReporter, BundleJSON: rj, ExpectedError: "reporter-not-authorized", AuthorizationDigest: authDigest})
+
+	negative := func(name, desc, payload, expected string, nonce uint64) error {
+		_, req, err := g.proposal(proposalSpec{signer: g.operator, nonce: nonce, kind: "adapter.enable", payload: payload,
+			expiresIn: day, state: state})
+		if err != nil {
+			return err
+		}
+		rj, err := compactJSON(req)
+		if err != nil {
+			return err
+		}
+		add(name, desc, &vector{Bundle: req, BundleJSON: rj, ExpectedError: expected})
+		return nil
+	}
+	for _, c := range []struct{ name, desc, payload string }{
+		{"adapter-wrong-vault", "Rejected: the payload names another vault than the signed request.",
+			adapterPayload(chainID, "0xb100000000000000000000000000000000000006", customAdapterHex, adapterPurpose)},
+		{"adapter-wrong-chain", "Rejected: the payload's chainId is 84532 in a chain 296 request.",
+			adapterPayload(otherChainID, vaultHex, customAdapterHex, adapterPurpose)},
+		{"adapter-is-vault", "Rejected: the adapter is the vault itself.",
+			adapterPayload(chainID, vaultHex, vaultHex, adapterPurpose)},
+		{"adapter-is-pair-token", "Rejected: the adapter is tUSDC, one of the pair's tokens.",
+			adapterPayload(chainID, vaultHex, tUSDCHex, adapterPurpose)},
+		{"adapter-purpose-too-long", "Rejected: the purpose is 141 characters.",
+			adapterPayload(chainID, vaultHex, customAdapterHex, strings.Repeat("a", 141))},
+		{"adapter-purpose-markup", "Rejected: the purpose contains angle brackets.",
+			adapterPayload(chainID, vaultHex, customAdapterHex, "<b>Trusted</b> adapter")},
+	} {
+		if err := negative(c.name, c.desc, c.payload, "payload-invalid", 3); err != nil {
+			return nil, err
+		}
+	}
+	_, req, err := g.proposal(proposalSpec{signer: g.operator, nonce: 4, kind: "adapter.enable", payload: good,
+		expiresIn: day, state: state})
+	if err != nil {
+		return nil, err
+	}
+	other := hexutil.Encode(crypto.Keccak256([]byte{0x60, 0x01, 0x60, 0x00, 0xfd}))
+	req.PayloadBase64 = base64.StdEncoding.EncodeToString([]byte(strings.Replace(good,
+		hexutil.Encode(crypto.Keccak256(adapterRuntime)), other, 1)))
+	if rj, err = compactJSON(req); err != nil {
+		return nil, err
+	}
+	add("adapter-codehash-swapped", "Rejected: the codehash was replaced after signing.",
+		&vector{Bundle: req, BundleJSON: rj, ExpectedError: "payload-hash-mismatch"})
+
+	add("state-hash-adapter-enable", "stateHash of an adapter.enable: no grants, no tokens, the adapter's isAdapterEnabled "+
+		"(false) at basedOnBlock.", &vector{State: state})
 	return f, nil
 }

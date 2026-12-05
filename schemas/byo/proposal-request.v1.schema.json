@@ -60,7 +60,8 @@
           "enum": [
             "permit.grant",
             "permit.change",
-            "permit.revoke"
+            "permit.revoke",
+            "adapter.enable"
           ]
         },
         "payloadHash": {

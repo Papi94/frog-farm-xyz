@@ -197,6 +197,8 @@ type vaultState struct {
 	ownerCalls []OwnerCall
 	settings   vaultSettings
 	money      vaultMoney
+	// adapters are the vault's adapter flags from AdapterSet (adapters.go).
+	adapters vaultAdapters
 }
 
 type stream struct {
@@ -245,6 +247,10 @@ type state struct {
 	gas gasState
 	// usage counts accepted agent bytes per vault and operator over the last day (usage.go).
 	usage usageIndex
+	// adapterReads holds the latest read of each watched adapter's code, in memory only (adapters.go).
+	adapterReads map[common.Address]adapterRead
+	// adapterGen counts each adapter's enable and disable transitions over all vaults (AdapterGeneration).
+	adapterGen map[common.Address]uint64
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -358,9 +364,22 @@ func (st *state) addVault(l RawLog) error {
 func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 	switch name {
 	case evAdapterSet:
-		// Followed only to find settings-only updates; adapter state is read from the chain where needed.
+		// Marks settings-only updates, and keeps the vault's adapter flags for the codehash watch (adapters.go). A log
+		// whose adapter or flag does not decode still marks the update, as before the watch; it is not tracked.
 		if len(l.Topics) != 2 {
 			return errLayout
+		}
+		adapter, aerr := topicAddress(l.Topics[1])
+		vals, verr := unpack(name, l, 2)
+		if aerr == nil && verr == nil && len(vals) == 1 {
+			if enabled, err := asBool(vals[0]); err == nil {
+				if v.onAdapterSet(adapter, enabled, l) {
+					if st.adapterGen == nil {
+						st.adapterGen = map[common.Address]uint64{}
+					}
+					st.adapterGen[adapter]++
+				}
+			}
 		}
 	case evOwnershipTransferred:
 		if len(l.Topics) != 3 {
