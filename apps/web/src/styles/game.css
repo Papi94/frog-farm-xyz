@@ -5363,6 +5363,11 @@ body {
   min-width: 0;
 }
 
+.byo-code-box .ff-raw {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
 .byo-section-body {
   padding: var(--pf-space-4);
   gap: var(--pf-space-4);

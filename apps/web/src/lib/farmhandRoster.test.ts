@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import { getChainConfig } from "@/config/chains";
+import { isSignedByoRelease } from "@/config/repo";
 import type { ActivityItem, GrantView, VaultState } from "./chainReads";
 import {
   BLUE_CHIP_AVAILABILITY,
   BYO_AVAILABILITY,
+  byoAvailabilitySummary,
   byoChainAvailability,
   describeLiveVaultPanel,
   deriveChainPerformance,
@@ -275,18 +277,31 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
     expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
 
+    // Served manifest is UNSIGNED with commit=null: BYO stays honest about pairing & practice mode only.
+    expect(isSignedByoRelease()).toBe(false);
+    expect(isSignedByoRelease({ signatureStatus: "SIGNED", binary: { source: { commit: "abc1234" } } })).toBe(true);
+    expect(isSignedByoRelease({ signatureStatus: "SIGNED", binary: { source: { commit: null } } })).toBe(false);
+    expect(isSignedByoRelease({ signatureStatus: "UNSIGNED", binary: { source: { commit: "abc1234" } } })).toBe(false);
+
+    expect(BYO_AVAILABILITY).toBe(
+      "Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.",
+    );
+    expect(byoAvailabilitySummary(true)).toBe(
+      "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.",
+    );
+
     const byoStatus = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Hedera testnet", 296);
-    expect(byoStatus.stageLabel).toBe("Pair on Hedera testnet");
-    expect(byoStatus.shortLabel).toBe("Ready on Hedera testnet");
-    expect(byoStatus.ctaLabel).toBe("Pair your agent");
-    expect(byoStatus.badgeLabel).toBe("Your own agent");
+    expect(byoStatus.stageLabel).toBe("Practice on Hedera testnet");
+    expect(byoStatus.shortLabel).toBe("Practice on Hedera testnet");
+    expect(byoStatus.ctaLabel).toBe("Connect your agent");
+    expect(byoStatus.badgeLabel).toBe("Practice on Hedera testnet");
     expect(byoStatus.hireable).toBe(false);
 
-    // Base Sepolia is live in manifest; mainnets are Not deployed yet.
+    // Base Sepolia is pairing/practice preview until signed; mainnets are Not deployed yet.
     const byoBaseSepolia = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base Sepolia", 84532);
-    expect(byoBaseSepolia.stageLabel).toBe("Pair on Base Sepolia");
-    expect(byoBaseSepolia.ctaLabel).toBe("Pair your agent");
-    expect(byoBaseSepolia.badgeLabel).toBe("Your own agent");
+    expect(byoBaseSepolia.stageLabel).toBe("Practice on Base Sepolia");
+    expect(byoBaseSepolia.ctaLabel).toBe("Connect your agent");
+    expect(byoBaseSepolia.badgeLabel).toBe("Practice on Base Sepolia");
 
     const byoMainnet = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base", 8453);
     expect(byoMainnet.stageLabel).toBe("Not deployed yet");
@@ -297,16 +312,28 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(byoChainAvailability(84532, "Base Sepolia")).toMatchObject({
       status: "live",
       canPair: true,
+      liveTrading: false,
+      badgeLabel: "Practice on Base Sepolia",
+      detail: "Pairing and practice live on Base Sepolia. Live trading opens with the signed release.",
+    });
+    // Flips automatically to live trading copy once the manifest is signed with a pinned commit.
+    expect(byoChainAvailability(84532, "Base Sepolia", true)).toMatchObject({
+      status: "live",
+      canPair: true,
+      liveTrading: true,
       badgeLabel: "Live on Base Sepolia",
+      detail: "Pairing, trading, and signed check-ins are live on Base Sepolia.",
     });
     expect(byoChainAvailability(8453, "Base")).toMatchObject({
       status: "not-deployed",
       canPair: false,
+      liveTrading: false,
       badgeLabel: "Not deployed yet",
     });
     expect(byoChainAvailability(295, "Hedera Mainnet")).toMatchObject({
       status: "not-deployed",
       canPair: false,
+      liveTrading: false,
       badgeLabel: "Not deployed yet",
     });
 
