@@ -339,7 +339,7 @@ export function VaultProtectionsView({
                 <div className="ff-prot-preset-head">
                   <span className="ff-prot-preset-title">{preset.label}</span>
                   {preset.id === "standard" && <Status label="Default" kind="success" />}
-                  {preset.id === "relaxed" && <Status label="Farmhands won't trade" kind="warning" />}
+                  {preset.id === "relaxed" && <Status label="Our Farmhands pause" kind="warning" />}
                 </div>
                 <p className="ff-prot-preset-tagline">{preset.tagline}</p>
                 <ul className="ff-prot-preset-specs">
@@ -349,7 +349,7 @@ export function VaultProtectionsView({
                   </li>
                   {guardActive && <li>Max slippage: {formatBpsPercent(preset.guard.maxSlippageBps)}</li>}
                   <li>Chainlink check: on</li>
-                  {preset.id === "relaxed" && <li>Farmhands won&apos;t trade at this setting.</li>}
+                  {preset.id === "relaxed" && <li>Our hosted Farmhands, Weathervane and Trench Digger, hold at this setting. Your own agent is not affected.</li>}
                 </ul>
               </button>
             );
