@@ -103,7 +103,7 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).not.toContain("money-tile-head");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("Bring your own agent");
-    expect(text).toContain("Ready on Hedera testnet");
+    expect(text).toContain("Live on Hedera Testnet");
     expect(text).toContain("SETUP · CONNECT YOUR AGENT");
     expect(text).toContain("Hedera Testnet");
     expect(text).toContain("Base Sepolia");
@@ -1684,10 +1684,11 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(testnetUnboundedPairText).not.toContain("Tighten the numbers below");
     expect(testnetUnboundedPairText).not.toContain("Chainlink price check active");
 
-    // Ready on MAINNET PairAgentView with priceBound: "unbounded" fails closed: danger notice, Sign disabled, no "I understand" bypass
+    // Ready on a live non-testnet PairAgentView with priceBound: "unbounded" fails closed: danger notice, Sign disabled, no "I understand" bypass
+    const liveMainnetConfig = { ...hederaConfig, testnet: false };
     const mainnetUnboundedPairHtml = renderToStaticMarkup(
       createElement(PairAgentView, {
-        config: baseConfig,
+        config: liveMainnetConfig,
         account: owner,
         canSign: true,
         fragmentInput: pairingHash,
@@ -1699,7 +1700,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
           risk: "Dangerous",
           priceBound: "unbounded",
           transaction: {
-            chainId: baseConfig.id,
+            chainId: liveMainnetConfig.id,
             account: owner,
             to: verifiedPairing.pairing.vault,
             data: "0x1234",
@@ -1728,6 +1729,48 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     const mainnetUnboundedPairText = stripTags(mainnetUnboundedPairHtml);
     expect(mainnetUnboundedPairText).toContain("Blocked on mainnet");
     expect(mainnetUnboundedPairText).not.toContain("Testnet only");
+
+    // Non-empty review on a not-deployed mainnet (Base 8453) is gated to not-deployed with no Sign button
+    const notDeployedPairHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: baseConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairingHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          pairing: verifiedPairing,
+          risk: "Check carefully",
+          priceBound: "vault-floor",
+          transaction: {
+            chainId: baseConfig.id,
+            account: owner,
+            to: verifiedPairing.pairing.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          proposedGrant: grant,
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          replacingGrantIds: [],
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    expect(notDeployedPairHtml).toContain('data-byo-state="not-deployed"');
+    expect(stripTags(notDeployedPairHtml)).toContain("Not deployed yet on Base.");
+    expect(notDeployedPairHtml).not.toContain("Sign with owner wallet");
 
     // Ready PairAgentView with priceBound: undefined fails closed (never claims Chainlink checked; Sign disabled)
     const unknownBoundPairHtml = renderToStaticMarkup(

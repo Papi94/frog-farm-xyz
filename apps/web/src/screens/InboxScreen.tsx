@@ -7,6 +7,7 @@ import { isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { art } from "@/art/manifest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   BYO_WORST_CASE_LINE,
   ByoBadge,
@@ -1150,8 +1151,14 @@ export function InboxScreen() {
     }
   }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
 
+  const queryVaultRaw = params.get("vault");
+  const navVault =
+    (queryVaultRaw && isAddress(queryVaultRaw) ? (queryVaultRaw as Address) : undefined) ??
+    list[0]?.vault;
+
   return (
-    <>
+    <div className="ff-agents-page">
+      <AgentsSubnav active="inbox" vault={navVault} chainId={config.id} chainName={config.name} />
       <InboxView
         key={extractedFragment}
         config={config}
@@ -1180,6 +1187,6 @@ export function InboxScreen() {
         onConnectWallet={() => setConnectOpen(true)}
       />
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
-    </>
+    </div>
   );
 }

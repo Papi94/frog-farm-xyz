@@ -9,18 +9,20 @@ import { art, type ArtAsset } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { FaucetCard } from "@/components/FaucetCard";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
-import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
+import { ConnectWalletModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
 import { PermitStamp } from "@/components/PermitStamp";
 import { SpotArt } from "@/components/SpotArt";
+import { TrustStrip } from "@/components/TrustStrip";
 import { Avatar, ChainLabel, Notice, Status, TokenChip, TokenPair } from "@/components/ui";
 import { FieldLoading, ReadError } from "@/components/VaultGate";
 import { chainConfigs, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { describeActivity } from "@/lib/activityText";
+import { BYO_HOME_STEPS, HOSTED_SKILL_PATH } from "@/lib/byoTemplates";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import {
   classifyEndedGrants,
@@ -31,7 +33,7 @@ import {
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
 import { dripConfig } from "@/lib/drip";
-import { routeUnavailableNotice } from "@/lib/farmhandRoster";
+import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
@@ -101,7 +103,6 @@ export function FarmMapScreen() {
   const [selectedVault, setSelectedVault] = useState<Address>();
   const [connectOpen, setConnectOpen] = useState(false);
   const [plantOpen, setPlantOpen] = useState(false);
-  const [fenceOpen, setFenceOpen] = useState(false);
   const listButton = useRef<HTMLButtonElement>(null);
 
   const requestedVault = search.get("vault")?.toLowerCase();
@@ -194,14 +195,14 @@ export function FarmMapScreen() {
           <div className="meadow-vista-spacer" aria-hidden="true" />
         </section>
       ) : isEmptyState ? (
-        <EmptyMeadowStage
+        <HomeHeroStage
           account={account}
           config={config}
           liveChains={liveChains}
+          vault={selected?.vault ?? rememberedVault}
           showFaucet={faucetPlacement === "empty-inline"}
           onConnect={() => setConnectOpen(true)}
           onPlant={() => setPlantOpen(true)}
-          onFence={() => setFenceOpen(true)}
           onSwitchLive={(chain) => {
             pickChain(chain.id);
             if (isConnected) switchChain({ chainId: chain.id as SupportedChainId });
@@ -213,7 +214,7 @@ export function FarmMapScreen() {
             <div className="meadow-bar-summary">
               <div>
                 <h1 className="meadow-bar-title">Your vaults</h1>
-                <p className="meadow-bar-sub">Each vault is a smart contract you own on-chain. Select one to deposit, withdraw, or set Farmhand permissions.</p>
+                <p className="meadow-bar-sub">Each vault is a smart contract you own on-chain. Select one to connect your own agent, deposit, or adjust protections.</p>
               </div>
               <div className="meadow-bar-stats" aria-label="Vault totals">
                 <span className="meadow-stat-chip" title="Total Chainlink USD estimate across your vaults">
@@ -222,7 +223,7 @@ export function FarmMapScreen() {
                     {priced ? formatUsd(total) : `${list.length} ${list.length === 1 ? "vault" : "vaults"}`}
                   </strong>
                 </span>
-                <span className="meadow-stat-chip" title="Vaults with active Farmhand permissions">
+                <span className="meadow-stat-chip" title="Vaults with active agent permissions">
                   <Icon name="sprout" />
                   <strong>{complete && !partial ? `${permitted} active` : partial ? "Partial scan" : "Reading…"}</strong>
                 </span>
@@ -244,6 +245,16 @@ export function FarmMapScreen() {
                   </button>
                 ))}
               </div>
+              {byoChainAvailability(config.id, config.name).canPair ? (
+                <Link
+                  href={vaultHref("/agents/pair", selected?.vault ?? rememberedVault)}
+                  className="game-btn game-btn-wood game-btn-sm"
+                >
+                  <Icon name="permit" /> {byoChainAvailability(config.id, config.name).ctaLabel}
+                </Link>
+              ) : (
+                <Status label="Not deployed yet" kind="neutral" />
+              )}
               <button
                 type="button"
                 className="game-btn game-btn-gold game-btn-sm"
@@ -314,13 +325,7 @@ export function FarmMapScreen() {
                 )}
 
                 <div className="meadow-guardian-bar">
-                  <button type="button" className="meadow-guard-mini" onClick={() => setFenceOpen(true)}>
-                    <SpotArt asset={art.priceGuardScale} className="meadow-guard-mini-art" />
-                    <span>
-                      <strong>Price check active</strong>
-                      <small>Every Farmhand trade clears your on-chain Chainlink price check and spend cap.</small>
-                    </span>
-                  </button>
+                  <TrustStrip vault={selected?.vault} compact />
                 </div>
               </div>
 
@@ -357,7 +362,6 @@ export function FarmMapScreen() {
           }}
         />
       )}
-      {fenceOpen && <FenceRulesModal onClose={() => setFenceOpen(false)} />}
     </div>
   );
 }
@@ -445,147 +449,238 @@ function FarmJourney({
   );
 }
 
-export function EmptyMeadowStage({
+export function HomeHeroStage({
   account,
   config,
   liveChains,
+  vault,
   showFaucet,
   faucetSlot,
   onConnect,
   onPlant,
-  onFence,
   onSwitchLive,
 }: {
   account?: Address;
   config: ChainConfig;
   liveChains: ChainConfig[];
+  vault?: Address;
   showFaucet?: boolean;
   faucetSlot?: ReactNode;
   onConnect: () => void;
   onPlant: () => void;
-  onFence: () => void;
+  onFence?: () => void;
   onSwitchLive: (chain: ChainConfig) => void;
 }) {
   const hasFactory = Boolean(config.factory);
-  const shouldShowFaucet = showFaucet ?? Boolean(account || dripConfig(config));
+  const byo = byoChainAvailability(config.id, config.name);
+  const pairHref = vaultHref("/agents/pair", vault);
+  const readyMadeHref = vaultHref("/farmhands", vault);
+  const templatesHref = vaultHref("/agents/templates", vault);
+  const shouldShowFaucet = Boolean(showFaucet);
 
-  const heading = !hasFactory
-    ? `Not deployed on ${config.name} yet`
-    : !account
-      ? "Automate crypto trades."
-      : "Create your first vault";
+  const heading = "Bring your own agent";
 
   const lead = !hasFactory
-    ? `Frog Farm is not live on ${config.name} yet. Switch to a live testnet below to create a vault and try real on-chain permissions.`
-    : !account
-      ? "Frog Farm gives you an on-chain vault and automated trading agents called Farmhands. Farmhands can only trade inside the limits you sign, and only your wallet can withdraw."
-      : `Your vault on ${config.name} holds your tokens on-chain. Once it is live, you can give a Farmhand permission to trade inside your limits.`;
+    ? `Frog Farm is not live on ${config.name} yet. Switch to a live testnet below to pair your own trading agent or try a ready-made agent on your vault.`
+    : "Run any AI or custom trading agent on your own on-chain vault. Your money stays in your vault, limits hold on-chain, and every move is signed and checked.";
 
-  const beats = [
-    {
-      step: "1",
-      title: "Create a vault",
-      text: "Your own smart contract. Only your wallet can withdraw.",
-      asset: art.vaultBarnChest,
-    },
-    {
-      step: "2",
-      title: "Pick a Farmhand",
-      text: "Automated trading agents. Some follow rules, some use a decision model, or bring your own.",
-      asset: art.weathervane,
-    },
-    {
-      step: "3",
-      title: "Set permissions",
-      text: "Trade caps, rate limits, and Chainlink price checks hold on-chain.",
-      asset: art.contractScrollSeal,
-    },
-  ] as const;
+  const stepArt = [art.customAgentFarmhand, art.contractScrollSeal, art.priceGuardScale] as const;
+  const beats = BYO_HOME_STEPS.map((item, index) => ({
+    ...item,
+    asset: stepArt[index],
+  }));
 
   return (
-    <section className="meadow-clearing meadow-clearing-home" aria-labelledby="farm-home-title">
-      {/* Left foreground: Classic Pepe Frog Farmer in straw hat, red plaid shirt & overalls */}
-      <figure className="meadow-farmer-figure">
-        {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
-        <img
-          src={art.farmerWelcome.src}
-          alt={art.farmerWelcome.alt}
-          width={art.farmerWelcome.width}
-          height={art.farmerWelcome.height}
-          loading="eager"
-          decoding="sync"
-          fetchPriority="high"
-        />
-      </figure>
+    <div className="ff-home-stack">
+      <section className="meadow-clearing meadow-clearing-home" aria-labelledby="farm-home-title">
+        {/* Left foreground: BYO Agent Pepe mechanic standing in the Frog Farm meadow */}
+        <figure className="meadow-farmer-figure meadow-byo-figure">
+          {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
+          <img
+            src={art.customAgentFarmhand.src}
+            alt={art.customAgentFarmhand.alt}
+            width={art.customAgentFarmhand.width}
+            height={art.customAgentFarmhand.height}
+            loading="eager"
+            decoding="sync"
+            fetchPriority="high"
+          />
+        </figure>
 
-      {/* Center: Refined parchment signpost floating cleanly between the main farmer and background Farmhands */}
-      <div className="meadow-signpost">
-        <div className="meadow-signpost-ribbon">
-          <span className={`game-chain-dot ${hasFactory ? "is-live" : "is-pending"}`} aria-hidden="true" />
-          <span>{config.name}</span>
-          {!hasFactory ? (
-            <span className="meadow-soon-tag">Not deployed yet</span>
-          ) : config.testnet ? (
-            <span className="meadow-live-tag">Live testnet</span>
-          ) : null}
-        </div>
+        {/* Center: Stitched parchment signpost leading with Bring your own agent */}
+        <div className="meadow-signpost ff-home-signpost">
+          <div className="meadow-signpost-ribbon">
+            <span className={`game-chain-dot ${hasFactory ? "is-live" : "is-pending"}`} aria-hidden="true" />
+            <span>{config.name}</span>
+            {!hasFactory ? (
+              <span className="meadow-soon-tag">Not deployed yet</span>
+            ) : config.testnet ? (
+              <span className="meadow-live-tag">Live testnet</span>
+            ) : null}
+          </div>
 
-        <h1 id="farm-home-title">{heading}</h1>
-        <p className="meadow-signpost-lead">{lead}</p>
+          <h1 id="farm-home-title">{heading}</h1>
+          <p className="meadow-signpost-lead">{lead}</p>
 
-        <ol className="home-beats-strip" aria-label="How Frog Farm works">
-          {beats.map((beat) => (
-            <li key={beat.step} className="home-beat-card">
-              <div className="home-beat-stage">
-                <SpotArt asset={beat.asset} className="home-beat-art" priority />
-              </div>
-              <div className="home-beat-copy">
-                <strong>
-                  <span className="home-beat-num">{beat.step}</span> {beat.title}
-                </strong>
-                <span>{beat.text}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
-
-        <div className="meadow-primary-actions">
-          {!hasFactory ? (
-            liveChains.map((chain, idx) => (
+          <div className="meadow-primary-actions">
+            {byo.canPair ? (
+              <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
+                <Icon name="permit" /> {byo.ctaLabel}
+              </Link>
+            ) : liveChains[0] ? (
               <button
-                key={chain.id}
                 type="button"
-                className={`game-btn ${idx === 0 ? "game-btn-gold game-btn-hero" : "game-btn-wood"}`}
-                onClick={() => onSwitchLive(chain)}
+                className="game-btn game-btn-gold game-btn-hero"
+                onClick={() => onSwitchLive(liveChains[0])}
               >
-                <Icon name="sprout" /> Use {chain.name}
+                <Icon name="permit" /> Use {liveChains[0].name}
               </button>
-            ))
-          ) : !account ? (
-            <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={onConnect}>
-              <Icon name="wallet" /> Connect wallet to start
-            </button>
-          ) : (
-            <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={onPlant}>
-              <Icon name="sprout" /> Create your first vault
-            </button>
-          )}
+            ) : (
+              <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+            )}
+            <Link href={readyMadeHref} className="game-btn game-btn-wood">
+              <Icon name="farmer" /> Try a ready-made agent
+            </Link>
+          </div>
+
+          <div className="ff-home-subactions">
+            {!hasFactory ? (
+              liveChains.map((chain) => (
+                <button
+                  key={chain.id}
+                  type="button"
+                  className="text-link small"
+                  onClick={() => onSwitchLive(chain)}
+                >
+                  Use {chain.name}
+                </button>
+              ))
+            ) : !account ? (
+              <button type="button" className="text-link small" onClick={onConnect}>
+                Connect wallet
+              </button>
+            ) : (
+              <button type="button" className="text-link small" onClick={onPlant}>
+                Create your first vault
+              </button>
+            )}
+            <span className="ff-home-dot" aria-hidden="true">·</span>
+            <Link href={templatesHref} className="text-link small">
+              Browse starter templates
+            </Link>
+          </div>
+
+          <ol className="home-beats-strip" aria-label="How bring your own agent works">
+            {beats.map((beat) => (
+              <li key={beat.step} className="home-beat-card">
+                <div className="home-beat-stage">
+                  <SpotArt asset={beat.asset} className="home-beat-art" priority />
+                </div>
+                <div className="home-beat-copy">
+                  <strong>
+                    <span className="home-beat-num">{beat.step}</span> {beat.title}
+                  </strong>
+                  <span>{beat.text}</span>
+                </div>
+              </li>
+            ))}
+          </ol>
+
+          {shouldShowFaucet && (faucetSlot ?? <FaucetCard variant="inline" />)}
+
+          <TrustStrip vault={vault} compact />
         </div>
 
-        {shouldShowFaucet && (faucetSlot ?? <FaucetCard variant="inline" />)}
+        {/* Right visual breathing window keeping Weathervane by the barn & Trench Digger unobstructed */}
+        <div className="meadow-vista-spacer" aria-hidden="true" />
+      </section>
 
-        <div className="meadow-trust-strip">
-          <button type="button" className="meadow-guard-link" onClick={onFence}>
-            <Icon name="shield" /> Price check · Chainlink fair price, enforced on-chain
-          </button>
+      {/* Secondary showcase band: Starter templates & Ready-made agents */}
+      <section className="ff-home-showcase" aria-labelledby="home-ready-made-heading">
+        <div className="ff-home-showcase-head">
+          <div>
+            <span className="barn-kicker">TEMPLATES & READY-MADE AGENTS</span>
+            <h2 id="home-ready-made-heading">Copy a starter template, or hire a ready-made agent</h2>
+          </div>
+          <Link href={templatesHref} className="game-btn game-btn-parchment game-btn-sm">
+            <Icon name="book" /> All templates
+          </Link>
         </div>
-      </div>
 
-      {/* Right visual breathing window keeping Weathervane by the barn & Trench Digger unobstructed */}
-      <div className="meadow-vista-spacer" aria-hidden="true" />
-    </section>
+        <div className="ff-home-cards">
+          <article className="ff-home-agent-card">
+            <div className="ff-home-agent-top">
+              <span className="ff-home-agent-stage">
+                <SpotArt asset={art.customAgentFarmhand} className="ff-home-agent-art" priority />
+              </span>
+              <div className="ff-home-agent-id">
+                <Status label="Starter templates" kind="info" />
+                <h3>OpenCode & Claude Code</h3>
+                <p>Practice-mode MCP setups with dip buyer, 50-day trend, and vol-sized DCA strategies.</p>
+              </div>
+            </div>
+            <div className="ff-home-agent-actions">
+              <Link href={templatesHref} className="game-btn game-btn-wood game-btn-sm">
+                Open templates
+              </Link>
+              <a href={HOSTED_SKILL_PATH} className="text-link small" target="_blank" rel="noreferrer">
+                Hosted skill <Icon name="external" />
+              </a>
+            </div>
+          </article>
+
+          <article className="ff-home-agent-card">
+            <div className="ff-home-agent-top">
+              <span className="ff-home-agent-stage">
+                <SpotArt asset={art.weathervane} className="ff-home-agent-art" priority />
+              </span>
+              <div className="ff-home-agent-id">
+                <Status label="Ready-made agent" kind="success" />
+                <h3>Weathervane</h3>
+                <p>Rides the 50-day trend in the asset when up and moves to cash when it breaks. Hire on testnet.</p>
+              </div>
+            </div>
+            <div className="ff-home-agent-actions">
+              <Link href={vaultHref("/farmhands", vault)} className="game-btn game-btn-wood game-btn-sm">
+                Try Weathervane
+              </Link>
+              <Link href={vaultHref("/configure", vault)} className="text-link small">
+                How it works <Icon name="arrow" />
+              </Link>
+            </div>
+          </article>
+
+          <article className="ff-home-agent-card">
+            <div className="ff-home-agent-top">
+              <span className="ff-home-agent-stage">
+                <SpotArt asset={art.trenchDigger} className="ff-home-agent-art" priority />
+              </span>
+              <div className="ff-home-agent-id">
+                <Status label="Ready-made agent" kind="success" />
+                <h3>Trench Digger</h3>
+                <p>Buys dips in chunks with optional take profit and pauses around major news. Hire on testnet.</p>
+              </div>
+            </div>
+            <div className="ff-home-agent-actions">
+              <Link
+                href={vault ? `/farmhands?vault=${vault}&farmhand=trench-digger` : "/farmhands?farmhand=trench-digger"}
+                className="game-btn game-btn-wood game-btn-sm"
+              >
+                Try Trench Digger
+              </Link>
+              <Link href="/docs/the-agents" className="text-link small">
+                How it works <Icon name="arrow" />
+              </Link>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
   );
 }
+
+/** Compatibility alias for tests and callers importing the pre-BYO home hero name. */
+export const EmptyMeadowStage = HomeHeroStage;
 
 function focusAdjacentPlot(event: KeyboardEvent<HTMLDivElement>) {
   if (!(event.target instanceof HTMLButtonElement)) return;

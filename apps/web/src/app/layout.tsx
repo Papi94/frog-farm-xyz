@@ -12,10 +12,11 @@ import "@/styles/permit-management.css";
 import "@/styles/ledger.css";
 import "@/styles/home.css";
 import "@/styles/game.css";
+import "@/styles/byo-home.css";
 
 export const metadata: Metadata = {
-  title: "Frog Farm · Automated crypto trading",
-  description: "Your own on-chain vault, plus automated trading agents called Farmhands that can only trade inside limits you set.",
+  title: "Frog Farm · Bring your own trading agent",
+  description: "Run your own trading agent on your own on-chain vault. Limited, revocable permissions enforced on-chain, plus ready-made agents you can hire on testnet.",
   icons: { icon: { url: "/art/favicon.svg", type: "image/svg+xml" } },
 };
 
@@ -26,9 +27,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         <link rel="preload" as="image" href="/art/farm-world-bg-home.webp" fetchPriority="high" />
-        <link rel="preload" as="image" href="/art/farmer-welcome.webp" fetchPriority="high" />
-        <link rel="preload" as="image" href="/art/vault-barn-chest.webp" />
+        <link rel="preload" as="image" href="/art/custom-agent-farmhand.webp" fetchPriority="high" />
         <link rel="preload" as="image" href="/art/farmhand-weathervane.webp" />
+        <link rel="preload" as="image" href="/art/farmhand-trench-digger.webp" />
         <link rel="preload" as="image" href="/art/contract-scroll-seal.webp" />
       </head>
       <body>

@@ -1514,11 +1514,10 @@ export function HireWorkspace({
           {STRATEGY_ROSTER.map((item) => {
             const selected = draft.farmhand === item.id;
             const regEntry = rosterById.get(item.id);
-            const unavailable = regEntry !== undefined && regEntry.availability !== "available";
-            const availabilityBadge =
-              item.id === "custom"
-                ? "Your own agent"
-                : farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
+            const availability = farmhandAvailabilityStatus(item, regEntry?.availability, config.name, config.id);
+            const unavailable =
+              (regEntry !== undefined && regEntry.availability !== "available") ||
+              (item.id === "custom" && availability.badgeLabel === "Not deployed yet");
             return (
               <button
                 key={item.id}
@@ -1530,7 +1529,7 @@ export function HireWorkspace({
                 <SpotArt asset={item.activeArt} className="hire-fh-art" />
                 <span className="hire-fh-copy">
                   <strong>{item.name}</strong>
-                  <small>{availabilityBadge}</small>
+                  <small>{availability.badgeLabel}</small>
                   <span className="hire-fh-tag">
                     {item.id === "trench-digger"
                       ? "Buys dips in chunks. Hold, or take profit on your target."

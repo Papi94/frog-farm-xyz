@@ -8,6 +8,7 @@ import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   BYO_NO_LIABILITY_PARTS,
   BYO_WORST_CASE_LINE,
@@ -56,6 +57,7 @@ import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyPairingBundle, type VerifiedPairing } from "@/lib/byo/verify";
 import { GRANT_PAGE_SIZE, fetchGrant, verifyVaultOrigin } from "@/lib/chainReads";
 import { deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
 import { useActivity, useTx, useVaultState } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
@@ -704,6 +706,7 @@ export function PairAgentView({
 
   const phase = txFlowPhase(txState);
   const txHash = txHashOf(txState);
+  const byo = byoChainAvailability(config.id, config.name);
 
   const handlePasteSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -759,6 +762,32 @@ export function PairAgentView({
         <section className="barn-hero-card">
           <div className="byo-section-body">
             <FieldLoading label="Verifying pairing link and reading vault state" />
+          </div>
+        </section>
+      ) : !byo.canPair ? (
+        <section className="barn-hero-card" data-byo-state="not-deployed">
+          <header className="barn-hero-rail">
+            <ByoBadge showArt compact />
+            <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+          </header>
+          <div className="byo-section-body">
+            <Notice kind="info">
+              <strong>{byo.badgeLabel} on {config.name}.</strong> {byo.detail}
+            </Notice>
+            <div className="actions">
+              {onSwitchNetwork && (
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold game-btn-sm"
+                  onClick={() => onSwitchNetwork(296)}
+                >
+                  Use Hedera testnet
+                </button>
+              )}
+              <Link className="game-btn game-btn-wood game-btn-sm" href="/agents/templates">
+                <Icon name="book" /> Starter templates
+              </Link>
+            </div>
           </div>
         </section>
       ) : review.kind === "empty" ? (
@@ -1749,6 +1778,16 @@ export function PairAgentScreen() {
     }
   }, [review, account, canSign, gasAmount, config.chain.nativeCurrency.decimals, config.id, wagmi, gasTx]);
 
+  const queryVaultRaw = params.get("vault");
+  const reviewVault =
+    review.kind === "ready" || review.kind === "preview-only"
+      ? review.pairing.pairing.vault
+      : undefined;
+  const navVault =
+    (queryVaultRaw && isAddress(queryVaultRaw) ? (queryVaultRaw as Address) : undefined) ??
+    reviewVault ??
+    list[0]?.vault;
+
   const viewProps: PairAgentViewProps = {
     config,
     account,
@@ -1782,7 +1821,8 @@ export function PairAgentScreen() {
   };
 
   return (
-    <>
+    <div className="ff-agents-page">
+      <AgentsSubnav active="pair" vault={navVault} chainId={config.id} chainName={config.name} />
       {review.kind === "ready" && review.replacingGrantIds.length > 0 ? (
         <PairAgentWithActivePlan
           key={extractedFragment}
@@ -1793,6 +1833,6 @@ export function PairAgentScreen() {
         <PairAgentView key={extractedFragment} {...viewProps} />
       )}
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
-    </>
+    </div>
   );
 }

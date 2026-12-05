@@ -1677,6 +1677,22 @@ body {
    ============================================================================ */
 
 @media (max-width: 1020px) {
+  .game-hud {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .game-hud-left {
+    flex: 0 0 auto;
+  }
+
+  .game-hud-right {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+
   .game-status-pill {
     display: none;
   }
@@ -1744,19 +1760,29 @@ body {
   }
 
   .game-hud {
-    padding: 8px 8px 6px;
-    gap: 4px;
+    flex-wrap: wrap;
+    padding: 8px 10px 6px;
+    gap: 6px 8px;
   }
 
-  .game-hud-left,
+  .game-hud-left {
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
   .game-hud-right {
-    gap: 4px;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: 100%;
   }
 
   .game-crest {
     min-height: 44px;
     padding: 3px 7px 3px 4px;
     gap: 5px;
+    flex-shrink: 0;
   }
 
   .game-crest-medallion {
@@ -1772,11 +1798,11 @@ body {
     min-height: 44px;
     padding: 0 2px 0 7px;
     gap: 3px;
-    max-width: 94px;
+    max-width: 126px;
   }
 
   .game-chain-pill select {
-    max-width: 72px;
+    max-width: 104px;
     font-size: 0.74rem;
     padding: 4px 16px 4px 2px;
     background-position: right 2px center;
@@ -1798,8 +1824,8 @@ body {
 
   .game-compass-btn {
     padding: 0;
-    width: 38px;
-    min-width: 38px;
+    width: 44px;
+    min-width: 44px;
   }
 
   .game-compass-btn kbd {

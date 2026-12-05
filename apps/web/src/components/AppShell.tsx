@@ -20,7 +20,19 @@ import { SpotArt } from "./SpotArt";
 import { AddressText, Kv, Modal, Notice } from "./ui";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
-const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands", "/faucet"]);
+const ALWAYS_OPEN_ROUTES = new Set([
+  "/",
+  "/farm",
+  "/agents",
+  "/agents/pair",
+  "/agents/templates",
+  "/inbox",
+  "/farmhands",
+  "/configure",
+  "/connect",
+  "/settings",
+  "/faucet",
+]);
 
 /** True when a route stays reachable before connecting a wallet or on undeployed chains. */
 export function isAlwaysOpenRoute(route: string): boolean {
@@ -41,6 +53,74 @@ export function HeaderTestFundsLink({ config, active }: { config: ChainConfig; a
       <span>Test funds</span>
     </Link>
   );
+}
+
+export interface PrimaryNavItem {
+  readonly href: string;
+  readonly label: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly active: boolean;
+  readonly always: boolean;
+}
+
+/** Builds the primary navigation bar items with Agents first across every network state. */
+export function buildPrimaryNavItems(
+  route: string,
+  hasFactory: boolean,
+  activeVault?: `0x${string}`,
+): PrimaryNavItem[] {
+  const isDocsRoute = route === "/docs" || route.startsWith("/docs/");
+  const isAgentsRoute =
+    route === "/agents" ||
+    route.startsWith("/agents/") ||
+    route === "/inbox" ||
+    route === "/farmhands" ||
+    route === "/configure";
+
+  const items: PrimaryNavItem[] = [
+    {
+      href: vaultHref("/agents", activeVault),
+      label: "Agents",
+      title: "Bring your own agent, starter templates, pairing, agent requests, and ready-made agents.",
+      icon: "farmer",
+      active: isAgentsRoute,
+      always: true,
+    },
+    {
+      href: "/",
+      label: "Home",
+      title: "Bring your own agent home, vaults, and balances. Each vault is your own smart contract.",
+      icon: "field",
+      active: route === "/" || route === "/farm",
+      always: true,
+    },
+    {
+      href: vaultHref("/vault", activeVault),
+      label: "Vault",
+      title: "Deposit tokens, check balances, protections, and permissions. Only you can withdraw.",
+      icon: "barn",
+      active: route === "/vault" || route === "/withdraw" || route === "/activity",
+      always: false,
+    },
+    {
+      href: vaultHref("/permissions", activeVault),
+      label: "Permissions",
+      title: "Set per-trade caps, budgets, rate limits, and expiry for your agent.",
+      icon: "permit",
+      active: route === "/permissions" || route === "/revoke",
+      always: false,
+    },
+    {
+      href: "/docs",
+      label: "Docs",
+      title: "Help and plain-English guides to vaults, agents, permissions, and the price check.",
+      icon: "book",
+      active: isDocsRoute,
+      always: true,
+    },
+  ];
+  return items.filter((item) => hasFactory || item.always);
 }
 
 /**
@@ -135,48 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
-  const dockItems = [
-    {
-      href: "/",
-      label: "Home",
-      title: "Your vaults and balances. Each vault is your own smart contract.",
-      icon: "field",
-      active: route === "/" || route === "/farm",
-      always: true,
-    },
-    {
-      href: vaultHref("/vault", activeVault),
-      label: "Vault",
-      title: "Deposit tokens, check balances, and manage permissions. Only you can withdraw.",
-      icon: "barn",
-      active: route === "/vault" || route === "/withdraw" || route === "/activity",
-      always: false,
-    },
-    {
-      href: vaultHref("/farmhands", activeVault),
-      label: "Farmhands",
-      title: "Automated trading Farmhands that trade inside your vault permissions.",
-      icon: "farmer",
-      active: route === "/farmhands" || route === "/configure",
-      always: true,
-    },
-    {
-      href: vaultHref("/permissions", activeVault),
-      label: "Permissions",
-      title: "Hire a Farmhand and set per-trade caps, budgets, rate limits, and expiry.",
-      icon: "permit",
-      active: route === "/permissions" || route === "/revoke",
-      always: false,
-    },
-    {
-      href: "/docs",
-      label: "Docs",
-      title: "Help and plain-English guides to vaults, Farmhands, permissions, and the price check.",
-      icon: "book",
-      active: isDocsRoute,
-      always: true,
-    },
-  ].filter((item) => Boolean(config.factory) || item.always);
+  const dockItems = buildPrimaryNavItems(route, Boolean(config.factory), activeVault);
 
   const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
@@ -537,7 +576,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
           ref={input}
           type="search"
           id="ff-command-input"
-          placeholder="Search vault, deposit, withdraw, Farmhands, permissions, activity…"
+          placeholder="Search agents, templates, pair, vault, permissions, protections, withdraw…"
           autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -550,7 +589,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
         />
       </div>
       <nav className="pf-command-results" aria-label="Matching screens">
-        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “vault”, “permissions”, “Farmhands”, or “withdraw”.</p>}
+        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “agents”, “templates”, “vault”, “permissions”, or “withdraw”.</p>}
         {results.map((s) => (
           <Link key={s.path} className="pf-command-result" href={s.path} onClick={onClose}>
             <Icon name={s.icon} />
