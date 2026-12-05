@@ -12,8 +12,8 @@ import { symbolOf } from "@/lib/tokens";
 import { Notice, PoliteStatus } from "../ui";
 
 const STATUS_NOTE: Record<Exclude<ReturnType<typeof grantStatus>, "active">, string> = {
-  revoked: "This grant is revoked. The vault blocks every call under it, so each check shows that first.",
-  expired: "This grant has expired. The vault blocks every trade under it, so each check shows that first.",
+  revoked: "This grant is revoked. The vault blocks every trade under it, so each trade check shows that first.",
+  expired: "This grant has expired. The vault blocks every trade under it, so each trade check shows that first.",
 };
 
 /** Active grants first, then the rest, newest first within each group. */
