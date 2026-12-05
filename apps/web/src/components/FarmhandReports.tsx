@@ -8,10 +8,10 @@ import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/sessi
 import type { VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc } from "@/lib/format";
 import { IndexerBadRequestError, IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
-import { catalogName } from "@/lib/reports/catalog";
+import { catalogName, renderCatalogReason } from "@/lib/reports/catalog";
 import { renderPlanCatalogLine } from "./plan/catalogAdapter";
 import { decisionFor } from "@/lib/reports/presentation";
-import type { ReportRow } from "@/lib/reports/stream";
+import { recordRequests, type ReportRow } from "@/lib/reports/stream";
 import type { useReports } from "@/lib/reports/useReports";
 import { typedMessage, type VerificationCode } from "@/lib/reports/verify";
 import { tokenMeta } from "@/lib/tokens";
@@ -41,13 +41,15 @@ const reasons: Record<VerificationCode, string> = {
   unavailable: "revocation time could not be read from chain",
 };
 
-const holdReasons: Record<string, string> = {
-  "market-hours": "The market was closed.",
-  "rate-limit": "The trade limit was reached.",
-  "provider-hold": "The decision provider chose to hold.",
-  "provider-error": "The decision provider could not complete its check.",
-  "invalid-provider-answer": "The decision provider returned an invalid answer.",
-};
+/**
+ * A hold report's sentence, always from the catalog. A v2 report carries its rendered catalog reason. A v1 report
+ * carries only a code: a runner check renders as the catalog's runner-check line with the check's catalog name, and
+ * anything else as the catalog fallback. Never the agent's free text and never a raw code.
+ */
+export function holdSentence(value: { schemaVersion: string; reasonCode: string; summary?: string }): string {
+  if (value.schemaVersion === "2" && value.summary) return value.summary;
+  return renderCatalogReason({ code: "runner-check", fields: [{ key: "check", kind: "name", value: value.reasonCode }] }, "");
+}
 
 /** The agent that signed a report, by name: a Farmhand's name, "Your agent", or "Farmhand" for old reports. */
 export function reportAgentName(row: ReportRow): string {
@@ -111,11 +113,10 @@ function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   }
   const { payload } = result;
   if (payload.kind === "hold") {
-    const { reasonCode, summary } = payload.value;
     const waited = payload.value.schemaVersion === "2" && (payload.value.state === "waiting" || payload.value.state === "paused");
     return {
       title: renderPlanCatalogLine(waited ? "plan-activity-agent-waited" : "plan-activity-agent-held", [{ key: "agent", kind: "name", value: agent }]),
-      description: holdReasons[reasonCode] ?? summary ?? renderPlanCatalogLine("plan-check-unknown"),
+      description: holdSentence(payload.value),
     };
   }
   if (payload.kind === "execution-context") return { title: `${agent}’s trade note`, description: "Signed details for the transaction above." };
@@ -242,7 +243,7 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
       <header className="vault-ledger-rail">
         <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Signed reports</h2>
       </header>
-      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
+      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you sign a permission.</p> : (
         <>
           <div className="report-toolbar">
             <p>{renderPlanCatalogLine("plan-activity-reports-note")}</p>
@@ -297,15 +298,24 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
   );
 }
 
+/** The EIP-712 domain and primary type of both signatures in a record, as the verifier rebuilds them. */
+export function proofTypedData(record: NonNullable<ReportRow["record"]>) {
+  const { request, coveredBy } = recordRequests(record);
+  const report = typedMessage(request);
+  const authorization = typedMessage(coveredBy);
+  return {
+    report: { domain: report.domain, primaryType: report.primaryType },
+    authorization: { domain: authorization.domain, primaryType: authorization.primaryType },
+  };
+}
+
 export function ReportProofDialog({ row, onClose }: { row: ReportRow; onClose: () => void }) {
   const [copied, setCopied] = useState("");
   const copy = useCallback(async () => {
     try {
       const { status, proof } = row.result;
       const failure = row.result.status === "failed" ? { code: row.result.code } : {};
-      const eip712 = row.record
-        ? { report: { domain: typedMessage(row.record).domain, primaryType: typedMessage(row.record).primaryType } }
-        : undefined;
+      const eip712 = row.record ? proofTypedData(row.record) : undefined;
       await navigator.clipboard.writeText(JSON.stringify(
         { record: row.record, eip712, verification: { status, ...failure, ...proof } },
         (_key, value) => (typeof value === "bigint" ? value.toString() : value),
@@ -319,8 +329,9 @@ export function ReportProofDialog({ row, onClose }: { row: ReportRow; onClose: (
   const { record, result } = row;
   if (!record) return null;
   const text = (value?: string) => <span className="mono break">{value ?? "Unavailable"}</span>;
-  const reportTyped = typedMessage(record);
-  const authTyped = typedMessage({ schemaVersion: record.schemaVersion, chainId: record.chainId, ...record.authorization });
+  const { request, coveredBy } = recordRequests(record);
+  const reportTyped = typedMessage(request);
+  const authTyped = typedMessage(coveredBy);
   const domainText = (typed: typeof reportTyped | typeof authTyped) =>
     text(`${typed.domain.name} · version ${typed.domain.version} · chainId ${typed.domain.chainId} · verifyingContract ${typed.domain.verifyingContract}`);
   return (

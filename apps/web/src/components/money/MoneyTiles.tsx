@@ -517,8 +517,7 @@ export function MoneyTiles({
                     )}
                     {summary.plan.latest && (
                       <p className="small">
-                        Latest reason code <span className="mono">{summary.plan.latest.reasonCode}</span> · report #
-                        {summary.plan.latest.sequence}
+                        Latest signed report #{summary.plan.latest.sequence} · grant #{summary.plan.latest.grantId}
                       </p>
                     )}
                   </div>

@@ -34,7 +34,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
       const tOut = meta(arg.tokenOut as Address);
       return {
         title: `${amountText(arg.amountIn as bigint, tIn)} → ${amountText(arg.amountOut as bigint, tOut)}`,
-        summary: `Price check minimum ${amountText(arg.minAmountOut as bigint, tOut)} · permission ${id}`,
+        summary: `Minimum received ${amountText(arg.minAmountOut as bigint, tOut)} · permission ${id}`,
         label: "Executed",
         kind: "success",
         icon: "check",

@@ -26,6 +26,7 @@ import { OwnerActionNote, type VaultScope } from "@/components/VaultGate";
 import { MAX_TOKEN_SPREAD_BPS, type ChainConfig } from "@/config/chains";
 import type { VaultState } from "@/lib/chainReads";
 import { GUARD_BOUNDS } from "@/lib/guardSettings";
+import { demoVenuePrice, useDemoVenueSpreads } from "@/lib/demoVenue";
 import { useTx } from "@/lib/hooks";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import {
@@ -104,6 +105,8 @@ export interface VaultProtectionsViewProps {
   invalidationAcknowledged?: boolean;
   onAcknowledgeInvalidation?: (checked: boolean) => void;
   ownerNoteSlot?: React.ReactNode;
+  /** The demo swap adapter's live spread in bps, where the chain trades through it. */
+  venueSpreadBps?: number;
 }
 
 /**
@@ -179,6 +182,7 @@ export function VaultProtectionsView({
   invalidationAcknowledged,
   onAcknowledgeInvalidation,
   ownerNoteSlot,
+  venueSpreadBps,
 }: VaultProtectionsViewProps) {
   const idPrefix = useId();
   const [copiedCalldata, setCopiedCalldata] = useState(false);
@@ -267,7 +271,9 @@ export function VaultProtectionsView({
           </MetricTile>
         ) : (
           <MetricTile label="Swap venue" value="Demo swap" badge={<Status label="Testnet" kind="neutral" />}>
-            <p className="small muted">Fills at the Chainlink price. There are no Uniswap pools on {config.name}.</p>
+            <p className="small muted">
+              Fills from our inventory at {demoVenuePrice(venueSpreadBps)}. There are no Uniswap pools on {config.name}.
+            </p>
           </MetricTile>
         )}
         <MetricTile
@@ -619,13 +625,13 @@ export function VaultProtectionsView({
           <div className="card-head">
             <div>
               <span className="eyebrow">SWAP VENUE</span>
-              <h2 id={`${idPrefix}-venue-heading`}>Demo swap at the Chainlink price</h2>
+              <h2 id={`${idPrefix}-venue-heading`}>Demo swap, not a DEX</h2>
             </div>
             <Status label="Testnet" kind="neutral" />
           </div>
           <p className="ff-prot-section-note">
-            {config.name} has no Uniswap pools. Trades fill from a demo swap contract at the Chainlink price. Your vault
-            still checks every limit and the price check.
+            {config.name} has no Uniswap pools. Trades fill from our demo swap contract&apos;s own inventory at{" "}
+            {demoVenuePrice(venueSpreadBps)}. Your vault still checks every limit and the price check.
           </p>
         </section>
       )}
@@ -1102,6 +1108,13 @@ export function VaultProtectionsPanel({
   guardProbeOverride?: GuardProbeState;
 }) {
   const client = usePublicClient({ chainId: scope.config.id });
+  const venueSpread = useDemoVenueSpreads(scope.config);
+  const oracleSwapAdapters = scope.config.adapters.filter((adapter) => adapter.kind === "oracle-swap");
+  const venueAdapter =
+    oracleSwapAdapters.find((adapter) =>
+      state.adapters.some((entry) => entry.enabled && entry.address.toLowerCase() === adapter.address.toLowerCase()),
+    ) ?? oracleSwapAdapters[0];
+  const venueSpreadBps = venueAdapter ? venueSpread(venueAdapter.address) : undefined;
   const wagmi = useConfig();
   const queryClient = useQueryClient();
   const tx = useTx();
@@ -1337,6 +1350,7 @@ export function VaultProtectionsPanel({
 
   return (
     <VaultProtectionsView
+      venueSpreadBps={venueSpreadBps}
       config={scope.config}
       state={state}
       guardProbe={guardProbe}

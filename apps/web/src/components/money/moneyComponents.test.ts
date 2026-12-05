@@ -578,8 +578,11 @@ describe("PlanResults", () => {
     expect(text).toContain("50% tUSDC");
     expect(text).toContain("Too few trades to judge yet");
     // One number beside the agent's name: the comparison with just holding. No result since hire, no Realized.
-    expect(text).toContain("COMPARED WITH JUST HOLDING · 2 TRADES");
-    expect(text).toContain("$6.61 better than just holding your deposits.");
+    // The holding comparison is the vault's own figure and says so; the agent's trade count is a separate line.
+    expect(text).toContain("YOUR VAULT VS JUST HOLDING");
+    expect(text).toContain("Your vault is $6.61 better than just holding your deposits.");
+    expect(text).toContain("Weathervane on this plan: 2 buys so far. Too few trades to judge yet.");
+    expect(text).not.toContain("COMPARED WITH JUST HOLDING · 2 TRADES");
     expect(text).not.toContain("since hire");
     expect(text).not.toContain("Realized");
     expect(text).not.toContain("RESULT SINCE HIRE");

@@ -5,8 +5,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { hederaTestnetConfig } from "@/config/chains";
-import type { ReportRow } from "@/lib/reports/stream";
-import { groupHeldRuns, reportAgentName } from "@/components/FarmhandReports";
+import { hashDomain, hashTypedData, type TypedData } from "viem";
+import vectors from "../../../../../schemas/reports/vectors.json";
+import { typedMessage } from "@/lib/reports/verify";
+import { recordRequests, type ReportRow } from "@/lib/reports/stream";
+import { PlanResults } from "@/components/money/PlanResults";
+import { groupHeldRuns, holdSentence, proofTypedData, ReportProofDialog, reportAgentName } from "@/components/FarmhandReports";
 import { MoneyTiles } from "@/components/money/MoneyTiles";
 import { formatFarmhandName, formatUsdE6 } from "@/components/money/format";
 import {
@@ -276,7 +280,86 @@ describe("activity row copy (A5)", () => {
       } as unknown as Parameters<typeof describeActivity>[0],
       (token) => (token.endsWith("1") ? { symbol: "tWBTC", decimals: 8 } : { symbol: "tUSDC", decimals: 6 }) as never,
     );
-    expect(text.summary).toBe("Price check minimum 24.90418 tUSDC · permission #2");
-    expect(text.summary).not.toMatch(/operator|Grant|enforced/);
+    // The on-chain minAmountOut is not always the price-check floor, so it is labelled as what it is.
+    expect(text.summary).toBe("Minimum received 24.90418 tUSDC · permission #2");
+    expect(text.summary).not.toMatch(/operator|Grant|enforced|Price check/);
+  });
+});
+
+
+describe("review r1 fixes", () => {
+  it("never prints the raw latest reason code in Contract details", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const code = summary.plan!.latest!.reasonCode;
+    const html = renderToStaticMarkup(createElement(MoneyTiles, { summary, explorerBaseUrl: "https://hashscan.io/testnet" }));
+    expect(html).not.toContain(code);
+    expect(stripTags(html)).toContain(`Latest signed report #${summary.plan!.latest!.sequence}`);
+  });
+
+  it("renders hold rows only from the catalog", () => {
+    expect(holdSentence({ schemaVersion: "2", reasonCode: "cooldown", summary: "The last buy was less than 6 hours ago." })).toBe(
+      "The last buy was less than 6 hours ago.",
+    );
+    expect(holdSentence({ schemaVersion: "1", reasonCode: "market-hours", summary: "agent free text" })).toBe(
+      "Held. A check before trading did not pass: outside market hours.",
+    );
+    expect(holdSentence({ schemaVersion: "1", reasonCode: "provider-hold" })).toBe("Held for a reason this version does not describe yet.");
+  });
+
+  it("labels the holding comparison as the vault's and notes other plans on an overlap vault", () => {
+    const base = loadSummary("weathervane-sell-only");
+    const withOverlap: VaultSummaryV1 = {
+      ...base,
+      overlap: {
+        plans: [
+          { planId: base.plan!.planId, kind: "hosted", farmhand: "weathervane", settingsStatus: "verified", operator: "0x1", grants: ["1"] },
+          { planId: "0xbb", kind: "hosted", farmhand: null, settingsStatus: "missing", operator: "0x1", grants: ["9"] },
+        ],
+      },
+    };
+    const single = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: base })));
+    const both = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: withOverlap })));
+    expect(single).toContain("YOUR VAULT VS JUST HOLDING");
+    expect(single).not.toContain("Includes every plan on this vault");
+    expect(both).toContain("YOUR VAULT VS JUST HOLDING");
+    expect(both).toContain("Includes every plan on this vault");
+    expect(both).not.toMatch(/JUST HOLDING · \d+ TRADES/);
+  });
+
+  it("shows the EIP-712 domains and primary types the verifier checks, matching the signed vectors", () => {
+    const reportVector = vectors.reportsV2[0];
+    const authVector = vectors.authorizations[0];
+    const record = {
+      ...reportVector.request,
+      authorization: { authorization: authVector.request.authorization, signature: authVector.request.signature },
+      receivedAt: 1,
+    } as unknown as NonNullable<ReportRow["record"]>;
+
+    const typed = proofTypedData(record);
+    expect(typed.authorization).toEqual({ domain: authVector.typedData.domain, primaryType: "ReporterAuthorization" });
+    expect(typed.report).toEqual({ domain: reportVector.typedData.domain, primaryType: "FarmhandReport" });
+
+    // The rebuilt typed data hashes to the vectors' digests and domain separators, so the dialog shows what was signed.
+    const { request, coveredBy } = recordRequests(record);
+    const auth = typedMessage(coveredBy);
+    const report = typedMessage(request);
+    expect(hashTypedData(auth)).toBe(authVector.digest);
+    expect(hashTypedData(report)).toBe(reportVector.digest);
+    expect(hashDomain({ domain: auth.domain, types: auth.types as TypedData })).toBe(vectors.domainSeparators.ReporterAuthorization);
+    expect(hashDomain({ domain: report.domain, types: report.types as TypedData })).toBe(vectors.domainSeparators.FarmhandReport);
+
+    const html = renderToStaticMarkup(
+      createElement(ReportProofDialog, {
+        row: { record, result: { status: "verified", proof: {}, payload: { kind: "hold", value: {} } } } as unknown as ReportRow,
+        onClose: () => {},
+      }),
+    );
+    const text = stripTags(html);
+    expect(text).toContain(
+      `Frog Farm Reporter Authorization · version 1 · chainId ${authVector.typedData.domain.chainId} · verifyingContract ${authVector.typedData.domain.verifyingContract}`,
+    );
+    expect(text).toContain(`Frog Farm Report · version 1 · chainId ${reportVector.typedData.domain.chainId}`);
+    expect(text).toContain("ReporterAuthorization");
+    expect(text).toContain("FarmhandReport");
   });
 });

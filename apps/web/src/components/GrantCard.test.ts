@@ -6,6 +6,7 @@ import { baseConfig, hederaTestnetConfig, type ChainConfig } from "@/config/chai
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { ORACLE_CHECK_REQUIRED_TEXT } from "@/lib/priceCheck";
 import { GrantCard } from "./GrantCard";
+import { worstCaseLine, worstCaseLossUsd } from "./GrantPermit";
 
 const VAULT = "0xc27e111111111111111111111111111111111272" as Address;
 const OWNER = "0x1111111111111111111111111111111111111111" as Address;
@@ -197,9 +198,9 @@ describe("GrantCard on the vault Permissions tab (VP1)", () => {
     expect(text.startsWith("Weathervane · sell permission")).toBe(true);
     expect(text).toContain("Up to 10 USDC per trade for WBTC. Up to 200 USDC in total.");
     expect(text).toContain("Up to 4 trades every 6 hours. Ends");
-    // 200 USDC left at a 2% pair floor: at most 4 USDC lost to bad fills.
+    // Buy: 200 USDC left at $1 and a 2% pair floor, so bad fills cost at most $4.00, paid in less WBTC.
     expect(text).toContain(
-      "If this agent's key is stolen: at most 200 USDC more can be traded, at no worse than 2% under Chainlink, so at most 4 USDC lost to bad fills",
+      "If this agent's key is stolen: at most 200 USDC more can be traded, at no worse than 2% under Chainlink, so bad fills can cost at most $4.00 at today's Chainlink price, as less WBTC received",
     );
     expect(text).toContain("It cannot withdraw or change its limits.");
     expect(text).toContain("Demo venue. Fills from our inventory at the oracle price less 50 bps. Not a DEX.");
@@ -207,6 +208,34 @@ describe("GrantCard on the vault Permissions tab (VP1)", () => {
     expect(html).toContain('<details class="read-permit-details" open="">');
     expect(text).toContain("Operator");
     expect(text).toContain("A window starts at the first trade after the last window ends, so up to 8 can land close together");
+  });
+
+  it("states a sell permission's worst case as the value of the proceeds, not in the token sold", () => {
+    const sell: GrantView = { ...makeGrant(), tokenIn: ASSET_OUT, tokenOut: ASSET_IN, maxAmountPerTrade: 200_000n, totalBudget: 1_000_000n, spent: 250_000n };
+    const text = stripTags(
+      renderToStaticMarkup(
+        createElement(GrantCard, {
+          grant: sell,
+          state: makeState(false),
+          config: { ...baseConfig, guardedAdapters: [] },
+          owner: { name: "Weathervane", role: "sell" },
+        }),
+      ),
+    );
+    // 0.0075 WBTC left at $50,000 is $375 of value; at a 2% floor, bad fills cost at most $7.50 of USDC proceeds.
+    expect(text).toContain("at most 0.0075 WBTC more can be traded, at no worse than 2% under Chainlink");
+    expect(text).toContain("so bad fills can cost at most $7.50 at today's Chainlink price, as less USDC received");
+    expect(text).not.toMatch(/at most [0-9.]+ WBTC lost/);
+  });
+
+  it("states the floor as a share when the input token has no fresh price", () => {
+    const state = makeState(false);
+    const unpriced = { ...state, tokens: state.tokens.map((token) => ({ ...token, unitUsd: undefined })) };
+    expect(worstCaseLine(makeGrant(), unpriced, baseConfig)).toContain(
+      "so each trade can return at most 2% less WBTC than the Chainlink price",
+    );
+    expect(worstCaseLossUsd(1_000_000n, 8, 50_000, 200)).toBe("$10.00");
+    expect(worstCaseLossUsd(1n, 6, 1, 200)).toBe("$0.01");
   });
 
   it("keeps the contract sentence for other screens", () => {

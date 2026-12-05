@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAddress, keccak256, toBytes, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
-import { useConfig, usePublicClient, useReadContracts, useSwitchChain } from "wagmi";
+import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
@@ -73,6 +73,7 @@ import { findFeed, findToken, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
+import { demoVenueNote, useDemoVenueSpreads } from "@/lib/demoVenue";
 import type { TokenPricing, VaultState } from "@/lib/chainReads";
 import { classifyEndedGrants, formatPlanEnded } from "@/lib/currentSettingsState";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
@@ -1675,17 +1676,6 @@ function Balances({
   );
 }
 
-const ORACLE_SWAP_SPREAD_ABI = [
-  { type: "function", name: "spreadBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint16" }] },
-] as const;
-
-/** The demo swap venue in one line, with the adapter's spread read on-chain when available. */
-export function demoVenueNote(spreadBps: number | undefined): string {
-  return spreadBps === undefined
-    ? "Demo venue. Fills from our inventory at the oracle price less a set spread. Not a DEX."
-    : `Demo venue. Fills from our inventory at the oracle price less ${spreadBps} bps. Not a DEX.`;
-}
-
 function Permissions({
   scope,
   state,
@@ -1701,24 +1691,12 @@ function Permissions({
 }) {
   const target = state.grants.find((grant) => grant.id === permit);
   const activeTarget = target && grantStatus(target, state.nowSeconds) === "active" ? target : undefined;
-  const oracleAdapters = scope.config.adapters.filter((adapter) => adapter.kind === "oracle-swap");
-  const adapterSpreads = useReadContracts({
-    contracts: oracleAdapters.map((adapter) => ({
-      address: adapter.address,
-      abi: ORACLE_SWAP_SPREAD_ABI,
-      functionName: "spreadBps",
-      chainId: scope.config.id,
-    })),
-    query: { enabled: oracleAdapters.length > 0 },
-  });
+  const venueSpread = useDemoVenueSpreads(scope.config);
   const venueNoteFor = (adapter: Address): string | undefined => {
     const info = scope.config.adapters.find((entry) => entry.address.toLowerCase() === adapter.toLowerCase());
     if (!info) return undefined;
     if (info.kind === "oracle-swap") {
-      const index = oracleAdapters.indexOf(info);
-      const read = adapterSpreads.data?.[index];
-      const bps = read?.status === "success" ? Number(read.result) : undefined;
-      return demoVenueNote(bps);
+      return demoVenueNote(venueSpread(adapter));
     }
     return scope.config.testnet && info.kind === "uniswap-v3"
       ? "Venue: our own Uniswap v3 test pool, kept near Chainlink by a keeper on testnet."
@@ -1750,7 +1728,7 @@ function Permissions({
   if (state.grants.length === 0) {
     return (
       <EmptyState
-        eyebrow="No signed contracts yet"
+        eyebrow="No permissions yet"
         title="Hire your first Farmhand"
         description="Start with Careful, Standard, or Busy limits and read the exact limits before you sign."
         art="permission-gate"

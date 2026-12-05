@@ -38,6 +38,7 @@ import {
   formatUtcShortDate,
   formatUtcTime,
 } from "./format";
+import { describeTradesSoFar } from "@/components/plan/PlanStory";
 import { describeOverlap, formatVsHoldingUsdE6 } from "./planLimits";
 import type {
   PlanAsset,
@@ -664,31 +665,35 @@ export function PlanResults({
             ? "No remaining position"
             : `Target +${planAsset.takeProfit.upPct}% above cost`;
 
-  // One number beside the agent's name: how the vault compares with just holding the deposits.
-  const tradeCountKicker = book
-    ? `${book.fills} ${book.fills === 1 ? "TRADE" : "TRADES"}`
-    : "NO TRADES YET";
+  // The holding comparison is the whole vault's: worth today minus what the deposits would be worth if held
+  // (indexer money.planTradesEffectUsdE6). It is labelled as the vault's, and the agent's own trade count is a
+  // separate, plan-scoped line, so the two scopes never share one figure.
+  const tradesSoFar = book ? describeTradesSoFar(book) : undefined;
   const comparisonBox = (isWeathervane || isTrenchDigger) && planAsset ? (
     <div className="hire-contract-box">
       <div className="money-tile-head">
-        <span className="fh-qa-kicker">COMPARED WITH JUST HOLDING · {tradeCountKicker}</span>
-        {book && book.fills > 0 && book.fills < 5 && <span className="badge">Too few trades to judge yet</span>}
+        <span className="fh-qa-kicker">YOUR VAULT VS JUST HOLDING</span>
+        <span className="badge">On-chain · Chainlink</span>
       </div>
       <p className="hire-contract-sentence">
         {hasHoldingComparison
           ? summary.money.planTradesEffectUsdE6 === "0"
-            ? "The same as just holding your deposits."
-            : `${formatVsHoldingUsdE6(summary.money.planTradesEffectUsdE6!, formatUsdE6)} than just holding your deposits.`
-          : book && book.fills > 0
-            ? "The comparison with holding needs fresh prices for every token."
-            : `Waiting for ${farmhandName}'s first trade on this plan.`}
+            ? "Your vault is worth the same as just holding your deposits."
+            : `Your vault is ${formatVsHoldingUsdE6(summary.money.planTradesEffectUsdE6!, formatUsdE6)} than just holding your deposits.`
+          : "The comparison with holding needs fresh prices for every token."}
       </p>
       {hasHoldingComparison && (
         <p className="small muted">
           If you had just held: {formatUsdE6(summary.money.holdDepositsNowUsdE6!)} · Worth today:{" "}
           {formatUsdE6(summary.money.worthTodayUsdE6)}
+          {summary.overlap || summary.previousPlans.length > 0 ? " · Includes every plan on this vault" : ""}
         </p>
       )}
+      <p className="small muted">
+        {tradesSoFar
+          ? `${farmhandName} on this plan: ${tradesSoFar}${book && book.fills < 5 ? ". Too few trades to judge yet." : "."}`
+          : `Waiting for ${farmhandName}'s first trade on this plan.`}
+      </p>
     </div>
   ) : null;
 

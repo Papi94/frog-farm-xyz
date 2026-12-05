@@ -285,7 +285,17 @@ describe("VaultProtectionsView", () => {
 
     // Hedera has no Uniswap route: the tab names the demo swap venue and never implies a Uniswap plan.
     expect(html).toContain('data-testid="swap-venue"');
-    expect(html).toContain("Demo swap at the Chainlink price");
+    // The demo venue fills below the oracle by its own spread; without the live read the copy names that spread.
+    expect(html).toContain("Demo swap, not a DEX");
+    expect(html).toContain("the Chainlink price less its set spread");
+    expect(html).not.toContain("Fills at the Chainlink price.");
+    const withSpread = renderToStaticMarkup(
+      createElement(
+        VaultProtectionsView,
+        baseViewProps({ config: hederaTestnetConfig, state: hederaVault, guardProbe: comingGuard, venueSpreadBps: 50 }),
+      ),
+    );
+    expect(withSpread).toContain("the Chainlink price less 50 bps");
     // The Custom card matches the per-token field range: 5% per token, 10% for the pair. Never 25%.
     expect(html).toContain("Price check: up to 10% below Chainlink · 5% per token");
     expect(html).toContain("0% to 5% for this token.");
