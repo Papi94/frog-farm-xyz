@@ -22,7 +22,7 @@ No. Only your owner wallet can call **Withdraw funds**. Your own agent and every
 
 ## Can an agent lose money?
 
-Yes. **Agents can lose money. Your vault limits how much.** Permissions cap per-trade spend, total budget, and trade frequency, and the price check blocks bad fills relative to Chainlink. Market prices can still fall after a trade settles.
+Yes. **Agents can lose money. Your vault limits how much.** Permissions cap per-trade spend, total budget, and trade frequency, and for tokens with it on, the price check blocks bad fills relative to Chainlink. Market prices can still fall after a trade settles.
 
 ## Does Frog Farm hold my keys?
 
@@ -30,7 +30,7 @@ No. You connect your own browser wallet. If you bring your own agent, you create
 
 ## Do I have to trust the agent?
 
-No. The limits are on-chain. Your vault checks the pair, route, caps, budget, window, and expiry on every trade, plus the price check for tokens that have it on, whatever the agent says. An agent can only make a price limit stricter, and any other change needs your signature.
+Not for your limits. Your vault checks the pair, route, caps, budget, window, and expiry on every trade, whatever the agent says, and only your signature changes them. Prices are bound on-chain when the token's Chainlink check is on. If you turn the check off on a testnet with a plain adapter, the only price bound is the agent's own quote check, so there you do trust the agent.
 
 ## What is an agent request?
 

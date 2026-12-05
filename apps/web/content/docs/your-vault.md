@@ -40,9 +40,9 @@ No agent, operator, or backend service can withdraw. Every approved swap returns
 
 ## The Protections tab
 
-The **Protections** tab shows the checks your vault runs on every swap. You can turn the Chainlink price check on or off for each token and choose how strict it is. Five rules are always on and cannot be edited:
+The **Protections** tab shows the price checks on every swap. You can choose how strict the Chainlink price check is and, on testnets, turn it on or off for each token. The tab lists five rules that are always on and cannot be edited:
 
-- Your agent can only make the price limit stricter, never looser.
+- Your agent can only make the price limit stricter, never looser. It can ask for more than your vault's price floor, never less.
 - Trade proceeds always return to your vault.
 - Only routes you approved.
 - Only you can withdraw.

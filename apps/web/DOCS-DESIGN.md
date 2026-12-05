@@ -16,7 +16,7 @@ Core principles:
 
 ## 2. Information Architecture
 
-Eight plain guides under `/docs` with static export (`output: "export"`, `trailingSlash: true`):
+Nine plain guides under `/docs` with static export (`output: "export"`, `trailingSlash: true`):
 
 | Order | Group | Slug | Title | Embedded Viz |
 | --- | --- | --- | --- | --- |

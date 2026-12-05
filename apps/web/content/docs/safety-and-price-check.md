@@ -9,9 +9,15 @@ ctaLabel: Open Vault
 ctaHref: /vault?tab=protections
 ---
 
-## Do not trust the agents
+## What is on-chain and what is not
 
-Every protection on this page is enforced on-chain by your vault or its swap adapter. None of them depends on an agent behaving well. An agent can only make a price limit stricter, never looser. Only your owner wallet can change a protection, on the **Protections** tab of your vault.
+Most protections do not depend on an agent behaving well.
+
+- **On-chain in your vault:** the permission limits, which are pair, route, per-trade cap, total budget, trade window, and expiry. Also the Chainlink price floor for tokens with the check on, and a check that your vault actually received at least the minimum output.
+- **On-chain in a guarded adapter,** when a swap goes through one: max slippage and the pool safety checks below.
+- **Off-chain in the agent:** with the check off and a plain adapter, the only price bound is the agent's own fresh quote less your slippage limit. Your vault then only requires a minimum output above zero, so a faulty or compromised agent could skip that bound.
+
+Only your owner wallet can change a protection, on the **Protections** tab of your vault.
 
 ## The price check
 
@@ -45,11 +51,10 @@ With the guarded adapter, max slippage is enforced on-chain from 0.01% to 5%, wi
 
 ## Turning the price check off
 
-Turning the Chainlink check off is an owner-only advanced choice.
+Turning the Chainlink check off is an owner-only choice, and only on testnets. Vaults built for mainnet refuse it. The **Protections** tab shows one plain line about what protects trades instead.
 
-- **With a guarded adapter,** trades use your slippage limit and the pool safety checks instead of Chainlink.
-- **With a plain adapter on testnet,** the only price protection is the agent's minimum output from a fresh quote less your slippage limit. The app warns you and asks you to type I understand before you sign.
-- **With a plain adapter on mainnet,** the app blocks it. Turn the check on or use a guarded adapter.
+- **With a guarded adapter,** trades use your slippage limit and the pool safety checks, enforced on-chain. No guarded adapter is deployed on the testnets yet.
+- **With a plain adapter,** the only price bound is the agent's own quote check. When you hire a Farmhand, the app warns that there is no on-chain price bound. When your own agent asks for such a permission, the pairing and request screens ask you to type I understand before you sign.
 
 ## On-chain vault limits versus agent rules
 
@@ -57,9 +62,9 @@ Turning the Chainlink check off is an owner-only advanced choice.
 | --- | --- | --- |
 | **Vault contract** | On-chain code | Withdrawals, token pair, route, per-trade cap, total budget, trade window, expiry, and the price check. |
 | **Guarded adapter** | On-chain code | Max slippage and the pool safety checks. |
-| **Agent code** | Off-chain runner or your own agent | Strategy signals, dip triggers, the News Gate pause, and signed reports. |
+| **Agent code** | Off-chain runner or your own agent | Strategy signals, dip triggers, the News Gate pause, signed reports, and the quote check when the price check is off. |
 
-Even if an agent has a bug, stops running, or submits a bad quote, your vault enforces every on-chain limit before funds move.
+Even if an agent has a bug, stops running, or submits a bad quote, your vault enforces every on-chain limit before funds move. The price is bound on-chain only by the Chainlink floor or a guarded adapter.
 
 ## What can go wrong
 

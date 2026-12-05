@@ -48,7 +48,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Protections",
     whereInApp: "Vault, Protections tab",
-    meaning: "The price checks your vault and swap adapter run on every trade, plus five rules that are always on.",
+    meaning: "The price checks on every trade and how strict they are, plus five rules that are always on.",
   },
   {
     term: "Agent requests",

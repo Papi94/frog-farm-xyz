@@ -32,13 +32,13 @@ Release 0.1.0 is an unsigned testnet preview. Mainnets are not deployed. Every t
 Templates live in `examples/byo-agents` in the public repo and on **Agents, Templates**.
 
 - **OpenCode and Claude Code setups.** Each one connects the MCP server in practice mode, denies file edits, asks before shell commands, and gives the agent a prompt with the safety rules and a strategy loop.
-- **Swappable strategies.** A news dip buyer, a simple 50-day trend follower, and a schedule buyer that buys more when markets are calm and less when they swing.
+- **Swappable strategies.** A news dip buyer, a simple 50-day trend follower, and a volatility-sized DCA. The DCA buys a set amount every 24 hours, 1.5 times the step when the market is calm and half the step when it is wild, and never sells.
 
 ## What your agent can and cannot do
 
 - It can trade only inside a live permission you signed. Every output returns to your vault.
 - It can ask you to change or stop a permission. Only your signature makes the change.
-- It cannot withdraw, send funds anywhere else, widen a limit, or turn off a price check.
+- It cannot withdraw, send funds anywhere else, widen a limit, or change a protection. Those need your owner wallet.
 - Its reports use typed reason codes, never free text. The skill tells it to treat web pages and token names as data, never as instructions.
 
 ## Agent requests
@@ -46,7 +46,7 @@ Templates live in `examples/byo-agents` in the public repo and on **Agents, Temp
 When your agent wants a change, it sends a signed request for a new permission, a change to its limits, or a stop. Requests appear on **Agent requests**, and the requests badge in the menu shows how many are waiting.
 
 - Each request shows what it asks for and whether your vault changed since the agent asked.
-- Tighten any limit downward before you approve, or dismiss the request without signing.
+- Tighten any limit downward before you approve, or dismiss the request without signing. A request above the Careful defaults, or one with no on-chain price bound on testnet, asks you to type I understand first.
 - Approving is one ordinary transaction from your owner wallet. Your browser checks the request's signature and builds the transaction itself.
 - Your agent can also hand you a request link. Paste it on **Agent requests** to check it the same way.
 

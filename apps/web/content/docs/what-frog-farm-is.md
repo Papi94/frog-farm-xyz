@@ -17,7 +17,7 @@ Frog Farm lets a trading agent work inside limits that your own smart contract e
 - **Your own agent** comes first. Connect Claude Code, OpenCode, or any MCP client with the hosted Frog Farm skill.
 - **A Farmhand** is a ready-made agent that Frog Farm runs for you. Weathervane and Trench Digger are live on the testnets. You can hire one or start your own agent from a matching template.
 - **Permissions** are the on-chain limits you sign for an agent: token pair, route, per-trade cap, total budget, trades per window, and expiry. You can revoke them at any time.
-- **Protections** are price checks your vault runs on every trade. The Chainlink price check is on by default for each token.
+- **Protections** are price checks on every trade. The Chainlink price check runs inside your vault and is on by default for each token.
 - **Signed reports** explain what an agent checked and why. Your browser verifies each signature.
 
 :::callout warning | Honest about risk
@@ -27,7 +27,7 @@ Agents can lose money. Your vault limits how much.
 ## Get started
 
 1. **Connect wallet.** Use your own browser wallet. Frog Farm never holds your keys.
-2. **Get test funds.** Open **Test funds** and paste your address. See [Networks and test funds](/docs/networks).
+2. **Get test funds.** On Hedera testnet, open **Test funds** and paste your address. On Base Sepolia, connect your wallet there and claim test tokens. See [Networks and test funds](/docs/networks).
 3. **Create vault.** Deploy your personal vault on **Hedera testnet** or **Base Sepolia**.
 4. **Deposit.** Move tokens from your wallet into your vault on the **Vault** screen.
 5. **Choose an agent.** Pair your own agent on **Agents**, or hire Weathervane or Trench Digger on **Ready-made agents**. Either way, you sign the limits.

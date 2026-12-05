@@ -18,7 +18,7 @@ You sign permissions with your owner wallet in one on-chain transaction. For you
 | **Token pair and route** | Exact input token, output token, swap adapter, and route. |
 | **Most per trade** | Maximum input amount spent in any single swap. |
 | **Total budget** | Maximum total input spend across the permission lifetime. |
-| **Trades per window** | Maximum trades per rolling window. The Standard choice allows 4 every 6 hours. |
+| **Trades per window** | Maximum trades per window. A window starts with the first trade after the last one ended. The Standard choice allows 4 every 6 hours. |
 | **Expiry** | Exact UTC date and time when trading stops automatically. |
 | **The price check** | For tokens with the check on, output must stay at or above Chainlink less your allowed spread. |
 
@@ -42,7 +42,7 @@ You stay in control after signing:
 - **Change limits:** Open an active permission on **Vault** and update your caps or expiry. Clicking **Keep the same total** carries over only your remaining unused budget instead of starting a fresh full budget.
 - **Approve agent requests:** Your own agent can ask for a change on **Agent requests**. You can tighten it or dismiss it.
 - **Revoke permissions:** Open **Revoke permissions** to cancel an active permission on-chain. Every later trade attempt reverts. Your tokens stay in your vault.
-- **Weaker protections can end permissions.** On newer vaults, turning a token's price check off, raising its spread, or changing its feed cancels every permission that uses that token. The app lists them before you sign, and you sign new ones under the new settings.
+- **Weaker protections can end permissions.** On vaults from the newest contract, some token changes cancel the permissions that use that token: removing the token, or, while its price check is on, turning the check off, changing its feed, raising its spread, or raising its maximum feed age. The app lists the affected permissions before you sign, and you sign new ones under the new settings. The vaults deployed on the testnets today predate this rule.
 
 ## Next step
 

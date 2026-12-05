@@ -188,7 +188,14 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     expect(protections).toContain("Max slippage");
     expect(protections).toContain("Pool live price against its recent average.");
     expect(protections).toContain("Pool live price against Chainlink.");
-    expect(protections).toMatch(/With a plain adapter on mainnet, the app blocks it\./);
+    expect(protections).toContain("Vaults built for mainnet refuse it.");
+    expect(protections).toContain("Off-chain in the agent:");
+    expect(protections).not.toMatch(/Every protection on this page is enforced on-chain/);
+
+    const permissions = text("hiring-an-agent");
+    expect(permissions).toContain("raising its maximum feed age");
+    expect(permissions).toContain("The vaults deployed on the testnets today predate this rule.");
+    expect(permissions).not.toMatch(/rolling window/);
 
     const activity = text("activity-and-results");
     expect(activity).toContain("Wallet sign-in");
@@ -199,6 +206,9 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     expect(networks).toMatch(/Base Sepolia: tokens only\./);
     expect(networks).toContain("pool keeper");
     expect(networks).not.toMatch(/blocks test buys|mispriced/i);
+    expect(networks).toContain("hosted Farmhands, and their signed reports");
+    expect(activity).toContain("Base Sepolia has no intake for your own agent's reports yet.");
+    expect(byo).toContain("Base Sepolia has no intake for them yet.");
 
     const brief = renderToStaticMarkup(createElement(RosterBriefView));
     expect(brief).not.toMatch(/coming soon/i);

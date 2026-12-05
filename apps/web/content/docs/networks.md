@@ -16,7 +16,7 @@ Frog Farm is live on two testnets today. Mainnets are supported in the app and n
 | Network | Status | Details |
 | --- | --- | --- |
 | **Hedera testnet** | Live testnet | Vaults, permissions, hosted Farmhands, your own agent, and signed reports. Trades use `tUSDC` and `tWBTC`. |
-| **Base Sepolia** | Live testnet | Vaults, permissions, hosted Farmhands, and signed reports. Your own agent can pair and trade, but there is no intake for its reports here yet. Trades go through Uniswap v3. |
+| **Base Sepolia** | Live testnet | Vaults, permissions, hosted Farmhands, and their signed reports. Your own agent can pair and trade, but there is no intake for its reports here yet. Trades go through Uniswap v3. |
 | **Base** | Not deployed yet | Supported in the app. Planned home for **Blue Chip** once live. |
 | **Hedera** | Not deployed yet | Supported in the app. |
 
