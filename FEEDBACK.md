@@ -15,7 +15,7 @@ Frog Farm is a vault that lets owners hire automated agents, called Farmhands, u
 
 ## What worked well
 
-- **The packed v3 path suits allowlisting by hash.** A route is one canonical byte string, so the vault can store `keccak256(route)` in the owner's grant and check it at execution. The adapter validates the path's ends in three lines ([`UniswapV3Adapter.sol#L50-L52`](contracts/src/adapters/UniswapV3Adapter.sol#L50-L52)), and the Go and TypeScript encoders apply the same length rules.
+- **The packed v3 path suits allowlisting by hash.** A route is one canonical byte string, so the vault can store `keccak256(route)` in the owner's grant and check it at execution. The adapter validates the path's ends in three lines ([`UniswapV3Adapter.sol#L55-L57`](contracts/src/adapters/UniswapV3Adapter.sol#L55-L57)), and the Go and TypeScript encoders apply the same length rules.
 - **SwapRouter02 takes an explicit recipient and minimum output.** The adapter sets the recipient to the calling vault and passes the vault's oracle floor as `amountOutMinimum`. A contract caller needs no Permit2. Approvals are scoped to one trade and reset to zero afterwards.
 - **v4 `unlock` is a clean primitive for a narrow adapter.** A single-hop adapter that pays only what the swap owes and returns unused input took about 150 lines. `abi.encode(PoolKey)` is a fixed 160 bytes, so a grant pins the exact pool, including its fee and hooks contract.
 - **Forking live Base pools worked.** Foundry fork tests against the v3 and v4 NVDAc/USDC pools showed delivery to the vault, rejection below the oracle floor, rejection of ungranted routes, and revocation, all at a pinned block.
@@ -36,7 +36,7 @@ A read-only check at block 67,451,062 (2026-12-04 19:21 UTC): Chainlink ETH/USD 
 | 3000 | $4,066 per ETH | 38% (below the floor) | $4,040 per ETH | 259% |
 | 10000 | $15,050 per ETH | 10% (below the floor) | $1,908 per ETH | 123% |
 
-Buys get far less than the Chainlink value and sells get more, at every fee tier, so the pools are mispriced rather than merely shallow. Quotes this small in thin testnet pools are noisy, though, as the spread of the sell prices across tiers shows, so treat the per-tier numbers as rough. Because sells clear any oracle check, a setup that is broken for buys can look healthy. Our web app reports the result on the permit review ([`routeAvailability.ts#L35-L100`](apps/web/src/lib/routeAvailability.ts#L35-L100)), and we deployed our own test pool to show a working swap (see below).
+Buys get far less than the Chainlink value and sells get more, at every fee tier, so the pools are mispriced rather than merely shallow. Quotes this small in thin testnet pools are noisy, though, as the spread of the sell prices across tiers shows, so treat the per-tier numbers as rough. Because sells clear any oracle check, a setup that is broken for buys can look healthy. Our web app reports the result on the permit review ([`routeAvailability.ts#L30-L107`](apps/web/src/lib/routeAvailability.ts#L30-L107)), and we deployed our own test pool to show a working swap (see below).
 
 **Suggestion:** state on the deployments page that testnet pools are not kept near a reference price. Better still, keep one priced pair per testnet, such as a faucet token pair with liquidity rebalanced against Chainlink, so integrators can test price-bounded swaps.
 
