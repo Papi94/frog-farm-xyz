@@ -366,7 +366,7 @@ function FillsSection({
     <section className="money-fills-section" aria-label="Trades behind the cost basis">
       <div className="money-tile-head">
         <span className="fh-qa-kicker">TRADES</span>
-        <span className="badge">
+        <span className="small muted">
           On-chain · {bookFillCount} {bookFillCount === 1 ? "fill" : "fills"}
         </span>
       </div>
@@ -673,7 +673,7 @@ export function PlanResults({
     <div className="hire-contract-box">
       <div className="money-tile-head">
         <span className="fh-qa-kicker">YOUR VAULT VS JUST HOLDING</span>
-        <span className="badge">On-chain · Chainlink</span>
+        <span className="small muted">On-chain · Chainlink</span>
       </div>
       <p className="hire-contract-sentence">
         {hasHoldingComparison
@@ -706,7 +706,7 @@ export function PlanResults({
         <MetricTile
           key="td-value"
           label="CURRENT VALUE"
-          badge={<span className="badge badge-info">{assetPriceBadgeText}</span>}
+          badge={<span className="small muted">{assetPriceBadgeText}</span>}
           value={formatUsdE8(book.valueE8)}
         >
           <p className="small muted">
@@ -722,7 +722,7 @@ export function PlanResults({
         <MetricTile
           key="td-avg"
           label="AVERAGE BUY PRICE"
-          badge={<span className="badge">On-chain</span>}
+          badge={<span className="small muted">On-chain</span>}
           value={formatPriceE8(book.avgCostE8)}
         >
           <p className="small muted">Per {assetSymbol} across own fills</p>
@@ -733,7 +733,7 @@ export function PlanResults({
       <MetricTile
         key="td-bought"
         label="AMOUNT BOUGHT"
-        badge={<span className="badge">On-chain</span>}
+        badge={<span className="small muted">On-chain</span>}
         value={formatTokenRaw(book.bought, planAsset.asset.decimals, assetSymbol)}
       >
         <p className="small muted">
@@ -754,7 +754,7 @@ export function PlanResults({
         <MetricTile
           key="wv-avg"
           label={`AVG COST OF HELD ${assetSymbol.toUpperCase()}`}
-          badge={<span className="badge">On-chain</span>}
+          badge={<span className="small muted">On-chain</span>}
           value={formatPriceE8(book.avgCostE8)}
         >
           <p className="small muted">
@@ -770,7 +770,7 @@ export function PlanResults({
       <MetricTile
         key="wv-position"
         label="POSITION IN VAULT"
-        badge={<span className="badge">On-chain</span>}
+        badge={<span className="small muted">On-chain</span>}
         value={formatTokenRaw(book.vaultHoldsRaw, planAsset.asset.decimals, assetSymbol)}
       >
         <p className="small muted">
@@ -793,7 +793,7 @@ export function PlanResults({
           <div className="money-overlap-row">
             <span>{overlap.text}</span>
             {onStopOverlap && (
-              <button type="button" className="btn btn-danger btn-small" onClick={onStopOverlap}>
+              <button type="button" className="game-btn game-btn-danger game-btn-sm" onClick={onStopOverlap}>
                 {overlap.button}
               </button>
             )}
@@ -911,7 +911,7 @@ export function PlanResults({
               <div className="hire-contract-box">
                 <div className="money-tile-head">
                   <span className="fh-qa-kicker">YOUR COST BASIS · OWN BUYS ONLY</span>
-                  <span className="badge">On-chain fills</span>
+                  <span className="small muted">On-chain fills</span>
                 </div>
                 <p className="hire-contract-sentence">{costBasisSentence}</p>
                 {hasWithdrawnAfterBuy && book && (
@@ -936,7 +936,7 @@ export function PlanResults({
                       <span className="badge">
                         Sell {plan.settings.exit.sellSharePct}% · then {plan.settings.exit.after}
                       </span>
-                      <span className="badge badge-info">{assetPriceBadgeText}</span>
+                      <span className="small muted">{assetPriceBadgeText}</span>
                     </div>
                   </div>
 
@@ -1019,7 +1019,7 @@ export function PlanResults({
                             ? `In the market · ${stance.assetPct}% ${stance.assetSymbol} · ${stance.stablePct}% ${stance.stableSymbol}`
                             : `In cash · 100% ${stance.stableSymbol}`}
                     </strong>
-                    <span className="badge badge-info">{stancePriceBadgeText}</span>
+                    <span className="small muted">{stancePriceBadgeText}</span>
                   </div>
 
                   {stance.status === "ready" ? (
@@ -1066,7 +1066,7 @@ export function PlanResults({
                         ? `Moves back to ${stableSymbol} and pauses if the loss stop trips.`
                         : "Pauses trading and holds your current tokens if the loss stop trips."}
                     </span>
-                    <span className="badge">Plan rule</span>
+                    <span className="small muted">Plan rule</span>
                   </div>
                 )}
 
@@ -1075,7 +1075,7 @@ export function PlanResults({
                     <span className="small">
                       <strong>Final day rule:</strong> Sells back to cash 24 hours before the plan ends.
                     </span>
-                    <span className="badge">Plan rule</span>
+                    <span className="small muted">Plan rule</span>
                   </div>
                 )}
 
@@ -1126,7 +1126,7 @@ export function PlanResults({
                         ? "YOUR OWN AGENT · SCOPED ON-CHAIN LIMITS"
                         : "PLAN STATUS"}
                   </span>
-                  <span className="badge">On-chain block {summary.asOf.block}</span>
+                  <span className="small muted">On-chain block {summary.asOf.block}</span>
                 </div>
                 <p className="hire-contract-sentence">
                   {unverifiedSettingsStatus

@@ -402,7 +402,7 @@ export function ValueChart({
             <Icon name="activity" /> Vault value over time
           </h2>
           <div className="actions">
-            <span className="badge">On-chain balances · Chainlink rounds</span>
+            <span className="small muted">On-chain balances · Chainlink rounds</span>
             {testnet && <Status label="Testnet USD" kind="warning" />}
           </div>
         </div>
@@ -684,9 +684,7 @@ export function ValueChart({
               <span className="fh-qa-kicker">
                 {formatUtcDateTime(activeMarker.t)} · {activeMarkerInfo.kindLabel}
               </span>
-              <span className="badge">
-                {activeMarker.roundId ? `Chainlink round ${activeMarker.roundId}` : `Block ${activeMarker.block}`}
-              </span>
+              <span className="small muted">Block {activeMarker.block}</span>
             </div>
             <strong>{activeMarkerInfo.headline}</strong>
             <p className="small muted mono">
@@ -701,6 +699,14 @@ export function ValueChart({
                 shortAddress(activeMarker.txHash)
               )}
             </p>
+            {activeMarker.roundId && (
+              <details className="game-fine-print">
+                <summary>Read the fine print</summary>
+                <div className="game-fine-print-body">
+                  <p className="small mono">Chainlink round {activeMarker.roundId}</p>
+                </div>
+              </details>
+            )}
           </div>
         )}
 

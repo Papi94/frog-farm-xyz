@@ -495,6 +495,8 @@ function DripTransferLinks({
 // ---------------------------------------------------------------------------------------------------------------------
 
 export interface DripCardViewProps {
+  /** Renders the send button in wood when another button on the screen is the one gold action. */
+  secondary?: boolean;
   config: ChainConfig;
   /** Current text in the recipient address field. Connected wallet only prefills this; wallet connection is not required. */
   addressInput: string;
@@ -558,6 +560,7 @@ export function DripCardView({
   onRequestDrip,
   onRetry,
   variant = "card",
+  secondary = false,
 }: DripCardViewProps) {
   const inputId = useId();
   const errorId = useId();
@@ -860,7 +863,7 @@ export function DripCardView({
           ) : (
             <button
               type="submit"
-              className="game-btn game-btn-gold game-btn-sm"
+              className={secondary ? "game-btn game-btn-wood game-btn-sm" : "game-btn game-btn-gold game-btn-sm"}
               disabled={!canSubmit}
             >
               <Icon name="sprout" /> {buttonLabel}
@@ -964,11 +967,13 @@ function DripCardSession({
   variant,
   contextNote,
   onClaimed,
+  secondary = false,
 }: {
   config: ChainConfig;
   drip: DripConfig;
   account?: Address;
   variant: "card" | "inline";
+  secondary?: boolean;
   contextNote?: string;
   onClaimed?: () => void;
 }) {
@@ -1277,6 +1282,7 @@ function DripCardSession({
       onRetry={() => {
         void statusQuery.refetch();
       }}
+      secondary={secondary}
       variant={variant}
     />
   );
@@ -1462,7 +1468,7 @@ export function FaucetCardView({
 
             <p className="small muted">Already have gas? Claim test tokens directly from the faucet contract.</p>
 
-            {loading && !status ? (
+            {account && loading && !status ? (
               <p className="small muted">Checking test token faucet on {config.name}…</p>
             ) : readError && !status ? (
               <p className="small muted">Could not read the test token faucet right now.</p>
@@ -1845,10 +1851,13 @@ export function FaucetCard({
   variant = "card",
   contextNote,
   onClaimed,
+  secondary = false,
 }: {
   variant?: "card" | "inline";
   contextNote?: string;
   onClaimed?: () => void;
+  /** Renders "Send test funds" in wood, for screens where another button is the one gold action. */
+  secondary?: boolean;
 }) {
   const { config, account, walletChainId } = useFarm();
 
@@ -1863,6 +1872,7 @@ export function FaucetCard({
         variant={variant}
         contextNote={contextNote}
         onClaimed={onClaimed}
+        secondary={secondary}
       />
     );
   }

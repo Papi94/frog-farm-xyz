@@ -150,7 +150,8 @@ describe("MoneyTiles", () => {
     expect(text).toContain("Partial USD total");
     expect(text).toContain("A held or deposited token has no Chainlink price feed yet.");
     expect(text).toContain("Farmhands can't trade on this network yet. Your vault still holds your tokens.");
-    expect(html).toContain("ff-metric-grid--2");
+    // Worth today is shown once, in the header; the tile grid keeps only net deposited here.
+    expect(html).toContain("ff-metric-grid--1");
   });
 
   it("gates per-token dollar display on priceStatus === fresh so stale worthTodayUsdE6 never renders dollars", () => {
@@ -169,7 +170,7 @@ describe("MoneyTiles", () => {
     const html = renderToStaticMarkup(createElement(MoneyTiles, { summary: staleWithWorth }));
     const text = stripTags(html);
 
-    expect(text).toContain("0.00293 tWBTC · Price unavailable right now");
+    expect(text).toContain("0.00293 tWBTC · price unavailable right now");
     expect(text).not.toContain("0.00293 tWBTC · $155.22");
     expect(text).toContain("350.00 tUSDC · $350.00");
   });
@@ -1055,7 +1056,8 @@ describe("MoneyActions & WalletPreview", () => {
     expect(text).not.toContain("Before your wallet opens");
     expect(text).not.toContain("Your wallet will show");
     expect(text).not.toContain("never advises");
-    expect(text).toContain("Owner wallet only");
+    expect(text).toContain("Only you can withdraw");
+    expect(text).not.toContain("Owner wallet only");
   });
 
   it("emits only one 'deposit' action with unique keys for a running no-cash plan with zero balances", () => {
@@ -1162,7 +1164,8 @@ describe("MoneyActions & WalletPreview", () => {
 
     const tilesText = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: wvSummary })));
     const wvResultsText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: wvSummary })));
-    expect(tilesText).toContain("Oldest price 18:36 UTC");
+    // No token carries this oldest time in the fixture, so the header falls back to the plain oldest-price label.
+    expect(tilesText).toContain("Oldest price from 18:36 UTC");
     expect(wvResultsText).toContain("Chainlink · 18:36 UTC");
     expect(wvResultsText).not.toContain("Chainlink · 02:30 UTC");
 

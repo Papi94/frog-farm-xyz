@@ -358,6 +358,29 @@ function VaultDiscoveryEmpty({ scope }: { scope: VaultScope }) {
   );
 }
 
+/** "2 more active limits on this vault, from an earlier Farmhand plan." from chain reads, or null when there are none. */
+export function describeOtherChainLimits(
+  state: Pick<VaultState, "grants" | "nowSeconds">,
+  summary: Parameters<typeof resolvePermissionOwner>[2],
+  farmhandOperator?: string,
+): string | null {
+  const planGrants = new Set((summary?.plan?.grants ?? []).map((grant) => grant.grantId));
+  const others = state.grants.filter(
+    (grant) => grantStatus(grant, state.nowSeconds) === "active" && !planGrants.has(grant.id.toString()),
+  );
+  if (others.length === 0) return null;
+  const owners = [
+    ...new Set(
+      others.map((grant) => {
+        const name = resolvePermissionOwner(grant.id, grant.operator, summary, formatFarmhandName, farmhandOperator).name;
+        return name === "Earlier Farmhand plan" ? "an earlier Farmhand plan" : name === "Agent" ? "another agent" : `a ${name} plan`;
+      }),
+    ),
+  ];
+  const list = owners.length <= 1 ? owners.join("") : `${owners.slice(0, -1).join(", ")} and ${owners[owners.length - 1]}`;
+  return `${others.length} more active ${others.length === 1 ? "limit" : "limits"} on this vault, from ${list}.`;
+}
+
 function VaultBody({
   scope,
   vault,
@@ -1081,9 +1104,14 @@ function VaultBody({
     activityQuery.sessionAddress,
   ]);
 
+  // Other live limits on the vault from chain reads, so the header never implies the plan's tokens are the only ones.
+  const otherLimitsText = state && summaryData?.plan ? describeOtherChainLimits(state, summaryData, scope.config.farmhandOperator) : undefined;
+
   return (
     <>
       <VaultMoneyHeader
+        otherLimitsText={otherLimitsText}
+        viewerIsOwner={scope.isOwner}
         config={scope.config}
         vaultName={scope.name}
         nowSeconds={nowSeconds}
@@ -1142,6 +1170,7 @@ function VaultBody({
       <div className="ws-vault-body" id="vault-tab-panel" role="tabpanel" aria-labelledby={`vault-tab-${tab}`}>
         {tab === "overview" && (
           <VaultOverviewContent
+            viewerIsOwner={scope.isOwner}
             config={scope.config}
             vaultName={scope.name}
             nowSeconds={nowSeconds}
@@ -1333,7 +1362,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
                 <Icon name="permit" /> Add an agent
               </Link>
               <Link
-                className="btn btn-danger btn-small"
+                className="game-btn game-btn-danger game-btn-sm"
                 title="Permanently revoke Farmhand trading access"
                 href={vaultHref("/revoke", state.address)}
               >
@@ -1454,7 +1483,7 @@ function StockBarnCard({
 
   return (
     <>
-      {!showInlineFaucet && <FaucetCard variant="card" onClaimed={refresh} />}
+      {!showInlineFaucet && <FaucetCard variant="card" onClaimed={refresh} secondary />}
       <DepositForm
         config={config}
         vault={state.address}
@@ -1481,7 +1510,7 @@ function StockBarnCard({
         onConfirmed={refresh}
         onRefresh={refresh}
         onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-        faucetSlot={showInlineFaucet ? <FaucetCard variant="inline" contextNote={lowGasNote} onClaimed={refresh} /> : undefined}
+        faucetSlot={showInlineFaucet ? <FaucetCard variant="inline" contextNote={lowGasNote} onClaimed={refresh} secondary /> : undefined}
         forceFaucetSlot={lowGas}
         sectionRef={sectionRef}
         initialSelection={initialDepositToken}
@@ -1615,13 +1644,13 @@ function Balances({
                         <Status label="Price check on" kind="success" />
                       )}
                     </td>
-                    <td>
+                    <td data-label="Chainlink feed">
                       {c.allowed && c.feed !== zeroAddress
                         ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed)
                         : "No feed"}
                     </td>
-                    <td>{c.allowed ? formatBps(c.maxSpreadBps) : "-"}</td>
-                    <td>{c.allowed ? formatDuration(c.maxStaleness) : "-"}</td>
+                    <td data-label="Max spread">{c.allowed ? formatBps(c.maxSpreadBps) : "-"}</td>
+                    <td data-label="Max age">{c.allowed ? formatDuration(c.maxStaleness) : "-"}</td>
                   </tr>
                 );
               })}
@@ -1665,7 +1694,7 @@ function Balances({
             </span>
             <Status label={a.enabled ? "Enabled" : "Disabled"} kind={a.enabled ? "success" : "neutral"} />
             {a.enabled && (
-              <button type="button" className="btn btn-danger btn-small" onClick={() => tx.open(a.address, false)}>
+              <button type="button" className="game-btn game-btn-danger game-btn-sm" onClick={() => tx.open(a.address, false)}>
                 Disable adapter
               </button>
             )}
@@ -1742,6 +1771,8 @@ function Permissions({
     );
   }
 
+  // One gold action per tab: on an empty vault the header's Deposit leads, so Add an agent waits in wood.
+  const vaultFunded = state.tokens.some((token) => (token.balance ?? 0n) > 0n);
   const ordered = target ? [target, ...state.grants.filter((grant) => grant.id !== target.id)] : state.grants;
   const activeList = ordered.filter((g) => grantStatus(g, state.nowSeconds) === "active");
   const retiredList = ordered.filter((g) => grantStatus(g, state.nowSeconds) !== "active");
@@ -1757,7 +1788,7 @@ function Permissions({
       venueNote={venueNoteFor(g.adapter)}
       footer={
         <div className="read-permit-actions">
-          {grantStatus(g, state.nowSeconds) === "active" && (
+          {scope.isOwner && grantStatus(g, state.nowSeconds) === "active" && (
             <>
               <button
                 type="button"
@@ -1771,7 +1802,7 @@ function Permissions({
               </button>
               <button
                 type="button"
-                className="btn btn-danger btn-small"
+                className="game-btn game-btn-danger game-btn-sm"
                 title="Revoke these limits on-chain for good"
                 onClick={(event) => {
                   pauseTrigger.current = event.currentTarget;
@@ -1799,14 +1830,19 @@ function Permissions({
             Each agent&apos;s signed limits, with exact on-chain spend and trades left. Change limits or stop any agent anytime.
           </p>
         </div>
-        <div className="actions">
-          <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
-            <Icon name="permit" /> Add an agent
-          </Link>
-          <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", scope.vault)}>
-            <Icon name="gate" /> Revoke access
-          </Link>
-        </div>
+        {scope.isOwner && (
+          <div className="actions">
+            <Link
+              className={`game-btn ${vaultFunded ? "game-btn-gold" : "game-btn-wood"} game-btn-sm`}
+              href={vaultHref("/permissions", scope.vault)}
+            >
+              <Icon name="permit" /> Add an agent
+            </Link>
+            <Link className="game-btn game-btn-danger game-btn-sm" href={vaultHref("/revoke", scope.vault)}>
+              <Icon name="gate" /> Revoke access
+            </Link>
+          </div>
+        )}
       </div>
 
       {state.omittedGrants > 0n && (

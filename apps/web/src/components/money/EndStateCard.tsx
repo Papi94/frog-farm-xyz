@@ -484,7 +484,7 @@ export function buildEndStateView(
 
 function buttonClassFor(tone: EndStateActionButton["tone"]): string {
   if (tone === "primary") return "game-btn game-btn-gold game-btn-sm";
-  if (tone === "danger") return "btn btn-danger btn-small";
+  if (tone === "danger") return "game-btn game-btn-danger game-btn-sm";
   return "game-btn game-btn-wood game-btn-sm";
 }
 

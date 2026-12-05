@@ -205,8 +205,10 @@ describe("GrantCard on the vault Permissions tab (VP1)", () => {
     );
     expect(text).toContain("It cannot withdraw or change its limits.");
     expect(text).toContain("Demo venue. Fills from our inventory at the oracle price less 50 bps. Not a DEX.");
-    // Grant details open by default, with the technical terms one click down.
-    expect(html).toContain('<details class="read-permit-details" open="">');
+    // Grant details are collapsed, with a one-row summary; the technical terms sit one click down.
+    expect(html).toContain('<details class="read-permit-details">');
+    expect(html).not.toContain('<details class="read-permit-details" open');
+    expect(text).toContain("Grant details · #1 · operator 0x2222…2222");
     expect(text).toContain("Operator");
     expect(text).toContain("A window starts at the first trade after the last window ends, so up to 8 can land close together");
   });

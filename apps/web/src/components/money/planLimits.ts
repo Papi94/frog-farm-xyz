@@ -47,7 +47,11 @@ function joinWords(words: readonly string[]): string {
  * Describes the live permissions of the vault's plan in exact on-chain units. Returns null when the
  * plan has no live permission or a token in one is unknown, so the row never shows a guessed number.
  */
-export function describePlanLimits(summary: VaultSummaryV1, nowSeconds?: string, agent = "Your agent"): PlanLimitsText | null {
+export function describePlanLimits(
+  summary: VaultSummaryV1,
+  nowSeconds?: string,
+  agent = "Your agent",
+): PlanLimitsText | null {
   const plan = summary.plan;
   if (!plan || plan.state === "finished") return null;
   const grants = livePlanGrants(plan, nowSeconds ?? summary.asOf.time);
@@ -92,7 +96,9 @@ export function describePlanLimits(summary: VaultSummaryV1, nowSeconds?: string,
 
   return {
     headline: `${agent} can ${tradeParts.join(", and ")}, until ${formatUtcDay(endsAt, false)}. It cannot withdraw.`,
-    detail: `${pace} It also cannot change its limits or trade any token except ${joinWords([...symbols])}.`,
+    // The token list describes this agent's limits only. Other limits on the vault are named separately, so this
+    // line stays true however many grants exist.
+    detail: `${pace} It also cannot change its limits. Its limits cover only ${joinWords([...symbols])}.`,
     used: usedParts.join(" · "),
     grants: grantLines,
   };
@@ -167,7 +173,43 @@ export function resolvePermissionOwner(
   const planGrant = plan?.grants.find((grant) => grant.grantId === id);
   if (plan && planGrant) return { name: name(plan.farmhand, plan.kind, plan.settingsStatus), role: planGrant.role };
   const overlapping = summary?.overlap?.plans.find((entry) => entry.grants.includes(id));
-  if (overlapping) return { name: name(overlapping.farmhand, overlapping.kind, overlapping.settingsStatus) };
-  if (farmhandOperator && operator.toLowerCase() === farmhandOperator.toLowerCase()) return { name: "Farmhand" };
+  if (overlapping) {
+    return {
+      name:
+        overlapping.kind === "hosted" && (overlapping.settingsStatus !== "verified" || !overlapping.farmhand)
+          ? "Earlier Farmhand plan"
+          : name(overlapping.farmhand, overlapping.kind, overlapping.settingsStatus),
+    };
+  }
+  if (farmhandOperator && operator.toLowerCase() === farmhandOperator.toLowerCase()) return { name: "Earlier Farmhand plan" };
   return { name: "Agent" };
+}
+
+/**
+ * Other live limits on the vault besides the current plan's, from the summary's overlap list, named by their plan:
+ * "2 more active limits on this vault, from an earlier Farmhand plan." Null when the current plan's are the only ones.
+ */
+export function describeOtherLiveLimits(
+  summary: VaultSummaryV1,
+  name: (farmhand: string | null, kind: SummaryPlan["kind"], settingsStatus: SummaryPlan["settingsStatus"]) => string,
+): string | null {
+  if (!summary.overlap) return null;
+  const currentId = summary.plan?.planId.toLowerCase();
+  const current = new Set((summary.plan?.grants ?? []).map((grant) => grant.grantId));
+  const others = summary.overlap.plans.filter((entry) => entry.planId.toLowerCase() !== currentId);
+  const grantIds = new Set(others.flatMap((entry) => entry.grants).filter((id) => !current.has(id)));
+  if (grantIds.size === 0) return null;
+  const owners = [
+    ...new Set(
+      others.map((entry) =>
+        entry.kind === "byo"
+          ? "your own agent"
+          : entry.settingsStatus === "verified" && entry.farmhand
+            ? `a ${name(entry.farmhand, entry.kind, entry.settingsStatus)} plan`
+            : "an earlier Farmhand plan",
+      ),
+    ),
+  ];
+  const count = grantIds.size;
+  return `${count} more active ${count === 1 ? "limit" : "limits"} on this vault, from ${joinWords(owners)}.`;
 }

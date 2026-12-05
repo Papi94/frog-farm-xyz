@@ -26,7 +26,8 @@ import {
   formatUsdE6,
   formatUtcTime,
 } from "./format";
-import { describePlanLimits, formatVsHoldingUsdE6 } from "./planLimits";
+import { AddressText } from "@/components/ui";
+import { describeOtherLiveLimits, describePlanLimits, formatVsHoldingUsdE6 } from "./planLimits";
 import type { VaultSummaryV1 } from "./types";
 
 /** One configured Chainlink feed for a vault token. */
@@ -76,6 +77,10 @@ export interface MoneyTilesProps {
   payloadSessionAddress?: Address | null;
   /** The chain's configured price feeds, so each price names its feed, links it, and states its heartbeat. */
   feeds?: readonly PriceFeedRef[];
+  /** True only when the connected wallet is this vault's owner. Anyone else, or no wallet, sees the vault view only. */
+  viewerIsOwner?: boolean;
+  /** Other live limits from chain reads. Undefined falls back to the summary's overlap list. */
+  otherLimitsText?: string | null;
   /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
   walletSession?: WalletSessionState;
 }
@@ -102,6 +107,8 @@ export function MoneyTiles({
   payloadSessionAddress = null,
   walletSession,
   feeds = [],
+  viewerIsOwner = true,
+  otherLimitsText,
 }: MoneyTilesProps) {
   const basketTabsId = useId();
   const [selectedTokenKey, setSelectedTokenKey] = useState<string>(initialSelectedToken.toLowerCase());
@@ -118,10 +125,18 @@ export function MoneyTiles({
   const ownerUrl = formatExplorerAddressUrl(explorerBaseUrl, summary.owner);
 
   const oldestPriceAt = money.pricing.oldestPriceAt;
-  // The total uses every token's price; the badge names the oldest one so it never reads as tWBTC's age.
-  const worthSourceBadge = oldestPriceAt
-    ? `Oldest price ${formatUtcTime(oldestPriceAt)}`
-    : "Chainlink · partial";
+  // The total uses every token's price. Name the token whose price is oldest, so it never reads as another's age.
+  const oldestToken = oldestPriceAt
+    ? money.byToken.find((token) => token.priceUpdatedAt === oldestPriceAt)
+    : undefined;
+  const worthSourceText = oldestPriceAt
+    ? oldestToken
+      ? `${oldestToken.symbol} price from ${formatUtcTime(oldestPriceAt)}`
+      : `Oldest price from ${formatUtcTime(oldestPriceAt)}`
+    : "Some prices unavailable";
+  const isEmpty = money.byToken.every((token) => BigInt(token.balanceNowRaw) === 0n);
+  // One gold action per tab: Deposit leads only on an empty vault.
+  const depositClass = isEmpty ? "game-btn game-btn-gold game-btn-sm" : "game-btn game-btn-wood game-btn-sm";
 
   // One result for the whole vault: worth today against net deposited.
   const gainLabel = formatDirectionUsdE6(money.gainLossUsdE6);
@@ -148,7 +163,10 @@ export function MoneyTiles({
   const agentName = summary.plan
     ? formatFarmhandName(summary.plan.farmhand, summary.plan.kind, summary.plan.settingsStatus)
     : null;
-  const limits = agentName ? describePlanLimits(summary, nowSeconds, agentName) : null;
+  const otherLimits = otherLimitsText !== undefined ? otherLimitsText : describeOtherLiveLimits(summary, formatFarmhandName);
+  const limits = agentName
+    ? describePlanLimits(summary, nowSeconds, agentName)
+    : null;
 
   const depositedTokens = money.byToken.filter(
     (token) => BigInt(token.depositedRaw) > 0n || BigInt(token.withdrawnRaw) > 0n,
@@ -273,10 +291,10 @@ export function MoneyTiles({
   ) : null;
 
   const tiles = (
-    <MetricTileGrid columns={hasComparison ? 3 : 2} ariaLabel="Vault money summary">
+    <MetricTileGrid columns={hasComparison ? 2 : 1} ariaLabel="Vault money summary">
       <MetricTile
         label="NET DEPOSITED"
-        badge={<span className="badge">On-chain</span>}
+        badge={<span className="small muted">On-chain</span>}
         value={formatUsdE6(money.netDepositedUsdE6)}
       >
         <p className="muted small">
@@ -287,36 +305,10 @@ export function MoneyTiles({
         </p>
       </MetricTile>
 
-      <MetricTile
-        label="WORTH TODAY"
-        badge={<span className="badge badge-info">{worthSourceBadge}</span>}
-        value={formatUsdE6(money.worthTodayUsdE6)}
-      >
-        {money.byToken.length > 0 ? (
-          <div className="money-tile-lines">
-            {money.byToken.map((token) => (
-              <p key={token.token} className="muted small">
-                {formatTokenRaw(token.balanceNowRaw, token.decimals, token.symbol)} ·{" "}
-                {token.priceStatus === "fresh" && token.worthTodayUsdE6 !== null
-                  ? formatUsdE6(token.worthTodayUsdE6)
-                  : token.priceStatus === "stale"
-                    ? "Price unavailable right now"
-                    : "No price feed"}
-              </p>
-            ))}
-          </div>
-        ) : (
-          <p className="muted small">No tracked tokens in this vault yet.</p>
-        )}
-        {hasNativeBalance && (
-          <p className="muted small">Native {money.nativeExcluded.symbol} excluded from USD totals</p>
-        )}
-      </MetricTile>
-
       {hasComparison && (
         <MetricTile
           label="COMPARED WITH JUST HOLDING"
-          badge={<span className="badge">On-chain · Chainlink</span>}
+          badge={<span className="small muted">On-chain · Chainlink</span>}
           value={
             money.planTradesEffectUsdE6 !== null
               ? formatVsHoldingUsdE6(money.planTradesEffectUsdE6, formatUsdE6)
@@ -366,7 +358,7 @@ export function MoneyTiles({
         <div className="barn-hero-rail">
           <div className="barn-hero-id">
             <span className="barn-kicker">
-              <Icon name="barn" /> YOUR VAULT
+              <Icon name="barn" /> {viewerIsOwner ? "YOUR VAULT" : "VAULT · VIEW ONLY"}
             </span>
             <h1>
               {vaultUrl ? (
@@ -393,12 +385,29 @@ export function MoneyTiles({
             <div>
               <div className="money-hero-label-row">
                 <small className="barn-balance-label">Worth today</small>
-                <span className="badge badge-info">{worthSourceBadge}</span>
+                <span className="small muted">{worthSourceText}</span>
               </div>
               <div className="money-hero-value-row">
                 <strong className="barn-hero-value">{formatUsdE6(money.worthTodayUsdE6)}</strong>
                 <Status label={gainInline} kind="neutral" />
               </div>
+              {money.byToken.length > 0 && (
+                <p className="barn-hero-caption">
+                  {money.byToken
+                    .map(
+                      (token) =>
+                        `${formatTokenRaw(token.balanceNowRaw, token.decimals, token.symbol)} · ${
+                          token.priceStatus === "fresh" && token.worthTodayUsdE6 !== null
+                            ? formatUsdE6(token.worthTodayUsdE6)
+                            : token.priceStatus === "stale"
+                              ? "price unavailable right now"
+                              : "no price feed"
+                        }`,
+                    )
+                    .join("  ·  ")}
+                  {hasNativeBalance ? ` · Native ${money.nativeExcluded.symbol} not counted` : ""}
+                </p>
+              )}
               <p className="barn-hero-caption">
                 {"Block "}
                 <span className="mono">{summary.asOf.block}</span>
@@ -414,18 +423,18 @@ export function MoneyTiles({
             </div>
           </div>
 
-          {(onDeposit || depositHref || onWithdraw || withdrawHref) && (
+          {viewerIsOwner && (onDeposit || depositHref || onWithdraw || withdrawHref) ? (
             <div className="barn-owner-actions" aria-label="Owner vault actions">
               <span className="vault-owner-label">
                 <Icon name="lock" /> Only you can withdraw
               </span>
               <div className="actions">
                 {onDeposit ? (
-                  <button type="button" className="game-btn game-btn-gold game-btn-sm" onClick={onDeposit}>
+                  <button type="button" className={depositClass} onClick={onDeposit}>
                     <Icon name="sprout" /> Deposit
                   </button>
                 ) : depositHref ? (
-                  <Link className="game-btn game-btn-gold game-btn-sm" href={depositHref}>
+                  <Link className={depositClass} href={depositHref}>
                     <Icon name="sprout" /> Deposit
                   </Link>
                 ) : null}
@@ -441,7 +450,13 @@ export function MoneyTiles({
                 ) : null}
               </div>
             </div>
-          )}
+          ) : !viewerIsOwner ? (
+            <div className="barn-owner-actions" aria-label="Vault owner">
+              <span className="vault-owner-label">
+                <Icon name="lock" /> Only its owner can withdraw
+              </span>
+            </div>
+          ) : null}
         </div>
 
         <div className="stack" style={{ padding: "0 20px 16px" }}>
@@ -480,6 +495,14 @@ export function MoneyTiles({
               <p className="small">
                 {limits.detail}
               </p>
+              {otherLimits && (
+                <p className="small">
+                  {otherLimits}{" "}
+                  <Link className="text-link" href={`${vaultHref("/vault", summary.vault as `0x${string}`)}&tab=permissions`}>
+                    See all limits
+                  </Link>
+                </p>
+              )}
               <p className="small muted">
                 Used so far: {limits.used} ·{" "}
                 <Link className="text-link" href={`${vaultHref("/vault", summary.vault as `0x${string}`)}&tab=permissions`}>
@@ -491,19 +514,7 @@ export function MoneyTiles({
                   <summary>Contract details</summary>
                   <div className="game-fine-print-body">
                     <p className="small">
-                      Operator{" "}
-                      {formatExplorerAddressUrl(explorerBaseUrl, summary.plan.operator) ? (
-                        <a
-                          className="mono text-link"
-                          href={formatExplorerAddressUrl(explorerBaseUrl, summary.plan.operator)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {summary.plan.operator}
-                        </a>
-                      ) : (
-                        <span className="mono">{summary.plan.operator}</span>
-                      )}
+                      Operator <AddressText address={summary.plan.operator} />
                     </p>
                     {limits.grants.map((line) => (
                       <p key={line} className="small mono">
@@ -512,7 +523,7 @@ export function MoneyTiles({
                     ))}
                     {summary.plan.settings && (
                       <p className="small">
-                        Settings hash <span className="mono">{summary.plan.settings.hash}</span>
+                        Settings hash <AddressText address={summary.plan.settings.hash} />
                       </p>
                     )}
                     {summary.plan.latest && (
