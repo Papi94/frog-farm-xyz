@@ -113,10 +113,11 @@ commands:
   mcp                         serve the tools over stdio (MCP, JSON-RPC 2.0)
   status                      vault_status
   limits --grant ID           grant_limits
-  quote --grant ID --amount RAW [--clamp-to-balance=false]
+  quote --grant ID --amount RAW [--clamp-to-balance=false] [--route 0x..]
                               quote_within_grant
-  simulate --grant ID --amount RAW [--min-out RAW] [--deadline-seconds N]
+  simulate --grant ID --amount RAW [--min-out RAW] [--deadline-seconds N] [--route 0x..]
                               simulate_trade
+                              (--route: an owner-enabled custom adapter's route, testnet only)
   activity [--grant ID] [--operator 0x..] [--limit N]
                               activity
   propose adapter --adapter 0x.. --source URL --route-encoding uniswap-v3-path|custom
@@ -200,6 +201,7 @@ func run(ctx context.Context, args []string, d deps) int {
 	source := fs.String("source", "", "propose adapter: the verified source URL (Sourcify preferred)")
 	routeEncoding := fs.String("route-encoding", "", "propose adapter: uniswap-v3-path or custom")
 	purpose := fs.String("purpose", "", "propose adapter: one plain-text line, at most 140 characters")
+	routeHex := fs.String("route", "", "quote, simulate: route bytes for an owner-enabled custom adapter (testnet only)")
 	var pairs, routeVectors listFlag
 	fs.Var(&pairs, "pair", "propose adapter: TOKEN_IN:TOKEN_OUT, repeatable, 1 to 4")
 	fs.Var(&routeVectors, "route-vector", "propose adapter: example route bytes as 0x hex, repeatable")
@@ -256,7 +258,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		if tool, toolArgs, err = cliCall(cmd, positional, set, d.stdin, cliFlags{
 			grant: *grant, amount: *amountIn, clamp: *clamp, minOut: *minOut, deadline: *deadline,
 			operator: *operator, limit: *limit, adapter: *adapterAddr, source: *source, routeEncoding: *routeEncoding,
-			purpose: *purpose, pairs: pairs, routeVectors: routeVectors,
+			purpose: *purpose, pairs: pairs, routeVectors: routeVectors, route: *routeHex,
 		}); err != nil {
 			fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
 			return exitUsage
@@ -336,6 +338,7 @@ type cliFlags struct {
 	deadline, limit                         int
 	adapter, source, routeEncoding, purpose string
 	pairs, routeVectors                     []string
+	route                                   string
 }
 
 // listFlag is a repeatable string flag.
@@ -372,12 +375,14 @@ func cliCall(cmd string, positional []string, set map[string]bool, stdin io.Read
 		put("grant", "grantId", f.grant)
 		put("amount", "amountIn", f.amount)
 		put("clamp-to-balance", "clampToBalance", f.clamp)
+		put("route", "route", f.route)
 	case "simulate":
 		tool = agent.ToolSimulateTrade
 		put("grant", "grantId", f.grant)
 		put("amount", "amountIn", f.amount)
 		put("min-out", "minAmountOut", f.minOut)
 		put("deadline-seconds", "deadlineSeconds", f.deadline)
+		put("route", "route", f.route)
 	case "activity":
 		tool = agent.ToolActivity
 		put("grant", "grantId", f.grant)
@@ -409,7 +414,7 @@ func cliCall(cmd string, positional []string, set map[string]bool, stdin io.Read
 		if len(positional) == 0 || len(positional) > 2 {
 			return "", nil, errors.New("usage: call TOOL [JSON|-]")
 		}
-		for _, name := range append([]string{"grant", "amount", "clamp-to-balance", "min-out", "deadline-seconds", "operator", "limit"}, adapterFlags...) {
+		for _, name := range append([]string{"grant", "amount", "clamp-to-balance", "min-out", "deadline-seconds", "operator", "limit", "route"}, adapterFlags...) {
 			if set[name] {
 				return "", nil, fmt.Errorf("call takes its arguments as JSON, not --%s", name)
 			}
@@ -432,6 +437,9 @@ func cliCall(cmd string, positional []string, set map[string]bool, stdin io.Read
 	}
 	if len(positional) > 0 {
 		return "", nil, fmt.Errorf("%s takes no positional arguments, got %q", cmd, positional[0])
+	}
+	if set["route"] && cmd != "quote" && cmd != "simulate" {
+		return "", nil, errors.New("--route is for quote and simulate")
 	}
 	if cmd != "propose" {
 		for _, name := range adapterFlags {

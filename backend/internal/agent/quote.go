@@ -65,6 +65,7 @@ type quoteArgs struct {
 	GrantID        string `json:"grantId"`
 	AmountIn       string `json:"amountIn"`
 	ClampToBalance *bool  `json:"clampToBalance"`
+	Route          string `json:"route"`
 }
 
 func amount(s, field string) (*big.Int, *ToolError) {
@@ -89,7 +90,11 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 		return nil, terr
 	}
 	clamp := in.ClampToBalance == nil || *in.ClampToBalance
-	st, terr := a.readLimits(ctx, id)
+	ra, terr := routeArg(in.Route, "/route")
+	if terr != nil {
+		return nil, terr
+	}
+	st, terr := a.readLimitsRoute(ctx, id, ra)
 	if terr != nil {
 		return nil, terr
 	}
@@ -332,6 +337,7 @@ type simulateArgs struct {
 	AmountIn        string `json:"amountIn"`
 	MinAmountOut    string `json:"minAmountOut"`
 	DeadlineSeconds *int   `json:"deadlineSeconds"`
+	Route           string `json:"route"`
 }
 
 // DefaultDeadlineSeconds is the execute deadline after the latest block time.
@@ -377,16 +383,37 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 	if g.Invalidated {
 		return nil, fail(vault.CodeGrantInvalidated)
 	}
+	ra, terr := routeArg(in.Route, "/route")
+	if terr != nil {
+		return nil, terr
+	}
 	ad, adPinned := a.o.Chain.Adapter(g.Adapter)
 	_, inPinned := a.o.Chain.Token(g.TokenIn)
 	_, outPinned := a.o.Chain.Token(g.TokenOut)
-	if !adPinned || !inPinned || !outPinned {
+	var route []byte
+	switch {
+	case !adPinned && a.o.Chain.Testnet:
+		// An owner-enabled custom adapter (customadapter.go): every rule is checked before the call is run.
+		st, terr := a.readLimitsRoute(ctx, id, ra)
+		if terr != nil {
+			return nil, terr
+		}
+		if st.custom == nil {
+			code := st.customBlock
+			if code == "" {
+				code = BlockAdapterNotPinned
+			}
+			return nil, fail(code)
+		}
+		ad, route, outPinned = *st.adapter, st.route, true
+	case !adPinned || !inPinned || !outPinned:
 		// execute would call the adapter and both tokens; none of them is called unless pinned.
 		return nil, fail(CodeNotPinned)
-	}
-	route, ok := ad.Route(g.TokenIn, g.TokenOut)
-	if !ok {
-		return nil, fail(CodeRouteUnavailable)
+	default:
+		var ok bool
+		if route, ok = ad.Route(g.TokenIn, g.TokenOut); !ok {
+			return nil, fail(CodeRouteUnavailable)
+		}
 	}
 	s := Simulation{
 		GrantID:      id.String(),
