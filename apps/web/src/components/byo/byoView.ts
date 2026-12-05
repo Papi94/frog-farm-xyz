@@ -160,6 +160,34 @@ export function describeBlockCode(code: BlockCode, options?: { targetChainName?:
         isTampered: false,
         needsWalletOrNetwork: false,
       };
+    case "agent-adapter-disabled":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "This permission names an adapter your agent built, and it is not turned on for this vault. Approve the adapter request first.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-checks":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "This permission names an adapter your agent built, and it no longer passes every check your browser runs. Open Adapters to see why.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-changed":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "The code of the adapter your agent built changed after you turned it on. Disable it on the Adapters page.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-price":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "Frog Farm could not read a fresh price for the token this permission spends, so it cannot set Careful limits. Try again later.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
     case "route-not-reviewed":
       return {
         heading: "Frog Farm will not build this.",
