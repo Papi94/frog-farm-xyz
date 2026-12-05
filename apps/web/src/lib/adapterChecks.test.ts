@@ -1,4 +1,5 @@
 import { concatHex, getAddress, keccak256, toFunctionSelector, type Address, type Hex } from "viem";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   adapterTier,
@@ -160,6 +161,30 @@ describe("check b: Sourcify", () => {
     expect((await lookupSourcify(84532, ADAPTER, { fetchImpl: async () => json(200, body) })).status).toBe("unavailable");
   });
 
+  it("accepts the live Sourcify v2 replies captured on 2026-12-05 for the exact query the app sends", async () => {
+    // Raw bodies of GET https://sourcify.dev/server/v2/contract/84532/<address>?fields=abi, saved byte for byte.
+    const cases = [
+      ["0x53f83578d4cb189659d8ec6192879cc6a6f47736", "adapterChecks.sourcify-aave-84532.json", 17],
+      ["0x21f1e528b6e33041dc5c29975d981cdc58acd470", "adapterChecks.sourcify-guarded-84532.json", 54],
+    ] as const;
+    for (const [address, file, abiItems] of cases) {
+      const body = readFileSync(new URL(file, import.meta.url), "utf8");
+      const fetchImpl = vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+      const lookup = await lookupSourcify(84532, address, { fetchImpl });
+      expect(fetchImpl).toHaveBeenCalledWith(`https://sourcify.dev/server/v2/contract/84532/${address}?fields=abi`, expect.anything());
+      expect(lookup.status).toBe("full");
+      expect(lookup.status === "full" && lookup.abi?.length).toBe(abiItems);
+      const check = checkSource(lookup, 84532, address);
+      expect(check.status).toBe("pass");
+      expect(check.link).toBe(`https://repo.sourcify.dev/contracts/full_match/84532/${getAddress(address)}/`);
+    }
+    // The heuristic reads the verified names: the Aave adapter has no control functions, the guarded one has setGuardConfig.
+    const aave = JSON.parse(readFileSync(new URL("adapterChecks.sourcify-aave-84532.json", import.meta.url), "utf8")) as { abi: unknown[] };
+    const guarded = JSON.parse(readFileSync(new URL("adapterChecks.sourcify-guarded-84532.json", import.meta.url), "utf8")) as { abi: unknown[] };
+    expect(checkOwnerFunctions(CLEAN, aave.abi).status).toBe("pass");
+    expect(checkOwnerFunctions(CLEAN, guarded.abi).reason).toContain("setGuardConfig");
+  });
+
   it("links to the Sourcify repository on a pass and reports not-run when unreachable", () => {
     const pass = checkSource({ status: "full" }, 84532, ADAPTER);
     expect(pass.status).toBe("pass");
@@ -288,24 +313,17 @@ describe("runAdapterChecks", () => {
     expect(missing.tier).toBe("blocked");
   });
 
-  it("awards Reviewed to a manifest adapter only when its live code matches the indexer baseline", async () => {
+  it("never awards Reviewed to a manifest adapter without a pinned codehash, whatever baseline is around", async () => {
+    // The signed manifest lists this adapter at tier 0 but pins no codehash, so it is checked like any other adapter.
     const reviewed = "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1" as Address;
-    const sourcify = async () => new Response(JSON.stringify({ match: null, chainId: "84532", address: reviewed }), { status: 200 });
-    const base = { client: client(CLEAN), chainId: 84532, adapter: reviewed, codehash: keccak256(CLEAN), fetchImpl: sourcify };
-    const noBaseline = await runAdapterChecks(base);
-    expect(noBaseline.inManifest).toBe(true);
-    // No pinned or recorded codehash: checked like any other adapter, and here the source is not verified.
-    expect(noBaseline.tier).toBe("blocked");
-    const matched = await runAdapterChecks({ ...base, baselineCodehash: keccak256(CLEAN) });
-    expect(matched.tier).toBe("reviewed");
-    expect(matched.reviewedBaseline).toBe("indexer");
-    const changed = await runAdapterChecks({ ...base, baselineCodehash: keccak256("0x01") });
-    expect(changed.tier).not.toBe("reviewed");
-    const proxied = await runAdapterChecks({
-      ...base, baselineCodehash: keccak256(CLEAN),
-      client: client(CLEAN, { [PROXY_SLOTS.implementation]: `0x${"00".repeat(12)}${"22".repeat(20)}` }),
-    });
-    expect(proxied.tier).toBe("blocked");
+    const verified = async () => new Response(JSON.stringify({ match: "exact_match", chainId: "84532", address: reviewed }), { status: 200 });
+    const report = await runAdapterChecks({ client: client(CLEAN), chainId: 84532, adapter: reviewed, codehash: keccak256(CLEAN), fetchImpl: verified });
+    expect(report.inManifest).toBe(true);
+    expect(report.manifestCodehash).toBeUndefined();
+    expect(report.tier).toBe("checks-passed");
+    const unverified = async () => new Response(JSON.stringify({ match: null, chainId: "84532", address: reviewed }), { status: 200 });
+    const blocked = await runAdapterChecks({ client: client(CLEAN), chainId: 84532, adapter: reviewed, codehash: keccak256(CLEAN), fetchImpl: unverified });
+    expect(blocked.tier).toBe("blocked");
   });
 
   it("is incomplete, not passed, when Sourcify cannot be reached", async () => {

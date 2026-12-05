@@ -46,11 +46,8 @@ export interface AdapterCheckReport {
   tier: AdapterTier;
   /** Listed as reviewed (tier 0) in the signed manifest for this chain. Listing alone never makes it Reviewed. */
   inManifest: boolean;
-  /**
-   * Where the reviewed codehash came from when the tier is reviewed: the manifest's pinned hash, else the codehash the
-   * indexer recorded when the owner enabled it. Undefined when no baseline exists, so the adapter is checked like any other.
-   */
-  reviewedBaseline?: "manifest" | "indexer";
+  /** The codehash the signed manifest pins for this adapter, when it pins one. The only source of Reviewed. */
+  manifestCodehash?: Hex;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -314,9 +311,10 @@ export function inSignedManifest(chainId: number, adapter: Address): boolean {
 const GATING: readonly AdapterCheckId[] = ["code", "source", "proxy", "owner-functions", "swap-selector"];
 
 /**
- * The tier follows from the checks. Reviewed needs all three: a tier 0 manifest entry, live code equal to a trusted
- * reviewed baseline (`reviewedCodeMatches`), and checks a and c passing, so a changed or proxied implementation at a
- * manifest address is never shown as reviewed. Without that, the adapter is gated on checks a to e like any other.
+ * The tier follows from the checks. Reviewed needs all three: a tier 0 entry in the signed manifest that pins a
+ * codehash, live code equal to that pinned codehash (`reviewedCodeMatches`), and checks a and c passing. No other
+ * baseline counts: not the indexer's recorded codehash, and not the agent's. A manifest entry without a pinned codehash,
+ * or a changed or proxied implementation at a manifest address, is gated on checks a to e like any other adapter.
  * Check f never counts.
  */
 export function adapterTier(checks: readonly AdapterCheck[], reviewedCodeMatches: boolean): AdapterTier {
@@ -383,11 +381,6 @@ export interface RunAdapterChecksInput {
   chainId: number;
   adapter: Address;
   codehash: Hex;
-  /**
-   * The codehash the indexer recorded when the owner enabled this adapter, if any. A manifest adapter with no pinned
-   * codehash is Reviewed only when its live code equals this baseline.
-   */
-  baselineCodehash?: Hex;
   blockNumber?: bigint;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
@@ -418,10 +411,8 @@ export async function runAdapterChecks(input: RunAdapterChecksInput): Promise<Ad
   ];
   const entry = manifestEntry(chainId, adapter);
   const liveCodehash = code && code !== "0x" ? keccak256(code) : undefined;
-  const reviewedBaseline = !entry ? undefined : entry.codehash ? "manifest" as const
-    : input.baselineCodehash ? "indexer" as const : undefined;
-  const baseline = entry?.codehash ?? input.baselineCodehash;
-  const reviewedCodeMatches = Boolean(entry && baseline && liveCodehash && baseline === liveCodehash);
+  // Only a codehash pinned in the signed manifest can make an adapter Reviewed.
+  const reviewedCodeMatches = Boolean(entry?.codehash && liveCodehash && entry.codehash === liveCodehash);
   const tier = adapterTier(checks, reviewedCodeMatches);
   return {
     adapter,
@@ -430,7 +421,7 @@ export async function runAdapterChecks(input: RunAdapterChecksInput): Promise<Ad
     checks,
     tier,
     inManifest: entry !== undefined,
-    reviewedBaseline: tier === "reviewed" ? reviewedBaseline : undefined,
+    manifestCodehash: entry?.codehash,
   };
 }
 

@@ -153,13 +153,13 @@ describe("adapter.enable request", () => {
 
 describe("reviewAdapterProposal", () => {
   const now = 1_800_000_000n;
-  function client(options: { enabled?: boolean; adapterCode?: Hex; callFails?: boolean } = {}) {
+  function client(options: { enabled?: boolean; adapterCode?: Hex; callFails?: boolean; adapter?: Address } = {}) {
     const adapterCode = options.adapterCode ?? CODE;
     return {
       getChainId: vi.fn(async () => CHAIN),
       getBlock: vi.fn(async () => ({ number: 100n, timestamp: now })),
       getCode: vi.fn(async ({ address }: { address: Address }) =>
-        address.toLowerCase() === ADAPTER ? adapterCode : address.toLowerCase() === VAULT ? "0x6000" : undefined),
+        address.toLowerCase() === (options.adapter ?? ADAPTER) ? adapterCode : address.toLowerCase() === VAULT ? "0x6000" : undefined),
       getStorageAt: vi.fn(async () => zeroHash),
       call: vi.fn(async () => {
         if (options.callFails) throw new Error("revert");
@@ -179,8 +179,8 @@ describe("reviewAdapterProposal", () => {
   }
   const sourcify = async () => new Response(JSON.stringify({ match: "exact_match", address: ADAPTER, chainId: String(CHAIN), abi: [] }), { status: 200 });
 
-  async function review(c: ReturnType<typeof client>, account: Address | null = owner.address) {
-    const bytes = await signedRequest(payloadJson(), { now });
+  async function review(c: ReturnType<typeof client>, account: Address | null = owner.address, overrides: Record<string, unknown> = {}) {
+    const bytes = await signedRequest(payloadJson(overrides), { now });
     return reviewAdapterProposal(bytes, {
       client: c as never, chainId: CHAIN, vault: VAULT, account: account ?? undefined, now, fetchImpl: sourcify,
     });
@@ -211,6 +211,18 @@ describe("reviewAdapterProposal", () => {
     expect(on.status === "review" && on.alreadyEnabled).toBe(true);
     expect(on.status === "review" && on.stateChanged).toBe(true);
     expect(on.status === "review" && on.transaction).toBe(undefined);
+  });
+
+  it("never shows a manifest adapter as Reviewed when the signed manifest pins no codehash", async () => {
+    // The shipped manifest lists the Base Sepolia UniswapV3Adapter at tier 0 without a codehash.
+    const listed = "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1" as Address;
+    const sourcifyFor = async () => new Response(JSON.stringify({ match: "exact_match", address: listed, chainId: String(CHAIN), abi: [] }), { status: 200 });
+    const result = await reviewAdapterProposal(await signedRequest(payloadJson({ adapter: listed }), { now }), {
+      client: client({ adapter: listed }) as never, chainId: CHAIN, vault: VAULT, account: owner.address, now, fetchImpl: sourcifyFor,
+    });
+    if (result.status !== "review") throw new Error(result.code);
+    expect(result.report.inManifest).toBe(true);
+    expect(result.report.tier).toBe("checks-passed");
   });
 
   it("blocks when the owner simulation fails or the wallet is not the owner", async () => {

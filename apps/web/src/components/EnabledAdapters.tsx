@@ -31,8 +31,9 @@ export function enabledTierDisplay(tier: EnabledAdapterTier | undefined, checkFa
 
 /**
  * Every enabled adapter gets the browser checks, Frog Farm's own included. The indexer's latched adapter-changed status
- * blocks on its own. Reviewed comes only from the checks: a manifest entry plus live code equal to the codehash
- * recorded at enable, with checks a and c passing. A configured Frog Farm deployment outside the manifest shows as
+ * blocks on its own. Reviewed comes only from the checks, under the same rule as the request card: a codehash pinned in
+ * the signed manifest that equals the live code, with checks a and c passing. The indexer's recorded codehash is used
+ * for check a only and never makes an adapter Reviewed. A configured Frog Farm deployment outside the manifest shows as
  * such only while its code and proxy checks pass.
  */
 function rowTier(adapter: EnabledAdapter, report?: AdapterCheckReport): EnabledAdapterTier | undefined {
@@ -71,7 +72,7 @@ export function useEnabledAdapters(scope: VaultScope) {
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         runAdapterChecks({
           client: client!, chainId: config.id, adapter: a.address, codehash: (a.recordedCodehash ?? a.liveCodehash)!,
-          baselineCodehash: a.recordedCodehash, signal,
+          signal,
         }),
     })),
   });
