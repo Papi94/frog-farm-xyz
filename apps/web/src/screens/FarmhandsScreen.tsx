@@ -29,6 +29,8 @@ import {
 } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useCompleteHostedGrants, useFieldName, useVaultState } from "@/lib/hooks";
+import { isLivePermit } from "@/lib/policy";
+import { useVaultSummary } from "@/lib/indexer/summary";
 import { farmhandHireHref } from "@/lib/selectedVault";
 
 const FARMHAND_GOAL_TAGLINE: Partial<Record<StrategyId, string>> = {
@@ -169,13 +171,26 @@ function VaultAwareFarmhandsBody(props: {
 }) {
   const { config, vault, state, activity, panel } = props;
   const completeHosted = useCompleteHostedGrants(config, state);
-  const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, { activity });
+  const summaryQuery = useVaultSummary(config, vault);
+  const hosted = config.farmhandOperator?.toLowerCase();
+  const liveHostedGrantIds = completeHosted.grants
+    .filter((g) => hosted && g.operator.toLowerCase() === hosted && isLivePermit(g, completeHosted.nowSeconds))
+    .map((g) => g.id);
+  const activeHostedPlanId =
+    summaryQuery.data?.plan?.kind === "hosted" ? summaryQuery.data.plan.planId : undefined;
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, {
+    transactionHash: activeHostedPlanId,
+    activity,
+    liveGrantIds: liveHostedGrantIds,
+    enabled: liveHostedGrantIds.length > 0 || !completeHosted.complete,
+  });
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const pose = panel.kind === "ready" ? panel.liveStatus.pose : "resting";
   const hostedFarmhand = deriveVaultHostedFarmhand({
     config,
     state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
     settingsState: currentSettingsState,
+    summaryPlan: summaryQuery.data?.plan ?? null,
     pose,
   });
   const activeHosted =

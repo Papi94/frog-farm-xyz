@@ -51,12 +51,12 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
   {
     id: "trench-digger",
     name: "Trench Digger",
-    howItWorks: "Dip triggers you choose, Coinbase checked against Chainlink, plus News Gate",
-    sells: "Never",
+    howItWorks: "Dip triggers you choose, Coinbase checked against Chainlink, plus major-news pause",
+    sells: "Optional take profit",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     shortLine:
-      "buys dips when price drops by amounts you choose, and never sells. Default triggers are a 5% drop in 24 hours, 15% below the 30-day high, or 7% below the 20-day average.",
-    lead: "Trench Digger buys dips on fixed rules that you configure and never sells.",
+      "buys dips when price drops by amounts you choose. Holds by default, or takes profit at a gain target you set. Default triggers are a 5% drop in 24 hours, 15% below the 30-day high, or 7% below the 20-day average.",
+    lead: "Trench Digger buys dips on fixed rules that you configure, and either holds what it buys or takes profit at your chosen target.",
     bullets: [
       {
         lead: "24-hour drop trigger:",

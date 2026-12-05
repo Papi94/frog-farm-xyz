@@ -12,10 +12,11 @@ import { EmptyState, Notice } from "./ui";
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Everything a vault screen needs: the selected vault, its state, its factory origin, and whether owner actions apply. */
-export function useVaultScope() {
+export function useVaultScope(options?: { loadState?: boolean }) {
   const farm = useFarm();
   const selected = useSelectedVault();
-  const state = useVaultState(farm.config, selected.vault);
+  const shouldLoadState = (options?.loadState ?? true) || Boolean(farm.account);
+  const state = useVaultState(farm.config, shouldLoadState ? selected.vault : undefined);
   const origin = useVaultOrigin(farm.config, selected.vault, selected.fromFactoryScan);
   const [name] = useFieldName(farm.config.id, selected.vault);
   const verified = origin.data?.status === "verified";
@@ -34,6 +35,7 @@ export function OwnerActionNote({ scope }: { scope: VaultScope }) {
   if (!scope.account) text = "Connect the owner wallet to sign owner transactions.";
   else if (!scope.canSign) text = `Switch your wallet to ${scope.config.name} to sign.`;
   else if (!scope.verified) text = "Owner actions stay off until the vault's factory origin is verified.";
+  else if (scope.state.isLoading || !scope.state.data) text = "Checking vault ownership on-chain…";
   else text = "The connected account is not this vault's owner. Owner actions are disabled.";
   return <Notice kind="warning">{text}</Notice>;
 }

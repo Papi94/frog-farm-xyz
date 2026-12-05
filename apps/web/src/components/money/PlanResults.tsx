@@ -58,6 +58,14 @@ export interface PlanResultsProps {
   explorerBaseUrl?: string;
   /** Optional callback when the owner clicks "Stop the older plan" on a legacy overlap vault. */
   onStopOverlap?: () => void;
+  /** Set to false when PlanStory already renders TakeProfitBar on the same page so take-profit progress appears once. */
+  showTakeProfit?: boolean;
+  /** Set to false when PlanStory already renders PlanPath on the same page. */
+  showPlanPath?: boolean;
+  /** Set to false when MoneyTiles already renders the partial pricing notice on the same page. */
+  showPartialPricingNotice?: boolean;
+  /** Set to false when MoneyTiles already renders the plan status badge in the vault header on the same page. */
+  showStatusBadge?: boolean;
 }
 
 function artworkForPlan(plan: SummaryPlan): ArtAsset {
@@ -377,10 +385,15 @@ export function PlanResults({
   nowSeconds,
   explorerBaseUrl,
   onStopOverlap,
+  showTakeProfit = true,
+  showPlanPath = true,
+  showPartialPricingNotice = true,
+  showStatusBadge = true,
 }: PlanResultsProps) {
   const plan = summary.plan;
   const referenceTime = nowSeconds ?? summary.asOf.time;
-  const partialPricingNotice = summary.money.pricing.partial ? (
+  const partialPricingNotice =
+    showPartialPricingNotice && summary.money.pricing.partial ? (
     <Notice kind="warning">
       <p>
         <strong>Partial USD total.</strong>{" "}
@@ -738,26 +751,30 @@ export function PlanResults({
               </p>
             </div>
           </div>
-          <div className="actions">
-            {isByo && <Status label="Not run by Frog Farm" kind="info" />}
-            <Status {...statusBadge} />
-          </div>
+          {(isByo || showStatusBadge) && (
+            <div className="actions">
+              {isByo && <Status label="Not run by Frog Farm" kind="info" />}
+              {showStatusBadge && <Status {...statusBadge} />}
+            </div>
+          )}
         </header>
 
         <div className="money-plan-body">
-          <PlanPath
-            started={{
-              value: `${formatUtcShortDate(plan.hiredAt.time)} · ${buyBudgetSummary}`,
-            }}
-            rightNow={{
-              value: rightNowValue,
-              detail: rightNowDetail,
-            }}
-            howItEnds={{
-              value: howItEndsLine,
-            }}
-            activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
-          />
+          {showPlanPath && (
+            <PlanPath
+              started={{
+                value: `${formatUtcShortDate(plan.hiredAt.time)} · ${buyBudgetSummary}`,
+              }}
+              rightNow={{
+                value: rightNowValue,
+                detail: rightNowDetail,
+              }}
+              howItEnds={{
+                value: howItEndsLine,
+              }}
+              activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
+            />
+          )}
 
           {/* TRENCH DIGGER VIEW */}
           {isTrenchDigger && planAsset && (
@@ -782,7 +799,7 @@ export function PlanResults({
                 )}
               </div>
 
-              {planAsset.takeProfit && plan.settings?.exit?.mode === "takeProfit" && (
+              {showTakeProfit && planAsset.takeProfit && plan.settings?.exit?.mode === "takeProfit" && (
                 <div className="barn-stock-preview" aria-label="Progress to take profit">
                   <div className="money-tile-head">
                     <strong>Progress to take profit · {tpHeaderSuffix}</strong>

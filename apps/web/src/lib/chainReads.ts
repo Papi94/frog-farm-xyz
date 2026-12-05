@@ -75,6 +75,103 @@ export async function scanLogRanges<T>(
   return createLogScanner(requestLimit)(ranges, read);
 }
 
+/**
+ * Early-exit log search across ranges: stops dispatching remaining chunks as soon as a matching log is found.
+ * Preserves request-budget fail-closed behavior and range splitting on RPC range rejections.
+ */
+async function findFirstLogInRanges<T>(
+  ranges: readonly BlockRange[],
+  read: (range: BlockRange) => Promise<T[]>,
+  isMatch: (item: T) => boolean,
+  requestLimit = DEFAULT_LOG_REQUEST_LIMIT,
+  concurrency = 4,
+): Promise<T | undefined> {
+  let requests = 0;
+  let matched: T | undefined;
+  let next = 0;
+
+  const scan = async (range: BlockRange): Promise<T | undefined> => {
+    if (matched) return matched;
+    if (++requests > requestLimit) throw new LogRequestLimitError();
+    try {
+      const items = await read(range);
+      const hit = items.find(isMatch);
+      if (hit && !matched) matched = hit;
+      return hit;
+    } catch (error) {
+      if (matched) return matched;
+      if (range.fromBlock >= range.toBlock || !rangeRejected.test(String(error))) throw error;
+      const mid = (range.fromBlock + range.toBlock) / 2n;
+      const left = await scan({ fromBlock: range.fromBlock, toBlock: mid });
+      if (left || matched) return left ?? matched;
+      return scan({ fromBlock: mid + 1n, toBlock: range.toBlock });
+    }
+  };
+
+  const workerCount = Math.min(concurrency, ranges.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (next < ranges.length && !matched) {
+      const range = ranges[next++];
+      await scan(range);
+    }
+  });
+  await Promise.all(workers);
+  return matched;
+}
+
+/**
+ * Orders multi-chunk origin scans from both ends (newest first, alternating with oldest) so both newly created
+ * and early-deployed vaults match in the first concurrent wave without walking every intermediate chunk.
+ * Preserves natural order for small scans (<= 4 chunks).
+ */
+function orderOriginRanges(ranges: readonly BlockRange[], upperBoundBlock?: bigint): BlockRange[] {
+  if (ranges.length <= 4) return [...ranges];
+  if (upperBoundBlock !== undefined) {
+    const within: BlockRange[] = [];
+    const after: BlockRange[] = [];
+    for (const range of ranges) {
+      if (range.fromBlock <= upperBoundBlock) within.push(range);
+      else after.push(range);
+    }
+    if (within.length > 0 && after.length > 0) {
+      return [...within.reverse(), ...after];
+    }
+  }
+  const ordered: BlockRange[] = [];
+  let left = 0;
+  let right = ranges.length - 1;
+  while (left <= right) {
+    ordered.push(ranges[right--]);
+    if (left <= right) ordered.push(ranges[left++]);
+  }
+  return ordered;
+}
+
+function originBlockCacheKey(chainId: number, factory: Address, vault: Address): string {
+  return `frogfarm:origin-block:${chainId}:${factory.toLowerCase()}:${vault.toLowerCase()}`;
+}
+
+function readCachedOriginBlock(chainId: number, factory: Address, vault: Address): bigint | undefined {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return undefined;
+    const raw = window.localStorage.getItem(originBlockCacheKey(chainId, factory, vault));
+    if (!raw || !/^\d{1,24}$/.test(raw)) return undefined;
+    return BigInt(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedOriginBlock(chainId: number, factory: Address, vault: Address, blockNumber: bigint | null): void {
+  if (blockNumber === null) return;
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(originBlockCacheKey(chainId, factory, vault), blockNumber.toString());
+  } catch {
+    // Best-effort cache only; verification always comes from on-chain logs.
+  }
+}
+
 function factoryRanges(config: ChainConfig, latest: bigint, chunkLimit: number) {
   const startBlock = config.factoryDeployBlock;
   if (startBlock !== undefined && latest < startBlock) throw new Error("The RPC head is behind the factory deployment.");
@@ -111,6 +208,7 @@ export async function fetchOwnedVaults(
   for (const log of logs) {
     if (!log.removed && sameAddress(log.address, factory) && log.args.vault) {
       candidates.set(log.args.vault.toLowerCase(), { vault: log.args.vault, blockNumber: log.blockNumber });
+      writeCachedOriginBlock(config.id, factory, log.args.vault, log.blockNumber);
     }
   }
   const owned = await mapLimit([...candidates.values()], 6, async (entry) => {
@@ -131,6 +229,16 @@ export type VaultOrigin =
   | { status: "verified"; factory: Address; createdFor?: Address; blockNumber: bigint | null; transactionHash: Hex | null }
   | { status: "unverified"; reason: string; partial?: true };
 
+export interface VerifyVaultOriginOptions {
+  /**
+   * Optional known creation block hint (or lazy resolver) for pre-hardening factories without `isVault`.
+   * Only consulted after `factoryIsVault` cannot answer, and verified directly on-chain in 1 eth_getLogs call.
+   */
+  hintBlock?: bigint | (() => Promise<bigint | undefined>);
+  /** Optional upper bound (e.g. earliest known vault activity block) prioritized before newer blocks. */
+  upperBoundBlock?: bigint;
+}
+
 /**
  * The factory's `isVault` answer, or undefined when the factory has no such function (a pre-hardening factory: the call
  * reverts or returns no data). Any failure of the call itself also falls back to the log scan, which reports its own
@@ -145,7 +253,12 @@ async function factoryIsVault(client: PublicClient, factory: Address, vault: Add
   }
 }
 
-export async function verifyVaultOrigin(client: PublicClient, config: ChainConfig, vault: Address): Promise<VaultOrigin> {
+export async function verifyVaultOrigin(
+  client: PublicClient,
+  config: ChainConfig,
+  vault: Address,
+  options?: VerifyVaultOriginOptions,
+): Promise<VaultOrigin> {
   const factory = config.factory;
   if (!factory) {
     return { status: "unverified", reason: `No FrogVaultFactory is configured for ${config.name}, so the vault's origin cannot be checked.` };
@@ -159,22 +272,69 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
     return { status: "unverified", reason: `The configured factory ${factory} did not create this address. It may be a look-alike contract.` };
   }
 
+  const isVaultCreatedMatch = (log: {
+    removed?: boolean;
+    address: Address;
+    args: { vault?: Address; owner?: Address };
+  }): boolean => Boolean(!log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault) && log.args.owner);
+
+  // Fast trustless fallback for pre-hardening factories: if we have a creation-block hint (explicit, cached, or
+  // lazily resolved from the indexer), confirm the exact VaultCreated log directly against RPC in one eth_getLogs call.
+  const cachedHint = readCachedOriginBlock(config.id, factory, vault);
+  const candidateHint =
+    typeof options?.hintBlock === "bigint"
+      ? options.hintBlock
+      : cachedHint ?? (typeof options?.hintBlock === "function" ? await options.hintBlock() : undefined);
+  if (candidateHint !== undefined && (config.factoryDeployBlock === undefined || candidateHint >= config.factoryDeployBlock)) {
+    try {
+      const hintLogs = await client.getLogs({
+        address: factory,
+        event: vaultCreatedEvent,
+        args: { vault },
+        fromBlock: candidateHint,
+        toBlock: candidateHint,
+        strict: true,
+      });
+      const hintMatch = hintLogs.find(isVaultCreatedMatch);
+      if (hintMatch?.args.owner) {
+        writeCachedOriginBlock(config.id, factory, vault, hintMatch.blockNumber);
+        return {
+          status: "verified",
+          factory,
+          createdFor: hintMatch.args.owner,
+          blockNumber: hintMatch.blockNumber,
+          transactionHash: hintMatch.transactionHash,
+        };
+      }
+    } catch {
+      // Fall through to the full bounded scan if the single-block hint check fails.
+    }
+  }
+
   // Uncached: viem reuses a block number for a few seconds, which would leave a vault created in the last blocks
   // outside the scan and mark it unverified.
   const latest = await client.getBlockNumber({ cacheTime: 0 });
   const { ranges, fromBlock, partial } = factoryRanges(config, latest, config.factoryScanLimits.originChunks);
-  const logs = await scanLogRanges(ranges, (range) =>
-    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
+  const orderedRanges = orderOriginRanges(ranges, options?.upperBoundBlock);
+  let limitReached = false;
+  const match = await findFirstLogInRanges(
+    orderedRanges,
+    (range) => client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
+    isVaultCreatedMatch,
     config.factoryScanLimits.rpcRequests,
+    orderedRanges.length > 4 ? 6 : 4,
   ).catch((error: unknown) => {
-    if (error instanceof LogRequestLimitError) return undefined;
+    if (error instanceof LogRequestLimitError) {
+      limitReached = true;
+      return undefined;
+    }
     throw error;
   });
-  if (!logs) {
+  if (limitReached) {
     return { status: "unverified", partial: true, reason: "The factory-origin scan reached the RPC request limit." };
   }
-  const match = logs.find((log) => !log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
   if (match?.args.owner) {
+    writeCachedOriginBlock(config.id, factory, vault, match.blockNumber);
     return {
       status: "verified",
       factory,

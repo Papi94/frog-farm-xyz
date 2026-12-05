@@ -158,6 +158,33 @@ describe("farmhandRoster copy and pure status derivation", () => {
     );
   });
 
+  it("reports watching when no swaps exist and working as soon as a hosted testnet swap executes", () => {
+    const idle = deriveFarmhandStatus({ config: hedera, state: makeState() });
+    expect(idle.code).toBe("resting");
+    expect(idle.label).toBe("Watching");
+    expect(idle.sentence).not.toMatch(/runner is live/i);
+    expect(idle.pose).toBe("resting");
+
+    const swap: ActivityItem = {
+      kind: "Executed",
+      blockNumber: 42n,
+      logIndex: 0,
+      transactionHash: null,
+      args: { tokenIn: TUSDC, tokenOut: TWBTC, amountIn: 50_000_000n, amountOut: 100_173n },
+    };
+    const activeHosted = deriveFarmhandStatus({
+      config: hedera,
+      state: makeState(),
+      activity: [swap],
+    });
+    expect(activeHosted.code).toBe("working");
+    expect(activeHosted.label).toBe("Working");
+    expect(activeHosted.pose).toBe("active");
+
+    const trench = STRATEGY_ROSTER.find((s) => s.id === "trench-digger")!;
+    expect(`${trench.tagline} ${trench.howItDecides} ${trench.riskLine}`.toLowerCase()).not.toContain("never sells");
+  });
+
   it("honestly reports waiting to start on a testnet whose hosted runner is not live", () => {
     const res = deriveFarmhandStatus({ config: { ...hedera, hostedRunnerLive: false }, state: makeState() });
     expect(res.code).toBe("not-running");

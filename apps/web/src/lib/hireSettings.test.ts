@@ -8,9 +8,11 @@ import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import vectors from "../../../../schemas/farmhands/vectors.json";
 import { initialWizardForm } from "./wizard";
 import {
+  applyHirePreset,
   buildBasketPermitOptions,
   buildCanonicalSettings,
   buildHireContractHeadline,
+  COMFORT_DEFAULTS,
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
@@ -369,5 +371,24 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(sellGrant.params.windowSeconds).toBe(12 * 3_600);
     expect(buyGrant.params.maxExecutionsPerWindow).toBe(3);
     expect(sellGrant.params.maxExecutionsPerWindow).toBe(3);
+  });
+
+  it("applies complete Comfort presets in applyHirePreset including budget, term, and pace", () => {
+    const hedera = getChainConfig(296)!;
+    const base = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable: hedera.tokens[0],
+      initialAssets: [hedera.tokens[1]],
+    });
+
+    const careful = applyHirePreset({ ...base, totalBudgetUsd: 350 }, "careful");
+    expect(careful.totalBudgetUsd).toBe(COMFORT_DEFAULTS.careful.totalBudgetUsd);
+    expect(careful.totalPerTradeUsd).toBe(COMFORT_DEFAULTS.careful.totalPerTradeUsd);
+    expect(careful.expiryDays).toBe(COMFORT_DEFAULTS.careful.expiryDays);
+
+    const standard = applyHirePreset({ ...base, totalBudgetUsd: 0 }, "standard");
+    expect(standard.totalBudgetUsd).toBe(COMFORT_DEFAULTS.standard.totalBudgetUsd);
+    const busy = applyHirePreset({ ...base, totalBudgetUsd: Number.NaN }, "busy");
+    expect(busy.totalBudgetUsd).toBe(COMFORT_DEFAULTS.busy.totalBudgetUsd);
   });
 });

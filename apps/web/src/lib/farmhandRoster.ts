@@ -169,9 +169,9 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "trench-digger.v1",
     name: "Trench Digger",
     badge: "Dip buyer",
-    tagline: "Buys dips by amounts you set and never sells.",
-    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
-    riskLine: "Never sells and keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market.",
+    tagline: "Buys dips in chunks. Hold, or take profit on your target.",
+    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Holds what it buys by default, or takes profit at a gain target you choose. Pauses new buys around major news or shocks.",
+    riskLine: "Keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market, and take profit only runs if your bought position reaches your target.",
     markets: "Works on any whitelisted pair your vault permits.",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.trenchDigger,
@@ -318,7 +318,6 @@ export function deriveFarmhandStatus(input: {
       pose: "resting",
     };
   }
-
   if (swaps.length > 0) {
     return {
       code: "working",
@@ -332,9 +331,9 @@ export function deriveFarmhandStatus(input: {
   const win = activeGrants[0];
   return {
     code: "resting",
-    label: "Resting",
-    kind: "neutral",
-    sentence: `Permitted for up to ${win.maxExecutionsPerWindow} trades per ${formatDuration(win.windowSeconds)}. Nothing to do right now, and that is normal.`,
+    label: "Watching",
+    kind: "info",
+    sentence: `Permitted for up to ${win.maxExecutionsPerWindow} trades per ${formatDuration(win.windowSeconds)}. Watching for the next rule signal.`,
     pose: "resting",
   };
 }

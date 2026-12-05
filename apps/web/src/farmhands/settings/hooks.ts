@@ -10,6 +10,7 @@ import { getHireRegistry, sameToken } from "@/config/hireRegistry";
 import { orderedGrantIds } from "@/lib/grantReplacement";
 import type { HireSettingsDraft, HostedHireAdvanced } from "@/lib/hireSettings";
 import { useLocalStorage, useTx } from "@/lib/hooks";
+import { useTabVisible } from "@/lib/indexer/client";
 import type { ActivityItem } from "@/lib/chainReads";
 import { describeRevert } from "@/lib/revert";
 import { withRouteDeadline } from "@/lib/routeAvailability";
@@ -182,19 +183,53 @@ const asHash = (value: string | null) => value && isHex(value, { strict: true })
 
 export function useCurrentFarmhandSettings(
   config: SettingsChainConfig, vault: Address,
-  options: { farmhand?: FarmhandSettings["farmhand"]; transactionHash?: Hex; activity?: readonly ActivityItem[] } = {},
+  options: {
+    farmhand?: FarmhandSettings["farmhand"];
+    expectedFarmhand?: FarmhandSettings["farmhand"];
+    transactionHash?: Hex;
+    activity?: readonly ActivityItem[];
+    liveGrantIds?: readonly bigint[];
+    scanRecent?: boolean;
+    enabled?: boolean;
+  } = {},
 ) {
+  const visible = useTabVisible();
   const [cached] = useLocalStorage(receiptKey(config.id, vault));
   const client = useMemo(() => hireReadClient(config), [config]);
   const transactionHash = options.transactionHash ?? asHash(cached);
   const activity = options.activity ?? [];
-  const knownHires = activity.filter(({ kind }) => kind === "GrantCreated" || kind === "AdapterSet").slice(0, 8).map(({ transactionHash }) => transactionHash);
+  const knownHires = activity
+    .filter(({ kind }) => kind === "GrantCreated" || kind === "AdapterSet")
+    .slice(0, 8)
+    .map(({ transactionHash: tx }) => tx)
+    .join(",");
+  const liveGrantIds = options.liveGrantIds ?? [];
+  const liveGrantKey = liveGrantIds.map(String).sort().join(",");
+  const scanRecent = options.scanRecent ?? !config.indexerUrl;
   const registry = getHireRegistry(config);
   const query = useQuery({
-    queryKey: ["farmhand-settings", config.id, config.indexerUrl, config.mirrorUrl, vault, options.farmhand, transactionHash, knownHires],
-    enabled: config.factory !== undefined,
+    queryKey: [
+      "farmhand-settings",
+      config.id,
+      config.indexerUrl,
+      config.mirrorUrl,
+      vault.toLowerCase(),
+      options.farmhand,
+      options.expectedFarmhand,
+      transactionHash?.toLowerCase(),
+      knownHires,
+      liveGrantKey,
+      scanRecent,
+    ],
+    enabled: visible && config.factory !== undefined && (options.enabled ?? true),
+    staleTime: 60_000,
+    gcTime: 300_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: ({ signal }) => readCurrentFarmhandSettings(client, {
-      config, vault, transactionHash, farmhand: options.farmhand, activity, signal,
+      config, vault, transactionHash, farmhand: options.farmhand, expectedFarmhand: options.expectedFarmhand,
+      activity, liveGrantIds, scanRecent, signal,
       validate(value) {
         const result = readFarmhandSettings(value, { chainId: config.id, stableDecimals: registry.settlement?.decimals });
         if (!result.ok) throw new Error("The on-chain settings do not match the expected rulebook.");

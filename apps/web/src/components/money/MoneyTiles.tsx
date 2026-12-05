@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { art } from "@/art/manifest";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
@@ -39,6 +40,8 @@ export interface MoneyTilesProps {
   showHero?: boolean;
   /** Optional block explorer base URL for linking the owner address. */
   explorerBaseUrl?: string;
+  /** Optional factory-origin verification chip rendered in the vault header. */
+  originBadge?: ReactNode;
 }
 
 /**
@@ -55,6 +58,7 @@ export function MoneyTiles({
   withdrawHref,
   showHero = true,
   explorerBaseUrl,
+  originBadge,
 }: MoneyTilesProps) {
   const { money } = summary;
   const referenceTime = nowSeconds ?? summary.asOf.time;
@@ -214,6 +218,7 @@ export function MoneyTiles({
             <h1>{heading}</h1>
           </div>
           <div className="read-permit-badges">
+            {originBadge}
             {summary.testnet && <Status label="Testnet USD · no real value" kind="warning" />}
             <Status {...statusBadge} />
             {money.pricing.partial && <Status label="Partial USD total" kind="warning" />}

@@ -5,10 +5,10 @@ import type { ChainConfig } from "@/config/chains";
 import { Icon } from "../icons";
 import { Kv, Status, type StatusKind } from "../ui";
 import {
-  catalogDisplayName,
   formatCatalogField,
   formatUtcClock,
   isHostedSettingsUnverified,
+  proofSignerLabel,
   renderCatalogReason,
   renderHostedSettingsLine,
   renderLivenessLine,
@@ -173,8 +173,7 @@ export function Heartbeat({
   const coalesce = report && "coalesce" in report ? report.coalesce : null;
   const showCoalesce = coalesce !== null && BigInt(coalesce.count) > 1n;
   const passedChecks = report ? report.checks.filter((c) => c.ok).length : 0;
-  const signerLabel =
-    kind === "byo" ? "your agent" : catalogDisplayName(effectiveFarmhand, kind, settingsStatus);
+  const signerLabel = proofSignerLabel(effectiveFarmhand, kind, settingsStatus);
 
   return (
     <section

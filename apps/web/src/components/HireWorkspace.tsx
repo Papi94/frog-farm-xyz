@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Address, Hex } from "viem";
+import { formatUnits, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
 import {
   DEFAULT_MAX_FEED_AGE_SECONDS,
@@ -63,6 +63,7 @@ import {
   renderPlanCatalogLine,
   renderPlanHowItEndsLine,
 } from "./plan/catalogAdapter";
+import type { PlanLiveness, ProofResult, ReportPayloadV2 } from "./plan/types";
 import { PreviewView } from "./PreviewView";
 import {
   FlowDoneScene,
@@ -70,6 +71,7 @@ import {
   FlowRevertedCard,
   FlowUnconfirmedCard,
   HireWakeupScene,
+  type WakeupExecutionSummary,
 } from "./SignedFlowState";
 import { SpotArt } from "./SpotArt";
 import {
@@ -107,6 +109,7 @@ export type HireCompletionState =
   | {
       kind: "confirmed";
       hash: Hex;
+      confirmedAtMs?: number;
       grants: ConfirmedGrantEvent[];
       operatorName: string;
       farmhandSlug?: "weathervane" | "trench-digger";
@@ -186,6 +189,18 @@ export interface HireWorkspaceProps {
   inFlightPhase: boolean;
   inFlightHash?: Hex;
   completion: HireCompletionState;
+  /** Live post-hire heartbeat and browser verification state for HireWakeupScene. */
+  wakeup?: {
+    liveness?: PlanLiveness | null;
+    latestReport?: ReportPayloadV2 | null;
+    proof?: ProofResult | null;
+    latestExecution?: WakeupExecutionSummary | null;
+    elapsedSeconds: number;
+    onCheckAgain: () => void;
+    checking: boolean;
+    unavailableMessage?: string;
+    errorMessage?: string;
+  };
   checkingAgain: boolean;
   onCheckAgain: () => void;
   onReset: () => void;
@@ -200,6 +215,8 @@ export interface SignedHirePlanAssetView {
   buyBudgetFormatted: string;
   sellCapFormatted: string | null;
   sellBudgetFormatted: string | null;
+  sellCapDisplay: string | null;
+  sellBudgetDisplay: string | null;
   estimatedMaxBuys: number | null;
   howItEndsLine: string;
   onParkOutcomeLine: string | null;
@@ -231,6 +248,8 @@ export interface SignedHirePlanView {
   totalBuyBudgetFormatted: string;
   sellCapFormatted: string | null;
   sellBudgetFormatted: string | null;
+  sellCapDisplay: string | null;
+  sellBudgetDisplay: string | null;
   maxExecutionsPerWindow: number;
   windowHours: number;
   rollingWindowTrades: number;
@@ -285,12 +304,12 @@ const TRENCH_TIER_META: Record<
   careful: {
     label: "Careful",
     tag: "Slower pace",
-    summary: "Smaller dip chunks and a lower budget cap.",
+    summary: "Smaller dip chunks and a slower trade window.",
   },
   standard: {
     label: "Standard",
     tag: "Default",
-    summary: "Balanced dip sizing and budget cap.",
+    summary: "Balanced dip chunks for regular swings.",
   },
   busy: {
     label: "Busy",
@@ -323,6 +342,37 @@ function formatUsdToCents(rawDecimal: string): string {
   const whole = cents / 100n;
   const frac = cents % 100n;
   return `$${whole.toLocaleString("en-US")}.${frac.toString().padStart(2, "0")}`;
+}
+
+/**
+ * Formats high-precision token amounts cleanly for plain summary sentences ("about 0.0044 tWBTC"),
+ * keeping whole and already-short amounts exact while exact raw precision stays in Read the fine print.
+ */
+export function formatDisplayTokenAmount(raw: bigint, decimals: number, symbol: string): string {
+  const exact = formatTokenAmount(raw, decimals, symbol);
+  if (raw <= 0n || decimals <= 2) return exact;
+  const numericPart = normalizeDecimalAmount(formatUnits(raw, decimals));
+  const [, frac = ""] = numericPart.split(".");
+  if (frac.length <= 4) return exact;
+
+  let keepDecimals = 4;
+  const baseUnit = 10n ** BigInt(decimals);
+  if (raw < baseUnit / 10_000n) {
+    const firstNonZero = frac.search(/[1-9]/);
+    if (firstNonZero >= 0) {
+      keepDecimals = Math.min(decimals, firstNonZero + 2);
+    }
+  }
+  const drop = decimals - keepDecimals;
+  if (drop <= 0) return exact;
+  const scale = 10n ** BigInt(drop);
+  const rounded = (raw + scale / 2n) / scale;
+  if (rounded * scale === raw) return exact;
+  const denom = 10n ** BigInt(keepDecimals);
+  const whole = rounded / denom;
+  const remainder = (rounded % denom).toString().padStart(keepDecimals, "0");
+  const fracOut = whole >= 1n ? remainder.replace(/0+$/, "") : remainder;
+  return `about ${whole.toLocaleString("en-US")}${fracOut ? `.${fracOut}` : ""} ${symbol}`;
 }
 
 /** Detects a wallet-level user rejection so the cancel line renders once beside Sign. */
@@ -438,6 +488,12 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
       sellBudgetFormatted: matchedSell
         ? formatTokenAmount(matchedSell.params.totalBudget, assetTok.decimals, assetTok.symbol)
         : null,
+      sellCapDisplay: matchedSell
+        ? formatDisplayTokenAmount(matchedSell.params.maxAmountPerTrade, assetTok.decimals, assetTok.symbol)
+        : null,
+      sellBudgetDisplay: matchedSell
+        ? formatDisplayTokenAmount(matchedSell.params.totalBudget, assetTok.decimals, assetTok.symbol)
+        : null,
       estimatedMaxBuys:
         rawTdBuySize && rawTdBuySize > 0n ? Number(buyGrant.params.totalBudget / rawTdBuySize) : null,
       howItEndsLine: assetHowItEnds,
@@ -459,6 +515,8 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
   // Only populate scalar sell cap/budget when there is a single asset; multi-asset plans read per-asset rows.
   const sellCapFormatted = singleAsset?.sellCapFormatted ?? null;
   const sellBudgetFormatted = singleAsset?.sellBudgetFormatted ?? null;
+  const sellCapDisplay = singleAsset?.sellCapDisplay ?? null;
+  const sellBudgetDisplay = singleAsset?.sellBudgetDisplay ?? null;
 
   const endDateLine = renderPlanCatalogLine("plan-exit-on-date", [
     { key: "endsAt", kind: "time", value: expiryUnix },
@@ -504,6 +562,8 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     totalBuyBudgetFormatted,
     sellCapFormatted,
     sellBudgetFormatted,
+    sellCapDisplay,
+    sellBudgetDisplay,
     maxExecutionsPerWindow: primaryBuy.params.maxExecutionsPerWindow,
     windowHours,
     rollingWindowTrades: plan.limits.rollingSixHourTradeCount,
@@ -665,6 +725,7 @@ export function HireWorkspace({
   inFlightPhase,
   inFlightHash,
   completion,
+  wakeup,
   checkingAgain,
   onCheckAgain,
   onReset,
@@ -893,12 +954,44 @@ export function HireWorkspace({
             farmhand={completion.farmhandSlug ?? draft.farmhand}
             kind="hosted"
             onChainConfirmed={true}
-            settingsBound={Boolean(completion.settingsBound ?? completion.settingsHash)}
+            settingsBound={Boolean(completion.settingsBound)}
             expectedSettingsHash={completion.settingsHash ?? null}
+            liveness={wakeup?.liveness ?? null}
+            latestReport={wakeup?.latestReport ?? null}
+            proof={wakeup?.proof ?? null}
+            latestExecution={wakeup?.latestExecution ?? null}
+            elapsedSeconds={wakeup?.elapsedSeconds ?? 0}
+            onCheckAgain={wakeup?.onCheckAgain}
+            checking={wakeup?.checking ?? false}
             primary={nextLinks.primary}
             secondary={nextLinks.secondary}
           />
-          {confirmedHire && (
+          {!wakeup?.latestReport && wakeup?.errorMessage && (
+            <Notice kind="warning">
+              <div className="vault-dash-notice-row">
+                <p>
+                  <strong>Could not read live wakeup check yet.</strong> {wakeup.errorMessage}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={wakeup.checking}
+                  onClick={wakeup.onCheckAgain}
+                >
+                  {wakeup.checking ? "Checking…" : "Check again"}
+                </button>
+              </div>
+            </Notice>
+          )}
+          {!wakeup?.latestReport && !wakeup?.errorMessage && wakeup?.unavailableMessage && (
+            <Notice kind="info">
+              <p>
+                <strong>Live check view is not available yet.</strong> {wakeup.unavailableMessage} Your
+                permissions are already confirmed on-chain and you can open your vault now.
+              </p>
+            </Notice>
+          )}
+          {!wakeup && confirmedHire && (
             <ConfirmedFirstCheckStatus
               config={config}
               vault={state.address}
@@ -1044,14 +1137,13 @@ export function HireWorkspace({
   const currentWvTargetPct = wvPlan?.riskOnSharePct ?? draft.riskOnSharePct;
   const currentWvLossStopPct = wvPlan?.lossParkPct ?? draft.lossParkPct;
   const currentTdBuySize = tdPlan?.buySize ?? normalizeDecimalAmount(draft.buySize);
-  const currentTdBudgetRaw =
-    planView?.totalBuyBudgetRaw ?? parseAmount(String(draft.totalBudgetUsd), stableDecimals);
   const currentTdBudgetFormatted =
     planView?.totalBuyBudgetFormatted ?? `${draft.totalBudgetUsd} ${draft.stableSymbol}`;
 
   const currentTdExecsPerWindow = planView?.maxExecutionsPerWindow ?? draft.maxTradesPerWindow;
   const currentTdWindowHours = planView?.windowHours ?? draft.windowHours;
 
+  const currentBudgetWhole = Math.max(1, Math.round(draft.totalBudgetUsd));
   const tierMatchesCurrent = (tier: ComfortTier): boolean => {
     const preset = COMFORT_DEFAULTS[tier];
     if (draft.farmhand === "weathervane") {
@@ -1059,24 +1151,39 @@ export function HireWorkspace({
       return currentWvTargetPct === wvMeta.targetPct && currentWvLossStopPct === wvMeta.lossStopPct;
     }
     if (draft.farmhand === "trench-digger") {
-      const presetBudgetRaw = parseAmount(String(preset.totalBudgetUsd), stableDecimals);
+      const expectedBuySize = String(Math.max(1, Math.min(Number(preset.buySize), currentBudgetWhole)));
       return (
-        currentTdBuySize === preset.buySize &&
-        presetBudgetRaw !== undefined &&
-        currentTdBudgetRaw === presetBudgetRaw &&
+        currentTdBuySize === expectedBuySize &&
         currentTdExecsPerWindow === preset.maxTradesPerWindow &&
         currentTdWindowHours === preset.windowHours
       );
     }
+    const expectedPerTrade = Math.min(preset.totalPerTradeUsd, currentBudgetWhole);
     return (
-      draft.totalPerTradeUsd === preset.totalPerTradeUsd &&
-      draft.totalBudgetUsd === preset.totalBudgetUsd &&
+      draft.totalPerTradeUsd === expectedPerTrade &&
       draft.maxTradesPerWindow === preset.maxTradesPerWindow &&
       draft.windowHours === preset.windowHours
     );
   };
   const activeComfortTier: ComfortTier | null =
     (["careful", "standard", "busy"] as const).find(tierMatchesCurrent) ?? null;
+
+  const plannedBudgetRaw =
+    planView?.totalBuyBudgetRaw ?? parseAmount(String(draft.totalBudgetUsd), stableDecimals);
+  const stableShortfallRaw =
+    vaultStableBalance !== undefined &&
+    plannedBudgetRaw !== undefined &&
+    plannedBudgetRaw > vaultStableBalance
+      ? plannedBudgetRaw - vaultStableBalance
+      : 0n;
+  const shortfallAmountText =
+    stableShortfallRaw > 0n
+      ? normalizeDecimalAmount(formatUnits(stableShortfallRaw, stableDecimals))
+      : null;
+  const depositShortfallHref =
+    shortfallAmountText && draft.stableAddress
+      ? `/vault?vault=${encodeURIComponent(state.address)}&tab=balances&deposit=${encodeURIComponent(shortfallAmountText)}&depositToken=${encodeURIComponent(draft.stableAddress)}`
+      : null;
 
   const deskTitle = replaceHeadline
     ? replaceHeadline
@@ -1090,10 +1197,14 @@ export function HireWorkspace({
           ? "Blue Chip"
           : "Bring your own agent";
 
+  const activeGrantPhrase = activeHostedFarmhand
+    ? `${activeHostedFarmhand.grantCount} ${activeHostedFarmhand.grantCount === 1 ? "permission" : "permissions"}`
+    : "current permissions";
+
   const deskSubtitle = isReplacingHosted
     ? isUpdatingSameFarmhand
-      ? `${farmhandLabel} is already working for this vault. Signing replaces its current permissions with your updated limits in one transaction.`
-      : `Revokes ${activeHostedFarmhand!.name} and starts ${farmhandLabel} in one signature. Only your wallet can withdraw.`
+      ? `${farmhandLabel} is already working for this vault. Signing replaces ${farmhandLabel}'s ${activeGrantPhrase} with your updated limits in one transaction.`
+      : `Replaces ${activeHostedFarmhand!.name}'s ${activeGrantPhrase} and starts ${farmhandLabel} in one signature. Only your wallet can withdraw.`
     : draft.farmhand === "trench-digger"
       ? "Powered by Trench Digger. Buys dips in chunks using fixed rules only, and finishes on the ending you pick below."
       : draft.farmhand === "weathervane"
@@ -1168,8 +1279,8 @@ export function HireWorkspace({
               <strong>
                 {isHostedBasket && !replaceUnavailable
                   ? isUpdatingSameFarmhand
-                    ? `${activeHostedFarmhand.name} is already working on this vault. Signing below updates its limits in one transaction.`
-                    : `One hosted Farmhand runs per vault. Signing below replaces ${activeHostedFarmhand.name} with ${farmhandLabel} in one transaction.`
+                    ? `${activeHostedFarmhand.name} is already working on this vault. Signing below replaces ${activeHostedFarmhand.name}'s ${activeGrantPhrase} with your updated limits in one transaction.`
+                    : `One hosted Farmhand runs per vault. Signing below replaces ${activeHostedFarmhand.name}'s ${activeGrantPhrase} with ${farmhandLabel} in one transaction.`
                   : `This vault already has ${activeHostedFarmhand.name} working. Stop ${activeHostedFarmhand.name} first, or use another vault.`}
               </strong>
             </p>
@@ -1676,6 +1787,20 @@ export function HireWorkspace({
                 )}
               </div>
 
+              {stableShortfallRaw > 0n && shortfallAmountText && depositShortfallHref && (
+                <div className="hire-inline-guidance" role="status">
+                  <div className="hire-issue-pill">
+                    <span>
+                      Your vault has {vaultStableFormatted ?? `0 ${draft.stableSymbol}`}, below your{" "}
+                      {planView?.totalBuyBudgetFormatted ?? `${draft.totalBudgetUsd} ${draft.stableSymbol}`} budget.
+                    </span>
+                    <Link className="game-btn game-btn-gold game-btn-sm" href={depositShortfallHref}>
+                      <Icon name="sprout" /> Deposit {shortfallAmountText} {draft.stableSymbol} first
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               {planView && activePlan && (
                 <p className="small muted">
                   {activePlan.settings.farmhand === "trench-digger" && planView.estimatedMaxBuys !== null
@@ -1684,7 +1809,7 @@ export function HireWorkspace({
                       : `At ${activePlan.settings.buySize} ${planView.stableSymbol} per dip, a ${planView.buyBudgetFormatted} budget funds up to ${planView.estimatedMaxBuys} dip ${planView.estimatedMaxBuys === 1 ? "buy" : "buys"}. Only your wallet can withdraw.`
                     : planView.assets.length > 1
                       ? `Sets your ${planView.totalBuyBudgetFormatted} total buy budget across ${planView.assetListLabel} plus per-asset sell permissions on-chain. Only your wallet can withdraw.`
-                      : `Sets both your ${planView.buyBudgetFormatted} buy budget and equivalent ${planView.sellBudgetFormatted ?? ""} sell permission on-chain. Only your wallet can withdraw.`}
+                      : `Sets both your ${planView.buyBudgetFormatted} buy budget and equivalent ${planView.sellBudgetDisplay ?? planView.sellBudgetFormatted ?? ""} sell permission on-chain. Only your wallet can withdraw.`}
                 </p>
               )}
             </fieldset>
@@ -1704,12 +1829,17 @@ export function HireWorkspace({
                   const preset = COMFORT_DEFAULTS[tier];
                   const wvMeta = WEATHERVANE_TIER_META[tier];
                   const tdMeta = TRENCH_TIER_META[tier];
+                  const stableLabel = planView?.stableSymbol ?? draft.stableSymbol;
                   const displayWvTargetPct = selected ? currentWvTargetPct : wvMeta.targetPct;
                   const displayWvLossStopPct = selected ? currentWvLossStopPct : wvMeta.lossStopPct;
                   const displayTdBuySize = selected ? currentTdBuySize : preset.buySize;
-                  const displayTdBudget = selected
-                    ? currentTdBudgetFormatted
-                    : `${preset.totalBudgetUsd} ${planView?.stableSymbol ?? draft.stableSymbol}`;
+                  const displayCustomPerTrade = selected ? draft.totalPerTradeUsd : preset.totalPerTradeUsd;
+                  const displayHostedBudget = selected
+                    ? `Uses your ${currentTdBudgetFormatted}`
+                    : `${preset.totalBudgetUsd} ${stableLabel} budget`;
+                  const displayCustomBudget = selected
+                    ? `Uses your ${draft.totalBudgetUsd} ${draft.stableSymbol}`
+                    : `${preset.totalBudgetUsd} ${draft.stableSymbol} budget`;
                   return (
                     <button
                       key={tier}
@@ -1729,24 +1859,26 @@ export function HireWorkspace({
                           ? wvMeta.summary
                           : draft.farmhand === "trench-digger"
                             ? tdMeta.summary
-                            : `Up to ${preset.totalPerTradeUsd} ${draft.stableSymbol} per trade and ${preset.maxTradesPerWindow} trades per window.`}
+                            : `Up to ${displayCustomPerTrade} ${draft.stableSymbol} per trade and ${preset.maxTradesPerWindow} trades per window.`}
                       </p>
                       <div className="hire-preset-tags">
                         {draft.farmhand === "weathervane" ? (
                           <>
                             <span className="badge">{displayWvTargetPct}% {assetListLabel} target</span>
                             <span className="badge">{displayWvLossStopPct}% loss stop</span>
+                            <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : draft.farmhand === "trench-digger" ? (
                           <>
-                            <span className="badge">{displayTdBuySize} {planView?.stableSymbol ?? draft.stableSymbol} per dip</span>
-                            <span className="badge">{displayTdBudget} budget</span>
+                            <span className="badge">{displayTdBuySize} {stableLabel} per dip</span>
+                            <span className="badge">{preset.maxTradesPerWindow} trades / {preset.windowHours}h</span>
+                            <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : (
                           <>
-                            <span className="badge">{selected ? draft.totalPerTradeUsd : preset.totalPerTradeUsd} {draft.stableSymbol} per trade</span>
-                            <span className="badge">{selected ? draft.totalBudgetUsd : preset.totalBudgetUsd} {draft.stableSymbol} budget</span>
+                            <span className="badge">{displayCustomPerTrade} {draft.stableSymbol} per trade</span>
                             <span className="badge">{selected ? draft.maxTradesPerWindow : preset.maxTradesPerWindow} trades / {selected ? draft.windowHours : preset.windowHours}h</span>
+                            <span className="badge">{displayCustomBudget}</span>
                           </>
                         )}
                       </div>
@@ -1760,8 +1892,8 @@ export function HireWorkspace({
                   {draft.farmhand === "weathervane"
                     ? `Custom settings active: ${currentWvTargetPct}% ${assetListLabel} target · ${currentWvLossStopPct}% loss stop. Pick a card above to reset.`
                     : draft.farmhand === "trench-digger"
-                      ? `Custom settings active: ${currentTdBuySize} ${planView?.stableSymbol ?? draft.stableSymbol} per dip · ${currentTdBudgetFormatted} budget. ${currentTdExecsPerWindow} trades per ${currentTdWindowHours}h. Pick a card above to reset.`
-                      : `Custom limits active: ${draft.totalPerTradeUsd} ${draft.stableSymbol} per trade · ${draft.totalBudgetUsd} ${draft.stableSymbol} budget · ${draft.maxTradesPerWindow} trades per ${draft.windowHours}h.`}
+                      ? `Custom settings active: ${currentTdBuySize} ${planView?.stableSymbol ?? draft.stableSymbol} per dip · ${currentTdExecsPerWindow} trades per ${currentTdWindowHours}h. Pick a card above to reset.`
+                      : `Custom limits active: ${draft.totalPerTradeUsd} ${draft.stableSymbol} per trade · ${draft.maxTradesPerWindow} trades per ${draft.windowHours}h.`}
                 </p>
               )}
 
@@ -2048,8 +2180,8 @@ export function HireWorkspace({
                         ) : (
                           <>
                             {" · "}Up to {planView.buyCapFormatted} per buy · {planView.totalBuyBudgetFormatted} total buy budget
-                            {planView.sellCapFormatted && planView.sellBudgetFormatted
-                              ? ` · Sell up to ${planView.sellCapFormatted} per trade, ${planView.sellBudgetFormatted} total`
+                            {planView.sellCapDisplay && planView.sellBudgetDisplay
+                              ? ` · Sell up to ${planView.sellCapDisplay} per trade, ${planView.sellBudgetDisplay} total`
                               : ""}
                           </>
                         )}
@@ -2062,8 +2194,8 @@ export function HireWorkspace({
                           <li key={entry.assetAddress}>
                             <strong>{entry.assetSymbol}:</strong> Buy up to {entry.buyCapFormatted} per trade,{" "}
                             {entry.buyBudgetFormatted} buy budget
-                            {entry.sellCapFormatted && entry.sellBudgetFormatted
-                              ? ` · Sell up to ${entry.sellCapFormatted} per trade, ${entry.sellBudgetFormatted} sell budget`
+                            {entry.sellCapDisplay && entry.sellBudgetDisplay
+                              ? ` · Sell up to ${entry.sellCapDisplay} per trade, ${entry.sellBudgetDisplay} sell budget`
                               : " · Buy permission only"}
                             .
                           </li>
@@ -2071,16 +2203,14 @@ export function HireWorkspace({
                       </ul>
                     )}
                     <p className="small muted">
-                      Your vault&apos;s hard limit: at most {planView.rollingWindowTrades} trades every {planView.windowHours}{" "}
-                      {planView.windowHours === 1 ? "hour" : "hours"}, about {planView.maxReviewTradeUsdCents} per trade at today&apos;s prices.{" "}
                       {tdPlan
-                        ? `Trench Digger's own rule: at most ${tdPlan.maxBuysPerDay} ${tdPlan.maxBuysPerDay === 1 ? "buy" : "buys"} a day.`
-                        : `Weathervane's own rule: only trades when the ${wvPlan!.maDays}-day trend crosses your ${wvPlan!.hysteresisPct}% band.`}{" "}
+                        ? `Trench Digger's plan rule: at most ${tdPlan.maxBuysPerDay} ${tdPlan.maxBuysPerDay === 1 ? "buy" : "buys"} a day.`
+                        : `Weathervane's plan rule: only trades when the ${wvPlan!.maDays}-day trend crosses your ${wvPlan!.hysteresisPct}% band.`}{" "}
                       {planView.spreadAgreementSentence}
                       {planView.revokedCount > 0
-                        ? ` Replaces ${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction.`
+                        ? ` Replaces ${activeHostedFarmhand ? `${activeHostedFarmhand.name}'s ` : ""}${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction.`
                         : ""}
-                      {" "}Only your wallet can withdraw.
+                      {" "}Only your wallet can withdraw. Exact permit caps and vault 6-hour ceiling are in Read the fine print.
                     </p>
                   </>
                 ) : (
@@ -2683,6 +2813,24 @@ export function HireWorkspace({
                               <span key="sfx" className="mono break">
                                 {((review?.transaction?.dataSuffix ?? activePlan?.transaction.dataSuffix ?? settingsBundle!.dataSuffix!).length - 2) / 2} bytes
                               </span>,
+                            ],
+                          ] as [string, ReactNode][])
+                        : []),
+                      ...(planView
+                        ? ([
+                            [
+                              "Vault hard ceiling",
+                              `At most ${planView.rollingWindowTrades} trades every ${planView.windowHours} ${planView.windowHours === 1 ? "hour" : "hours"}, about ${planView.maxReviewTradeUsdCents} per trade at today's prices.`,
+                            ],
+                            [
+                              "Exact permit limits",
+                              planView.assets
+                                .map((entry) =>
+                                  entry.sellCapFormatted && entry.sellBudgetFormatted
+                                    ? `${entry.assetSymbol}: Buy up to ${entry.buyCapFormatted} per trade, ${entry.buyBudgetFormatted} total · Sell up to ${entry.sellCapFormatted} per trade, ${entry.sellBudgetFormatted} total`
+                                    : `${entry.assetSymbol}: Buy up to ${entry.buyCapFormatted} per trade, ${entry.buyBudgetFormatted} total`,
+                                )
+                                .join(" · "),
                             ],
                           ] as [string, ReactNode][])
                         : []),

@@ -1011,5 +1011,38 @@ describe("SignedFlowState HireWakeupScene", () => {
     expect(liveWakeupHtml).toContain("Buys 50 tUSDC if the price falls to $51,958.00.");
     expect(liveWakeupHtml).not.toContain("Check again");
     assertCopyRules(liveWakeupHtml, "HireWakeupScene:live");
+
+    // N1: On-chain trade observed during wakeup appears immediately without fabricating EIP-712 proof verification.
+    const tradedWakeupHtml = renderToStaticMarkup(
+      createElement(HireWakeupScene, {
+        config: hedera,
+        hash: txHash,
+        farmhand: "trench-digger",
+        onChainConfirmed: true,
+        settingsBound: true,
+        expectedSettingsHash: tdPlan.settings?.hash,
+        latestReport: null,
+        proof: null,
+        latestExecution: {
+          side: "buy",
+          amountInLabel: "50 tUSDC",
+          amountOutLabel: "0.00100173 tWBTC",
+          txHash: "0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818" as Hex,
+          blockTime: "1796388647",
+        },
+        elapsedSeconds: 95,
+        onCheckAgain: () => {},
+        primary: { label: "Open vault", href: "/vault" },
+      }),
+    );
+    expect(tradedWakeupHtml).toContain('data-wakeup-state="traded"');
+    expect(tradedWakeupHtml).toContain("First trade on-chain");
+    expect(tradedWakeupHtml).toContain("Trench Digger made its first trade");
+    expect(tradedWakeupHtml).toContain("Bought 0.00100173 tWBTC for 50 tUSDC");
+    expect(tradedWakeupHtml).toContain("0x4120");
+    expect(tradedWakeupHtml).not.toContain("First check verified");
+    expect(tradedWakeupHtml).not.toContain("Signed by Trench Digger");
+    expect(tradedWakeupHtml).not.toContain("Waiting for the first signed check.");
+    assertCopyRules(tradedWakeupHtml, "HireWakeupScene:traded");
   });
 });

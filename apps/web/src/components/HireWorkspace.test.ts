@@ -15,12 +15,16 @@ import { TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { formatTokenAmount } from "@/lib/format";
 import {
+  applyHirePreset,
+  buildHireContractHeadline,
   buildSignedHirePlan,
   createInitialHireDraft,
   TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
   type HireSettingsDraft,
   type SignedHirePlan,
 } from "@/lib/hireSettings";
+import { hireReadClient } from "@/farmhands/settings/chainFacts";
+import { resolveDefaultHireFarmhand } from "@/screens/PermissionsScreen";
 import { buildSetupPreview } from "@/lib/preview";
 import { executeTx, type TxState } from "@/lib/tx";
 import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
@@ -35,6 +39,7 @@ import {
 import {
   applyBasketCoinToggle,
   extractSignedPlanView,
+  formatDisplayTokenAmount,
   HireWorkspace,
   isMetaMaskCancelError,
   nextRadioIndex,
@@ -256,8 +261,15 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(text).toContain("1 buy-only permission");
     expect(text).toContain(expectedBuyCap);
     expect(text).toContain(expectedBuyBudget);
-    expect(text).toContain("Your vault's hard limit: at most 8 trades every 6 hours, about $50.00 per trade at today's prices.");
-    expect(text).toContain("Trench Digger's own rule: at most 2 buys a day.");
+    expect(text).toContain("Trench Digger's plan rule: at most 2 buys a day.");
+    expect(text).toContain("Exact permit caps and vault 6-hour ceiling are in Read the fine print.");
+    // Vault 6-hour hard ceiling lives in Read the fine print, not mixed into the plain Exact agreement box.
+    const tdHoldAgreement = stripTags(
+      html.match(/aria-label="Exact agreement"[\s\S]*?<div class="permit-simple-controls"/)![0],
+    );
+    expect(tdHoldAgreement).not.toContain("At most 8 trades every 6 hours");
+    expect(text).toContain("Vault hard ceiling");
+    expect(text).toContain("At most 8 trades every 6 hours, about $50.00 per trade at today's prices.");
     expect(text).toContain(plan.limits.statement);
     expect(text).toContain(plan.transaction.settingsHash);
     expect(text).toContain(view!.howItEndsLine);
@@ -300,13 +312,20 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
 
     expect(stopText).toContain("Sells 50% of its tWBTC once it is up 10% on cost, then stops buying tWBTC.");
     expect(stopText).toContain("2 permissions");
-    expect(stopText).toContain(
-      "Your vault's hard limit: at most 16 trades every 6 hours, about $550.00 per trade at today's prices. Trench Digger's own rule: at most 2 buys a day.",
-    );
-    // Exact unrounded USD figure stays only in Read the fine print, never in the plain agreement box.
-    const agreementMatch = stopHtml.match(/aria-label="Exact agreement"[\s\S]*?<\/div>/);
+    expect(stopText).toContain("Trench Digger's plan rule: at most 2 buys a day.");
+    // Exact unrounded USD figure, 8-decimal sell caps, and vault 6-hour ceiling stay in Read the fine print.
+    const agreementMatch = stopHtml.match(/aria-label="Exact agreement"[\s\S]*?<div class="permit-simple-controls"/);
     expect(agreementMatch).not.toBeNull();
-    expect(stripTags(agreementMatch![0])).not.toContain("$550.00052");
+    const agreementText = stripTags(agreementMatch![0]);
+    expect(agreementText).not.toContain("$550.00052");
+    expect(agreementText).not.toContain("At most 16 trades every 6 hours");
+    expect(agreementText).toContain(
+      formatDisplayTokenAmount(sellGrant.params.maxAmountPerTrade, wbtc.decimals, wbtc.symbol),
+    );
+    expect(agreementText).toContain(
+      formatDisplayTokenAmount(sellGrant.params.totalBudget, wbtc.decimals, wbtc.symbol),
+    );
+    expect(stopText).toContain("At most 16 trades every 6 hours, about $550.00 per trade at today's prices.");
     expect(stopText).toContain(tpStopPlan.limits.statement);
     expect(stopText).toContain(
       formatTokenAmount(buyGrant.params.maxAmountPerTrade, stable.decimals, stable.symbol),
@@ -374,7 +393,10 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(wvCarefulGroup).not.toBeNull();
     expect(stripTags(wvCarefulGroup![0])).not.toMatch(/\b(?:14|30|60) days\b/);
     expect(holdText).toContain(
-      "Your vault's hard limit: at most 16 trades every 6 hours, about $100.00 per trade at today's prices. Weathervane's own rule: only trades when the 50-day trend crosses your 3% band.",
+      "Weathervane's plan rule: only trades when the 50-day trend crosses your 3% band.",
+    );
+    expect(holdText).toContain(
+      "At most 16 trades every 6 hours, about $100.00 per trade at today's prices.",
     );
     expect(holdText).toContain("Default");
     expect(holdText).not.toContain("Recommended");
@@ -446,7 +468,8 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     );
 
     expect(text).toContain("Replace Weathervane with Trench Digger");
-    expect(text).toContain("Replaces 2 active permissions in the same transaction");
+    expect(text).toContain("Replaces Weathervane's 2 active permissions in the same transaction");
+    expect(text).toContain("Replaces Weathervane's 2 permissions");
     expect(text).toContain("One-signature replace");
     expect(text).toContain("Stop Weathervane");
   });
@@ -774,6 +797,16 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       const expectedBuyBudget = formatTokenAmount(buyGrant.params.totalBudget, multiStable.decimals, multiStable.symbol);
       const expectedSellCap = formatTokenAmount(sellGrant.params.maxAmountPerTrade, coin.decimals, coin.symbol);
       const expectedSellBudget = formatTokenAmount(sellGrant.params.totalBudget, coin.decimals, coin.symbol);
+      const expectedDisplaySellCap = formatDisplayTokenAmount(
+        sellGrant.params.maxAmountPerTrade,
+        coin.decimals,
+        coin.symbol,
+      );
+      const expectedDisplaySellBudget = formatDisplayTokenAmount(
+        sellGrant.params.totalBudget,
+        coin.decimals,
+        coin.symbol,
+      );
 
       const view = extractSignedPlanView(plan, multiRegistry);
       expect(view).not.toBeNull();
@@ -803,7 +836,10 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       );
       expect(agreement).toContain(`Up to ${expectedBuyCap} per buy`);
       expect(agreement).toContain(`${expectedBuyBudget} total buy budget`);
-      expect(agreement).toContain(`Sell up to ${expectedSellCap} per trade, ${expectedSellBudget} total`);
+      expect(agreement).toContain(`Sell up to ${expectedDisplaySellCap} per trade, ${expectedDisplaySellBudget} total`);
+      // Exact full-precision caps remain inside Read the fine print.
+      expect(text).toContain(expectedSellCap);
+      expect(text).toContain(expectedSellBudget);
     }
 
     // Exercise the actual coin-picker toggle path (applyBasketCoinToggle) for Weathervane single-select:
@@ -882,25 +918,66 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(defaultCarefulGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(stripTags(defaultCarefulGroup)).not.toContain("Custom settings active:");
 
-    // Edit total budget without switching comfort tier: no preset card stays falsely selected.
-    const tdEditedDraft: HireSettingsDraft = {
+    // Selected Comfort card shows "Uses your <edited budget>", while unselected cards show their exact C1 preset budgets and trade sizes.
+    const tdBudgetDraft: HireSettingsDraft = {
       ...tdBase,
-      totalBudgetUsd: 300,
-      basket: tdBase.basket.map((row) => ({ ...row, buyBudget: "300" })),
+      totalBudgetUsd: 200,
+      basket: tdBase.basket.map((row) => ({ ...row, buyBudget: "200" })),
     };
-    const tdEditedPlan = buildSignedHirePlan({
+    const tdBudgetPlan = buildSignedHirePlan({
       mode: "hire",
-      draft: tdEditedDraft,
+      draft: tdBudgetDraft,
       registry,
       snapshot: makeSnapshot(),
       liveGrantIds: [],
     });
-    const tdEditedHtml = renderToStaticMarkup(
-      createElement(HireWorkspace, makeProps(tdEditedDraft, { signedPlan: tdEditedPlan })),
+    const tdBudgetHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(tdBudgetDraft, { signedPlan: tdBudgetPlan })),
     );
-    const tdEditedGroup = tdEditedHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
-    expect(tdEditedGroup.match(/aria-pressed="true"/g)).toBeNull();
-    expect(stripTags(tdEditedGroup)).toContain("Custom settings active: 50 tUSDC per dip · 300 tUSDC budget.");
+    const tdBudgetGroup = tdBudgetHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
+    expect(tdBudgetGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
+    const tdBudgetButtons = tdBudgetGroup.match(/<button[\s\S]*?<\/button>/g) ?? [];
+    expect(tdBudgetButtons).toHaveLength(3);
+    const carefulCardText = stripTags(tdBudgetButtons[0]!);
+    const standardCardText = stripTags(tdBudgetButtons[1]!);
+    const busyCardText = stripTags(tdBudgetButtons[2]!);
+    // Selected Standard card reflects the user's edited 200 tUSDC budget.
+    expect(standardCardText).toContain("Uses your 200 tUSDC");
+    // Unselected Careful and Busy cards advertise their real C1 preset numbers, never claiming "Uses your 200 tUSDC".
+    expect(carefulCardText).toContain("25 tUSDC per dip");
+    expect(carefulCardText).toContain("200 tUSDC budget");
+    expect(carefulCardText).not.toContain("Uses your");
+    expect(busyCardText).toContain("100 tUSDC per dip");
+    expect(busyCardText).toContain("2000 tUSDC budget");
+    expect(busyCardText).not.toContain("Uses your");
+    // Switching Comfort presets applies the complete C1 preset (budget, expiry, and dip size together).
+    const afterCareful = applyHirePreset(tdBudgetDraft, "careful");
+    expect(afterCareful.totalBudgetUsd).toBe(200);
+    expect(afterCareful.expiryDays).toBe(14);
+    expect(afterCareful.buySize).toBe("25");
+    const afterBusy = applyHirePreset(tdBudgetDraft, "busy");
+    expect(afterBusy.totalBudgetUsd).toBe(2000);
+    expect(afterBusy.expiryDays).toBe(60);
+    expect(afterBusy.buySize).toBe("100");
+
+    // Edit Trench Digger dip size manually: Standard must unselect and show Custom settings active.
+    const tdSizeDraft: HireSettingsDraft = {
+      ...tdBudgetDraft,
+      buySize: "35",
+    };
+    const tdSizePlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: tdSizeDraft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const tdSizeHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(tdSizeDraft, { signedPlan: tdSizePlan })),
+    );
+    const tdSizeGroup = tdSizeHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
+    expect(tdSizeGroup.match(/aria-pressed="true"/g)).toBeNull();
+    expect(stripTags(tdSizeGroup)).toContain("Custom settings active: 35 tUSDC per dip · 4 trades per 6h.");
 
     // Edit Trench Digger pace (maxTradesPerWindow / windowHours) in Adjust: Standard must unselect.
     const tdPaceDraft: HireSettingsDraft = {
@@ -947,6 +1024,72 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const wvEditedGroup = wvEditedHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
     expect(wvEditedGroup.match(/aria-pressed="true"/g)).toBeNull();
     expect(stripTags(wvEditedGroup)).toContain("Custom settings active: 55% tWBTC target · 10% loss stop.");
+  });
+
+  it("covers N3 default Farmhand, N5 sell rounding, N6 headline, N7 inline deposit shortfall, and N8 shared read client", () => {
+    // N3: defaults to the vault's active hosted Farmhand unless URL explicitly selects another.
+    expect(
+      resolveDefaultHireFarmhand({
+        rawFarmhand: null,
+        customOperator: false,
+        hasKnownOperator: true,
+        activeHostedFarmhand: "trench-digger",
+      }),
+    ).toBe("trench-digger");
+    expect(
+      resolveDefaultHireFarmhand({
+        rawFarmhand: "weathervane",
+        customOperator: false,
+        hasKnownOperator: true,
+        activeHostedFarmhand: "trench-digger",
+      }),
+    ).toBe("weathervane");
+    expect(
+      resolveDefaultHireFarmhand({
+        rawFarmhand: null,
+        customOperator: false,
+        hasKnownOperator: true,
+        activeHostedFarmhand: undefined,
+      }),
+    ).toBe("weathervane");
+
+    // N5: rounds noisy 8-decimal sell caps sensibly while leaving short/whole amounts exact.
+    expect(formatDisplayTokenAmount(438_345n, 8, "tWBTC")).toBe("about 0.0044 tWBTC");
+    expect(formatDisplayTokenAmount(796_990n, 8, "tWBTC")).toBe("about 0.0080 tWBTC");
+    expect(formatDisplayTokenAmount(50_000_000n, 6, "tUSDC")).toBe("50 tUSDC");
+    expect(formatDisplayTokenAmount(100_000_000_000_000_000n, 18, "tWETH")).toBe("0.1 tWETH");
+
+    // N6: Trench Digger contract headline reflects take-profit exit instead of hardcoded "never selling".
+    const tdTpDraft: HireSettingsDraft = {
+      ...createInitialHireDraft({ farmhand: "trench-digger", stable, initialAssets: [wbtc] }),
+      totalBudgetUsd: 200,
+      basket: createInitialHireDraft({ farmhand: "trench-digger", stable, initialAssets: [wbtc] }).basket.map(
+        (row) => ({ ...row, buyBudget: "200" }),
+      ),
+      exit: TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
+    };
+    const headline = buildHireContractHeadline(tdTpDraft);
+    expect(headline).toContain("Take profit at +10% by selling 50%");
+    expect(headline.toLowerCase()).not.toContain("never selling");
+
+    // N7: Choosing 200 tUSDC with 55 tUSDC in vault renders inline "Deposit 145 tUSDC first" prefill link.
+    const lowBalanceState = makeVaultState();
+    lowBalanceState.tokens[0] = { ...lowBalanceState.tokens[0], balance: 55_000_000n, usdValue: 55 };
+    const lowBalancePlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: tdTpDraft,
+      registry,
+      snapshot: { ...makeSnapshot(), stableBalance: 55_000_000n },
+      liveGrantIds: [],
+    });
+    const lowBalanceHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(tdTpDraft, { state: lowBalanceState, signedPlan: lowBalancePlan })),
+    );
+    expect(stripTags(lowBalanceHtml)).toContain("Deposit 145 tUSDC first");
+    expect(lowBalanceHtml).toContain("tab=balances&amp;deposit=145&amp;depositToken=");
+
+    // N8: hireReadClient reuses a single cached client per RPC URL.
+    expect(hireReadClient(hederaTestnetConfig)).toBe(hireReadClient(hederaTestnetConfig));
   });
 });
 

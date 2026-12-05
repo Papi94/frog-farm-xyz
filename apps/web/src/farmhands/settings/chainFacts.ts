@@ -48,8 +48,17 @@ export type HireSnapshot = {
 };
 export type HireSnapshotResult = { snapshot: HireSnapshot; checks: HireCheck[] } | { snapshot?: undefined; checks: HireCheck[] };
 
+const hireReadClients = new Map<string, PublicClient>();
+
 export function hireReadClient(config: ChainConfig) {
-  return createPublicClient({ transport: http(config.rpcUrl, { timeout: 2_000, retryCount: 0 }), cacheTime: 0 });
+  const existing = hireReadClients.get(config.rpcUrl);
+  if (existing) return existing;
+  const client = createPublicClient({
+    transport: http(config.rpcUrl, { timeout: 2_000, retryCount: 0 }),
+    cacheTime: 4_000,
+  });
+  hireReadClients.set(config.rpcUrl, client);
+  return client;
 }
 
 /** Never use a partial grant window to authorize an atomic replacement. */
