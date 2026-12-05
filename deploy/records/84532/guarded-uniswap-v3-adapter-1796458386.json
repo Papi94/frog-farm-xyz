@@ -1,0 +1,26 @@
+{
+  "blockNumber": 67682588,
+  "chainId": 84532,
+  "chainKey": "base-sepolia",
+  "deployer": "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+  "guardedUniswapV3Adapter": "0x21f1e528B6e33041dc5C29975D981cDc58aCD470",
+  "oracleRequired": false,
+  "poolInitCodeHash": "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54",
+  "schemaVersion": 1,
+  "timestamp": 1796458386,
+  "transactions": [
+    {
+      "contractName": "GuardedUniswapV3Adapter",
+      "function": null,
+      "hash": "0x2cb5d34fa7d59b17ac29937de0d435e6fdb2ff13e32228babd775f9bc03cb1d8",
+      "contractAddress": "0x21f1e528b6e33041dc5c29975d981cdc58acd470",
+      "to": null,
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    }
+  ],
+  "uniswapV3Factory": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
+  "uniswapV3FactoryCodeHash": "0x02ee6e36873eea6fbb674a23d53b735646f12dc84efa08eac17872fe2fad9d06",
+  "uniswapV3Router": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
+  "uniswapV3RouterCodeHash": "0x60e9352f5af4eee63b41456f85bf80c63044e98123ad599d41d87f2d068de0be"
+}
