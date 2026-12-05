@@ -378,11 +378,11 @@ export const BYO_HOME_STEPS = [
     ? {
         step: "3",
         title: "Watch it trade",
-        text: "Follow signed check-in reports and verified swaps in your vault.",
+        text: "See every trade and its signed report in your vault.",
       }
     : {
         step: "3",
         title: "Watch practice mode",
-        text: "Follow practice ticks and signed check-in reports in your vault.",
+        text: "Follow practice ticks and signed reports in your vault.",
       },
 ] as const;
