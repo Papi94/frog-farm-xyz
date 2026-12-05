@@ -11,6 +11,7 @@ import { describeActivity, type ActivityText } from "@/lib/activityText";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { tokenMeta, type TokenMeta } from "@/lib/tokens";
 import { FarmhandReports, ReportEntry, ReportProofDialog } from "./FarmhandReports";
+import { useWalletSessionContext } from "./WalletSessionContext";
 import { Icon } from "./icons";
 import { EmptyState, explorerUrl, Kv, Modal, Status } from "./ui";
 
@@ -132,12 +133,14 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
 }) {
   const [open, setOpen] = useState<ActivityItem | null>(null);
   const [proof, setProof] = useState<ReportRow | null>(null);
+  const { state: walletSession, openModal: openSignInModal } = useWalletSessionContext();
   const [selection, setSelection] = useState<{ vault: Address; grant: bigint; page?: PageRequest }>();
   const selected = selection?.vault === state.address ? selection : undefined;
   const grant = permit ?? selected?.grant ?? state.grants.find((item) => !item.revoked)?.id ?? state.grants[0]?.id;
   const page = selected?.grant === grant ? selected?.page : undefined;
   const reports = useReports(config, state, chainItems, grant, page);
   const reportRows = reports.isError ? [] : reports.data?.rows ?? [];
+  const reportSessionAddress = reports.isError ? undefined : reports.data?.sessionAddress;
   const executionNotes = reportRows.map((row) => ({ row, event: items.find((event) => executionMatches(row, event)) }));
   const close = useCallback(() => setOpen(null), []);
   const closeProof = useCallback(() => setProof(null), []);
@@ -153,7 +156,8 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
       <FarmhandReports query={reports} rows={reportRows} state={state} config={config}
         grant={grant} onGrant={permit === undefined && state.grants.length > 1
           ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
-        changePage={onPage} onProof={setProof} />
+        changePage={onPage} onProof={setProof}
+        walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
       {groups.length ? <section className="vault-ledger" aria-label="On-chain activity">
         <header className="vault-ledger-rail">
           <h2><Icon name="journal" /> Vault activity</h2>
@@ -184,7 +188,8 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
                     </span>
                   </button>
                   {groupNotes.map(({ row }) => <div key={row.record?.signature} className="report-execution">
-                    <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)} />
+                    <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)}
+                      walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
                   </div>)}
                 </li>
               );
@@ -234,7 +239,8 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
                   </div>
                 </details>
                 {groupNotes.map(({ row }) => <div key={row.record?.signature} className="report-execution">
-                  <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)} />
+                  <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)}
+                    walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
                 </div>)}
               </li>
             );

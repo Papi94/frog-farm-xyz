@@ -17,7 +17,10 @@ import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
 import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
 import { SpotArt } from "./SpotArt";
-import { AddressText, Kv, Modal, Notice } from "./ui";
+import { AddressText, Kv, Modal, Notice, Status } from "./ui";
+import { useWalletSessionContext } from "./WalletSessionContext";
+import { WalletSignInControl } from "./WalletSignInControl";
+import type { WalletSessionState } from "@/lib/auth/session";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set([
@@ -266,6 +269,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="game-hud-right">
           <HeaderTestFundsLink config={config} active={route === "/faucet"} />
           <ChainSignpost />
+          <WalletSignInControl />
           <WalletKeyring onOpenConnect={() => setConnectOpen(true)} />
           <button
             type="button"
@@ -483,12 +487,107 @@ function ChainSignpost() {
   );
 }
 
+/** Session section inside the wallet modal, handling signed-in, other-account, signing-in, signed-out, and error states explicitly. */
+export function WalletDialogSessionSection({
+  state,
+  onOpenSignIn,
+  onSignOut,
+}: {
+  state: WalletSessionState;
+  onOpenSignIn: () => void;
+  onSignOut: (everywhere?: boolean) => void;
+}) {
+  if (
+    state.status === "unavailable" ||
+    state.status === "disconnected" ||
+    state.status === "checking"
+  ) {
+    return null;
+  }
+
+  const badge =
+    state.status === "signed-in"
+      ? ({ label: "Signed in", kind: "success" } as const)
+      : state.status === "other-account"
+        ? ({ label: "Different wallet", kind: "warning" } as const)
+        : state.status === "signing-in"
+          ? ({ label: "Signing in…", kind: "info" } as const)
+          : ({ label: "Signed out", kind: "neutral" } as const);
+
+  return (
+    <div className="ff-signin-wallet-section">
+      <div className="ff-signin-wallet-head">
+        <strong>Private agent details</strong>
+        <Status label={badge.label} kind={badge.kind} />
+      </div>
+
+      {state.status === "signed-in" ? (
+        <div className="actions">
+          <button
+            type="button"
+            className="game-btn game-btn-wood game-btn-sm"
+            onClick={() => onSignOut(false)}
+          >
+            Sign out
+          </button>
+          <button
+            type="button"
+            className="game-btn game-btn-parchment game-btn-sm"
+            onClick={() => onSignOut(true)}
+          >
+            Sign out everywhere
+          </button>
+        </div>
+      ) : state.status === "other-account" ? (
+        <>
+          <p className="small muted">
+            Currently signed in as <span className="mono">{shortAddress(state.address)}</span>. Sign in with the connected wallet to view its private details.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              onClick={onOpenSignIn}
+            >
+              <Icon name="lock" /> Switch sign-in
+            </button>
+          </div>
+        </>
+      ) : state.status === "signing-in" ? (
+        <div className="actions">
+          <button
+            type="button"
+            className="game-btn game-btn-gold game-btn-sm"
+            disabled
+          >
+            <Icon name="lock" /> Signing in…
+          </button>
+        </div>
+      ) : (
+        <>
+          {state.status === "error" && <p className="small muted">{state.message}</p>}
+          <div className="actions">
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              onClick={onOpenSignIn}
+            >
+              <Icon name="lock" /> Sign in
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
   const { account, config } = useFarm();
   const { chainId } = useConnection();
   const walletConfig = getChainConfig(chainId);
   const { mutate: disconnect } = useDisconnect();
   const { mutate: switchChain } = useSwitchChain();
+  const walletSession = useWalletSessionContext();
   const [open, setOpen] = useState(false);
 
   if (!account) {
@@ -536,6 +635,16 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
               ["Vault factory", config.factory ? "Live on this network" : "Not deployed yet"],
               ["Connection", "Browser wallet"],
             ]}
+          />
+          <WalletDialogSessionSection
+            state={walletSession.state}
+            onOpenSignIn={() => {
+              setOpen(false);
+              walletSession.openModal();
+            }}
+            onSignOut={(everywhere = false) => {
+              void walletSession.signOut(everywhere).catch(() => {});
+            }}
           />
           {config.factory && chainId !== config.id && (
             <button

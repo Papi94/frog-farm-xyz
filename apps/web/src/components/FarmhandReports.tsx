@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useId, useRef, useState } from "react";
+import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
+import { detailsAccess } from "@/lib/auth/gated";
+import { sessionMatchesPayload, type WalletSessionState } from "@/lib/auth/session";
 import type { VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc } from "@/lib/format";
 import { IndexerBadRequestError, IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
@@ -13,6 +16,7 @@ import { tokenMeta } from "@/lib/tokens";
 import { Icon } from "./icons";
 import { Kv, Modal, PoliteStatus } from "./ui";
 import { FieldLoading } from "./VaultGate";
+import { WithheldDetailsNotice } from "./WithheldDetailsNotice";
 
 const reasons: Record<VerificationCode, string> = {
   malformed: "invalid report format",
@@ -48,7 +52,12 @@ export function reportId(row: ReportRow): string {
 
 function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   const { result } = row;
-  if (result.status === "failed") return { title: "Report could not be verified", description: "" };
+  if (result.status === "failed") {
+    if (result.code === "withheld") {
+      return { title: "Signed check · private details", description: "" };
+    }
+    return { title: "Report could not be verified", description: "" };
+  }
   const { payload } = result;
   if (payload.kind === "hold") {
     const { reasonCode, summary } = payload.value;
@@ -66,21 +75,44 @@ function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   };
 }
 
-export function ReportEntry({ row, state, config, rows, onProof }: {
+export function ReportEntry({ row, state, config, rows, onProof, walletSession, payloadSessionAddress, onSignIn }: {
   row: ReportRow; state: VaultState; config: ChainConfig; rows: readonly ReportRow[]; onProof: () => void;
+  walletSession?: WalletSessionState; payloadSessionAddress?: Address | null; onSignIn?: () => void;
 }) {
   const { record, result } = row;
+  const sessionAllowed = sessionMatchesPayload(payloadSessionAddress, walletSession);
+  if (!sessionAllowed && result.status !== "failed") {
+    return (
+      <div className="report-entry">
+        <span className="report-mark report-mark-stale" aria-hidden="true">
+          <Icon name="lock" />
+        </span>
+        <div className="report-description">
+          <strong>Private report details</strong>
+          <p>Updating report details for the current wallet session.</p>
+        </div>
+        <div className="report-actions">
+          <span className="report-seal report-seal-stale">Session changed</span>
+        </div>
+      </div>
+    );
+  }
   const { title, description } = summary(row, state, config);
   const decision = decisionFor(row, rows);
-  const seal = result.status === "failed" ? `Not verified: ${reasons[result.code]}`
+  const isWithheld = result.status === "failed" && result.code === "withheld";
+  const access = isWithheld ? (walletSession ? detailsAccess(true, walletSession) : "sign-in") : "visible";
+  const seal = isWithheld
+    ? "Signed · details private"
+    : result.status === "failed" ? `Not verified: ${reasons[result.code]}`
     : result.status === "stale" ? "Stale" : "Verified by the Farmhand’s key";
   return (
     <div className="report-entry" id={result.status === "failed" ? undefined : reportId(row)}>
-      <span className={`report-mark report-mark-${result.status}`} aria-hidden="true">
-        <Icon name={result.status === "failed" ? "permit" : result.status === "stale" ? "clock" : "shield"} />
+      <span className={`report-mark report-mark-${isWithheld ? "stale" : result.status}`} aria-hidden="true">
+        <Icon name={isWithheld ? "lock" : result.status === "failed" ? "permit" : result.status === "stale" ? "clock" : "shield"} />
       </span>
       <div className="report-description">
         <strong>{title}</strong>
+        {isWithheld && <WithheldDetailsNotice access={access} onSignIn={onSignIn} compact />}
         {description && <p>{description}</p>}
         {decision && <a className="text-link report-decision-link" href={`#${reportId(decision)}`}>Decision #{decision.record!.report.sequence}</a>}
         {record && result.status !== "failed" && (
@@ -99,9 +131,10 @@ export function ReportEntry({ row, state, config, rows, onProof }: {
   );
 }
 
-export function FarmhandReports({ query, rows, state, config, grant, onGrant, changePage, onProof }: {
+export function FarmhandReports({ query, rows, state, config, grant, onGrant, changePage, onProof, walletSession, payloadSessionAddress, onSignIn }: {
   query: ReturnType<typeof useReports>; rows: ReportRow[]; state: VaultState; config: ChainConfig;
   grant: bigint | undefined; onGrant?: (id: bigint) => void; changePage: (page?: PageRequest) => void; onProof: (row: ReportRow) => void;
+  walletSession?: WalletSessionState; payloadSessionAddress?: Address | null; onSignIn?: () => void;
 }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -110,8 +143,11 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
     changePage(page);
   };
   const data = query.data;
-  const missing = data?.missing;
-  const sorted = [...rows].reverse().filter((row) => row.result.status === "failed" || row.result.payload.kind !== "execution-context");
+  const effectivePayloadSession = payloadSessionAddress ?? data?.sessionAddress;
+  const sessionAllowed = sessionMatchesPayload(effectivePayloadSession, walletSession);
+  const missing = sessionAllowed ? data?.missing : undefined;
+  const visibleRows = sessionAllowed ? rows : [];
+  const sorted = [...visibleRows].reverse().filter((row) => row.result.status === "failed" || row.result.payload.kind !== "execution-context");
   return (
     <section id="farmhand-reports" className="vault-ledger farmhand-report-slot" aria-labelledby={id}>
       <header className="vault-ledger-rail">
@@ -130,7 +166,7 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
               </label>
             ) : <span className="report-meta">Grant #{grant.toString()}</span>}
           </div>
-          {query.isPending ? <FieldLoading label="Checking report signatures" /> : query.isError ? (
+          {!sessionAllowed ? <FieldLoading label="Updating reports for current wallet session" /> : query.isPending ? <FieldLoading label="Checking report signatures" /> : query.isError ? (
             <div className="report-controls" role="status">
               <p>{query.error instanceof IndexerChainMismatchError || query.error instanceof IndexerBadRequestError
                 ? query.error.message : "Could not check reports. Try the indexer and chain reads again."}</p>
@@ -146,10 +182,11 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
               {sorted.length ? (
                 <ul className="report-rows" role="list">
                   {sorted.map((row, index) => <li key={`${row.record?.signature ?? "invalid"}-${index}`}><ReportEntry
-                    row={row} rows={rows} state={state} config={config} onProof={() => onProof(row)} /></li>)}
+                    row={row} rows={visibleRows} state={state} config={config} onProof={() => onProof(row)}
+                    walletSession={walletSession} payloadSessionAddress={effectivePayloadSession} onSignIn={onSignIn} /></li>)}
                 </ul>
-              ) : <p>{rows.length ? "Execution notes appear beside matching on-chain events." : "No signed reports for this grant."}</p>}
-              {data && (data.offset > 0 || data.nextOffset !== null) && (
+              ) : <p>{visibleRows.length ? "Execution notes appear beside matching on-chain events." : "No signed reports for this grant."}</p>}
+              {data && !data.missing && (data.offset > 0 || data.nextOffset !== null) && (
                 <nav aria-label="Report pages" className="report-controls">
                   {data.offset > 0 && <button type="button" className="btn btn-secondary" onClick={() => movePage({ offset: Math.max(0, data.offset - REPORTS_PAGE_SIZE), limit: Math.min(data.offset, REPORTS_PAGE_SIZE) })}>Older reports</button>}
                   {data.nextOffset !== null && <button type="button" className="btn btn-secondary" onClick={() => movePage({ offset: data.nextOffset! })}>Newer reports</button>}
