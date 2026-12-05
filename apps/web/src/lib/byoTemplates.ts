@@ -232,7 +232,7 @@ export function buildHostTemplates(vault?: Address): readonly AgentHostTemplate[
           number: "2",
           title: "Launch OpenCode in standalone mode",
           detail:
-            "Start from the same shell so {env:...} placeholders resolve cleanly. Confirm the frogfarm MCP server connects with 11 tools.",
+            "Start from the same shell so {env:...} placeholders resolve cleanly. Confirm the frogfarm MCP server connects with 12 tools.",
           command: [
             "# Interactive session",
             "opencode --standalone",

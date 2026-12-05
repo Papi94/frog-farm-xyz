@@ -857,7 +857,7 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
     buildLine,
     `# Check balances, prices, and live permissions`,
     `./${manifest.binary.name} status --chain ${chainArg} --vault ${vaultArg}`,
-    `# List exact input schemas for all 11 tools`,
+    `# List exact input schemas for all 12 tools`,
     `./${manifest.binary.name} tools`,
     `# Build a pairing or permission link`,
     `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain ${chainArg} --vault ${vaultArg}`,

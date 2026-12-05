@@ -237,7 +237,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
       expect(existsSync(path.join(REPO_ROOT, rel)), `Expected template path on disk: ${rel}`).toBe(true);
     }
 
-    // Verify OpenCode & Claude Code template configs match the UI claims (--practice, env placeholders, deny edit, 11 tools, --standalone)
+    // Verify OpenCode & Claude Code template configs match the UI claims (--practice, env placeholders, deny edit, 12 tools, --standalone)
     const opencodeCfg = JSON.parse(
       readFileSync(path.join(REPO_ROOT, "examples/byo-agents/opencode/opencode.json"), "utf8"),
     ) as {
@@ -270,7 +270,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     const templatesReadme = readFileSync(path.join(REPO_ROOT, BYO_TEMPLATES_README_PATH), "utf8");
     expect(templatesReadme).toContain("opencode --standalone");
     expect(templatesReadme).toContain("opencode run --standalone");
-    expect(templatesReadme).toContain("11 tools");
+    expect(templatesReadme).toContain("12 tools");
 
     // Visible content before opening any <details> has <= 1 code block (the prompt) and stays under 350 words
     const visibleHtml = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
