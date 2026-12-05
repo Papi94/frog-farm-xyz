@@ -334,36 +334,111 @@ func VerifyProposalRequest(b []byte, chainID uint64) (VerifiedProposal, error) {
 	return req.Verify(chainID)
 }
 
-// Verify checks a decoded request. See VerifyProposalRequest.
-func (req ProposalRequest) Verify(chainID uint64) (VerifiedProposal, error) {
+// Claims parses a decoded request without any signature or payload work: schemaVersion and chainId (chain-mismatch),
+// field formats (malformed), kind (unknown-kind), zero playbookHash (nonzero-playbook), nonce >= 1 (malformed), and
+// issuedAt < expiresAt <= issuedAt + 72 h (bad-expiry). The result is unauthenticated: an ingest uses it only to
+// refuse a request cheaply before it verifies the signature (VerifySignatures).
+func (req ProposalRequest) Claims(chainID uint64) (Proposal, report.Signature, error) {
 	if req.SchemaVersion != SchemaVersion {
-		return VerifiedProposal{}, malformed("unsupported schemaVersion")
+		return Proposal{}, report.Signature{}, malformed("unsupported schemaVersion")
 	}
 	if req.ChainID != chainID {
-		return VerifiedProposal{}, reject(CodeChainMismatch, "request is for another chain")
+		return Proposal{}, report.Signature{}, reject(CodeChainMismatch, "request is for another chain")
 	}
 	p, err := req.Proposal.Parse()
 	if err != nil {
-		return VerifiedProposal{}, err
+		return Proposal{}, report.Signature{}, err
 	}
 	sig, err := parseSignature(req.Signature)
 	if err != nil {
-		return VerifiedProposal{}, err
+		return Proposal{}, report.Signature{}, err
 	}
 	if p.Vault == (common.Address{}) || p.Operator == (common.Address{}) || p.Proposer == (common.Address{}) {
-		return VerifiedProposal{}, malformed("vault, operator, and proposer must not be the zero address")
+		return Proposal{}, report.Signature{}, malformed("vault, operator, and proposer must not be the zero address")
 	}
 	if !ValidKind(p.Kind) {
-		return VerifiedProposal{}, reject(CodeUnknownKind, "kind is not a proposal kind")
+		return Proposal{}, report.Signature{}, reject(CodeUnknownKind, "kind is not a proposal kind")
 	}
 	if p.PlaybookHash != (common.Hash{}) {
-		return VerifiedProposal{}, reject(CodeNonzeroPlaybook, "playbookHash must be zero until playbook v1")
+		return Proposal{}, report.Signature{}, reject(CodeNonzeroPlaybook, "playbookHash must be zero until playbook v1")
 	}
 	if p.Nonce == 0 {
-		return VerifiedProposal{}, malformed("nonce must be at least 1")
+		return Proposal{}, report.Signature{}, malformed("nonce must be at least 1")
 	}
 	if p.ExpiresAt <= p.IssuedAt || p.ExpiresAt-p.IssuedAt > MaxProposalLifetime {
-		return VerifiedProposal{}, reject(CodeBadExpiry, "expiresAt must be after issuedAt and at most 72 h later")
+		return Proposal{}, report.Signature{}, reject(CodeBadExpiry, "expiresAt must be after issuedAt and at most 72 h later")
+	}
+	return p, sig, nil
+}
+
+// VerifySignatures is the ingest's order of Verify, with the signatures before the deep payload rules (Codex I1,
+// Gemini I-5): Claims, the payload bytes against payloadHash (payload-too-large, payload-hash-mismatch), the
+// proposer's signature (bad-signature, signer-mismatch), and for a reporter proposer the embedded
+// ReporterAuthorization (reporter-not-authorized). The result has no Parsed payload yet: call CheckPayload before
+// using it. A request that fails both a signature and a payload rule gets the signature code here and the payload
+// code from Verify; both refuse it.
+func (req ProposalRequest) VerifySignatures(chainID uint64) (VerifiedProposal, error) {
+	p, sig, err := req.Claims(chainID)
+	if err != nil {
+		return VerifiedProposal{}, err
+	}
+	payload, err := decodePayload(req.PayloadBase64)
+	if err != nil {
+		return VerifiedProposal{}, err
+	}
+	if PayloadHash(payload) != p.PayloadHash {
+		return VerifiedProposal{}, reject(CodePayloadHashMismatch, "keccak256 of the payload differs from payloadHash")
+	}
+	if err := recoverAs(p.Digest(chainID), sig, p.Proposer, "proposer"); err != nil {
+		return VerifiedProposal{}, err
+	}
+	v := VerifiedProposal{ChainID: chainID, Proposal: p, Payload: payload}
+	if p.Proposer == p.Operator {
+		if req.Authorization != nil {
+			return VerifiedProposal{}, malformed("authorization is only for a reporter proposer")
+		}
+		return v, nil
+	}
+	if req.Authorization == nil {
+		return VerifiedProposal{}, reject(CodeReporterNotAuthorized, "a reporter proposer needs the operator's authorization")
+	}
+	va, err := req.Authorization.Verify()
+	if err != nil {
+		return VerifiedProposal{}, reject(CodeReporterNotAuthorized, "the authorization does not verify")
+	}
+	a := va.Authorization
+	if va.ChainID != chainID || a.Vault != p.Vault || a.Operator != p.Operator || a.IsRevocation() ||
+		a.Reporter != p.Proposer || p.IssuedAt > a.ExpiresAt {
+		return VerifiedProposal{}, reject(CodeReporterNotAuthorized, "the authorization does not cover this proposer")
+	}
+	v.Authorization = &va
+	return v, nil
+}
+
+// CheckPayload completes VerifySignatures: the payload against its kind's schema and rules (payload-invalid), and for
+// a reporter proposer that every grant the proposal replaces or revokes is the reporter's (reporter-not-authorized).
+// It sets Parsed.
+func (v *VerifiedProposal) CheckPayload() error {
+	parsed, err := ValidatePayload(v.Proposal.Kind, v.Payload)
+	if err != nil {
+		return err
+	}
+	if v.Authorization != nil {
+		for _, id := range append(append([]*big.Int{}, parsed.ReplaceGrantIDs...), parsed.GrantIDs...) {
+			if id.Cmp(v.Authorization.Authorization.GrantID) != 0 {
+				return reject(CodeReporterNotAuthorized, "the reporter is authorized for another grant")
+			}
+		}
+	}
+	v.Parsed = parsed
+	return nil
+}
+
+// Verify checks a decoded request. See VerifyProposalRequest.
+func (req ProposalRequest) Verify(chainID uint64) (VerifiedProposal, error) {
+	p, sig, err := req.Claims(chainID)
+	if err != nil {
+		return VerifiedProposal{}, err
 	}
 	payload, err := decodePayload(req.PayloadBase64)
 	if err != nil {

@@ -27,7 +27,18 @@ pass a Cloudflare Turnstile check, and the service sends three transfers from it
 
 Cheap checks (address, kill switch, refusal list, cooldowns, caps) run before Turnstile, so a refused request does not
 spend the tester's Turnstile token. The client IP comes from `CF-Connecting-IP` only when `trustCloudflareIP` is set,
-which is right only for a loopback listener behind a Cloudflare Tunnel.
+which is right only for a loopback listener behind a Cloudflare Tunnel on the same host; config refuses
+`trustCloudflareIP` unless `listen` is a loopback address (`127.0.0.0/8`, `[::1]` or `localhost`). A private LAN
+(`10.x`, `172.16.x`, `192.168.x`), tailnet (`100.64.0.0/10`), wildcard (`0.0.0.0`) or public address is refused: any
+other host that can reach such a listener could forge `CF-Connecting-IP` and bypass the per-IP limits.
+
+Before any chain read or Turnstile call, each route is rate limited per client IP and in total (429 `rate-limited`
+with `Retry-After`): `POST /v1/drip` 6/min per IP (burst 20) and 120/min overall (burst 60); `GET /v1/drip/status`
+30/min per IP (burst 30) and 600/min overall (burst 120). The status endpoint caches each address's contract check for
+10 minutes and the hot wallet's balances for 30 s; `POST` always reads the chain.
+
+The state directory holds an exclusive lock (`drip.lock`, flock) while the drip runs, so a second process on the same
+directory refuses to start.
 
 ## Never paying twice
 
@@ -67,8 +78,12 @@ drip is classified again with today's rules: for example, an older all-reverted 
 `reverted`.
 
 **Kill switch timing:** pausing (the pause file or `enabled: false`) stops new requests at once. It also stops the
-worker from signing any further transfer of drips already accepted. Those stay `pending` and continue within about
-15 s of switching back on. A transfer already broadcast is still followed to its receipt.
+worker from signing any further transfer of drips already accepted: the switch is checked before each transfer, again
+just before signing, and again just before the signed transaction is recorded for broadcast (a signature made as the
+switch goes on is discarded, never broadcast). Those drips stay `pending` and continue within about 15 s of switching
+back on, also after a restart. A transfer already broadcast is still followed to its receipt, and unknown transfers are
+still reconciled. The worker likewise holds a transfer (without signing) when the hot wallet's balance minus that
+transfer's value and worst-case gas at the current price would fall below `minBalance`.
 
 **Idempotency:**
 - A client retry with the same `idempotencyKey` returns the original drip without a new Turnstile token.
@@ -187,6 +202,7 @@ When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.
 | 429 | `address-cooldown` | the address had a drip in the last 24 h (includes `drip` and `nextEligibleAt`) |
 | 429 | `ip-cooldown` | the caller's IP had a drip in the last 24 h |
 | 429 | `cap-reached` | the hourly or daily budget is used up |
+| 429 | `rate-limited` | too many requests from this IP or overall (includes `Retry-After`) |
 | 502 | `drip-failed` | nothing could be sent; safe to retry |
 | 502 | `drip-unknown` | nothing confirmed, but a transfer may have arrived; the address is in cooldown |
 | 502 | `drip-reverted` | the transfers reverted on chain; nothing paid; the address is in cooldown |

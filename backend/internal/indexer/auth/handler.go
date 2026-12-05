@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,11 @@ const (
 	MaxClockSkew = time.Minute
 	// MaxContractChecks bounds concurrent ERC-1271 calls; past it, verify answers busy.
 	MaxContractChecks = 8
+	// DefaultContractCallGas is the gas each ERC-1271 isValidSignature call may use: ample for Safe, Coinbase Smart
+	// Wallet, and ERC-4337 accounts. Config.ContractCallGas may set it within [MinContractCallGas, MaxContractCallGas].
+	DefaultContractCallGas = 500_000
+	MinContractCallGas     = 100_000
+	MaxContractCallGas     = 5_000_000
 	// maxVerifyBody bounds the verify request body: a message, a signature, and JSON framing.
 	maxVerifyBody = 8 << 10
 	maxLogoutBody = 256
@@ -88,9 +94,11 @@ type Config struct {
 	Caller Caller
 	// ChainTimeout bounds the ERC-1271 call.
 	ChainTimeout time.Duration
-	Now          func() time.Time
-	Rand         io.Reader
-	Logger       *slog.Logger
+	// ContractCallGas is the gas limit of the ERC-1271 call; zero means DefaultContractCallGas.
+	ContractCallGas uint64
+	Now             func() time.Time
+	Rand            io.Reader
+	Logger          *slog.Logger
 }
 
 // Service serves the sign-in endpoints and resolves sessions for the read API.
@@ -101,8 +109,10 @@ type Service struct {
 	keyer    *clientKeyer
 	nonceLim *limiter
 	verLim   *limiter
-	global   *limiter
-	fails    *failures
+	// logoutLim bounds logouts per client. It does not draw on global, so logouts cannot starve sign-ins.
+	logoutLim *limiter
+	global    *limiter
+	fails     *failures
 	// contractSlots bounds concurrent ERC-1271 calls.
 	contractSlots chan struct{}
 	cookie        string
@@ -185,6 +195,12 @@ func New(cfg Config) (*Service, error) {
 	if cfg.ChainTimeout == 0 {
 		cfg.ChainTimeout = DefaultChainTimeout
 	}
+	if cfg.ContractCallGas == 0 {
+		cfg.ContractCallGas = DefaultContractCallGas
+	}
+	if cfg.ContractCallGas < MinContractCallGas || cfg.ContractCallGas > MaxContractCallGas {
+		return nil, fmt.Errorf("auth: ERC-1271 call gas must be within [%d, %d]", MinContractCallGas, MaxContractCallGas)
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -200,6 +216,7 @@ func New(cfg Config) (*Service, error) {
 		keyer:         newClientKeyer(cfg.ClientIPHeader),
 		nonceLim:      newLimiter(cfg.NoncePerMinute, cfg.NonceBurst, 20000),
 		verLim:        newLimiter(cfg.VerifyPerMinute, cfg.VerifyBurst, 20000),
+		logoutLim:     newLimiter(cfg.NoncePerMinute, cfg.NonceBurst, 20000),
 		global:        newLimiter(cfg.GlobalPerMinute, cfg.GlobalBurst, 1),
 		fails:         newFailures(),
 		logger:        cfg.Logger,
@@ -466,7 +483,7 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.ChainTimeout)
-		err = verifySignature(ctx, s.cfg.Caller, m.Address, hash, sig)
+		err = verifySignature(ctx, s.cfg.Caller, m.Address, hash, sig, s.cfg.ContractCallGas)
 		cancel()
 		<-s.contractSlots
 	}
@@ -558,6 +575,10 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	if !s.checkStateChanging(w, r) {
 		return
 	}
+	if ok, wait := s.logoutLim.allow(s.keyer.clientKey(r), s.cfg.Now()); !ok {
+		tooMany(w, wait)
+		return
+	}
 	// Like verify, logout takes only JSON, so no HTML form can reach it. The body is {} or {"all": true}.
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "bad-content-type")
@@ -573,7 +594,8 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 		sess, ok := s.store.lookup(c.Value, s.cfg.Now())
 		if ok {
 			// The CSRF token is only in the session body, so a page that cannot read our answers cannot send it.
-			if got := r.Header.Get(HeaderCSRF); len(got) != len(sess.CSRF) || got != sess.CSRF {
+			// Compared in constant time, so response timing reveals nothing about the token.
+			if got := r.Header.Get(HeaderCSRF); sess.CSRF == "" || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRF)) != 1 {
 				writeError(w, http.StatusForbidden, "csrf-token-mismatch")
 				return
 			}

@@ -60,6 +60,42 @@ func (l *limiter) allow(key string) (bool, time.Duration) {
 	return false, wait
 }
 
+// ready reports whether key's bucket holds a token, without taking it, and how long until it will. A route bucket
+// is checked with ready on entry and charged only after the outcome is known (charge).
+func (l *limiter) ready(key string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.refillLocked(key)
+	if b.tokens >= 1 {
+		return true, 0
+	}
+	return false, time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
+}
+
+// charge takes one token from key's bucket. Concurrent requests that all passed ready can take it below zero, down to
+// -burst, so a burst of them keeps the bucket shut for longer instead of being forgotten.
+func (l *limiter) charge(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.refillLocked(key)
+	b.tokens = max(b.tokens-1, -l.burst)
+}
+
+// refillLocked returns key's bucket, created full, refilled to now. Callers use it for single-key limiters.
+func (l *limiter) refillLocked(key string) *bucket {
+	now := l.now()
+	b := l.buckets[key]
+	if b == nil {
+		b = &bucket{tokens: l.burst, last: now}
+		l.buckets[key] = b
+	}
+	if elapsed := now.Sub(b.last).Seconds(); elapsed > 0 {
+		b.tokens = math.Min(l.burst, b.tokens+elapsed*l.rate)
+	}
+	b.last = now
+	return b
+}
+
 // pruneLocked drops buckets that have refilled completely; they carry no state.
 func (l *limiter) pruneLocked(now time.Time) {
 	for k, b := range l.buckets {

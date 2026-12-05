@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -96,6 +97,12 @@ type Store struct {
 	planCfgGen uint64
 	// feeds caches each vault's built activity feed (activity.go).
 	feeds feedCache
+	// dir is the data directory; limits is the agent-record high-water mark (usage.go), with the cached free space.
+	dir             string
+	limits          StorageLimits
+	free            int64
+	freeAt          time.Time
+	highWaterWarned bool
 }
 
 // Open opens or creates the store in dir and replays it.
@@ -124,7 +131,7 @@ func OpenWithGuards(dir string, meta Meta, guarded []common.Address, logger *slo
 		lock.Close()
 		return nil, err
 	}
-	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger}
+	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger, dir: dir}
 	s.st.guarded = append([]common.Address(nil), guarded...)
 	s.st.money.start = meta.StartBlock
 	if err := s.replay(); err != nil {
@@ -200,7 +207,7 @@ func (s *Store) replay() error {
 			}
 			return fmt.Errorf("store: line %d is corrupt; restore the data directory from a backup or resync", lineNo)
 		}
-		if err := s.applyRecord(rec, lineNo == 1); err != nil {
+		if err := s.applyRecord(rec, lineNo == 1, int64(len(line))); err != nil {
 			return fmt.Errorf("store: line %d: %w", lineNo, err)
 		}
 		off += int64(len(line))
@@ -230,7 +237,8 @@ func decodeLine(line []byte) (record, error) {
 	return rec, nil
 }
 
-func (s *Store) applyRecord(rec record, first bool) error {
+// applyRecord applies one replayed record; n is its line length, which the agent byte quotas count.
+func (s *Store) applyRecord(rec record, first bool, n int64) error {
 	if first != (rec.Type == recMeta) {
 		return errors.New("the first record must be the only meta record")
 	}
@@ -256,6 +264,7 @@ func (s *Store) applyRecord(rec record, first bool) error {
 		if err != nil {
 			return err
 		}
+		a.bytes = n
 		s.st.applyAuthorization(a)
 	case recReport:
 		if rec.Report == nil {
@@ -265,6 +274,7 @@ func (s *Store) applyRecord(rec record, first bool) error {
 		if err != nil {
 			return err
 		}
+		r.bytes = n
 		s.st.applyReport(r)
 	case recProposal:
 		if rec.Proposal == nil {
@@ -298,20 +308,33 @@ func (s *Store) checkContiguous(b ChainBatch) error {
 }
 
 func (s *Store) appendLocked(rec record) error {
+	line, err := encodeLine(rec)
+	if err != nil {
+		return err
+	}
+	return s.appendLineLocked(line)
+}
+
+// encodeLine returns rec as one checksummed log line.
+func encodeLine(rec record) ([]byte, error) {
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	line := make([]byte, 0, len(body)+10)
+	line = fmt.Appendf(line, "%08x ", crc32.Checksum(body, castagnoli))
+	line = append(line, body...)
+	line = append(line, '\n')
+	return line, nil
+}
+
+func (s *Store) appendLineLocked(line []byte) error {
 	if s.broken != nil {
 		return s.broken
 	}
 	if s.f == nil {
 		return errors.New("store: closed")
 	}
-	body, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	line := make([]byte, 0, len(body)+10)
-	line = fmt.Appendf(line, "%08x ", crc32.Checksum(body, castagnoli))
-	line = append(line, body...)
-	line = append(line, '\n')
 	n, err := s.f.Write(line)
 	if err == nil {
 		err = s.f.Sync()
@@ -406,8 +429,14 @@ func (s *Store) HasVault(vault common.Address) bool {
 type AuthorizationCheck func(current *Authorization) error
 
 // CommitAuthorization durably stores an authorization that passes check, then makes it the stream's current one.
-// An identical resubmission of the current authorization returns ErrDuplicate without writing.
+// An identical resubmission of an authorization stored in the stream returns ErrDuplicate without writing.
 func (s *Store) CommitAuthorization(rec AuthorizationRecord, check AuthorizationCheck) error {
+	return s.CommitAuthorizationWith(rec, CommitOptions{}, check)
+}
+
+// CommitAuthorizationWith is CommitAuthorization with opts. A revocation is exempt from opts.Quota and may pass the
+// storage high-water mark by RevocationAllowance; any other authorization above it returns ErrStorageFull.
+func (s *Store) CommitAuthorizationWith(rec AuthorizationRecord, opts CommitOptions, check AuthorizationCheck) error {
 	a, err := parseAuthorization(rec)
 	if err != nil {
 		return err
@@ -418,18 +447,62 @@ func (s *Store) CommitAuthorization(rec AuthorizationRecord, check Authorization
 	if st := s.st.stream(KeyOfAuthorization(a.Parsed), false); st != nil {
 		cur = st.current
 	}
-	if cur != nil && cur.Record.Signature == rec.Signature && cur.Record.ChainID == rec.ChainID &&
-		authEqual(cur.Parsed, a.Parsed) {
+	if s.storedAuthorizationLocked(rec) {
 		return ErrDuplicate
 	}
 	if err := check(cur); err != nil {
 		return err
 	}
-	if err := s.appendLocked(record{Type: recAuthorization, Authorization: &rec}); err != nil {
+	line, err := encodeLine(record{Type: recAuthorization, Authorization: &rec})
+	if err != nil {
 		return err
 	}
+	n := int64(len(line))
+	var allowance int64
+	if a.Parsed.IsRevocation() {
+		// A revocation is exempt from the quota and may pass the high-water mark by RevocationAllowance: an operator
+		// can always stop a reporter.
+		allowance = RevocationAllowance
+	} else if err := s.checkQuotaLocked(opts.Quota, a.Parsed.Vault, a.Parsed.Operator, rec.ReceivedAt, n); err != nil {
+		return err
+	}
+	if err := s.checkHighWaterLocked(n, allowance); err != nil {
+		return err
+	}
+	if err := s.appendLineLocked(line); err != nil {
+		return err
+	}
+	a.bytes = n
 	s.st.applyAuthorization(a)
 	return nil
+}
+
+// storedAuthorizationLocked reports whether rec, with the same chain, message, and signature, is already in its
+// stream's history.
+func (s *Store) storedAuthorizationLocked(rec AuthorizationRecord) bool {
+	a, err := rec.Authorization.Parse()
+	if err != nil {
+		return false
+	}
+	st := s.st.stream(KeyOfAuthorization(a), false)
+	if st == nil {
+		return false
+	}
+	for i := len(st.history) - 1; i >= 0; i-- {
+		h := st.history[i]
+		if h.Record.Signature == rec.Signature && h.Record.ChainID == rec.ChainID && authEqual(h.Parsed, a) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsStoredAuthorization reports whether rec (chain, message, and signature) is already stored. It does no signature
+// work: an exact copy of a stored record was verified when it was accepted.
+func (s *Store) IsStoredAuthorization(rec AuthorizationRecord) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.storedAuthorizationLocked(rec)
 }
 
 func authEqual(a, b report.Authorization) bool {
@@ -443,6 +516,9 @@ type ReportContext struct {
 	Current *Authorization
 	// Last is the last stored report in the stream, or nil.
 	Last *Report
+	// LastInEpoch is the last stored report accepted under Current (the current epoch), or nil. Sequences increase
+	// within an epoch; a new authorization starts a new one.
+	LastInEpoch *Report
 	// Grant is the indexed grant, or nil when the follower has not seen it yet.
 	Grant *Grant
 }
@@ -451,9 +527,15 @@ type ReportContext struct {
 type ReportCheck func(ReportContext) error
 
 // CommitReport durably stores a report that passes check, together with the stored highest-nonce authorization
-// that check accepted it under. A resubmission with the same sequence and signature returns ErrDuplicate without
-// writing.
+// that check accepted it under. An exact resubmission of a stored report returns ErrDuplicate without writing.
 func (s *Store) CommitReport(rec ReportRecord, check ReportCheck) error {
+	return s.CommitReportWith(rec, CommitOptions{}, check)
+}
+
+// CommitReportWith is CommitReport with opts. Every report is subject to the storage high-water mark
+// (ErrStorageFull).
+func (s *Store) CommitReportWith(rec ReportRecord, opts CommitOptions, check ReportCheck) error {
+	rec.Authorization = SignedAuthorization{}
 	r, err := parseReport(rec)
 	if err != nil {
 		return err
@@ -468,6 +550,10 @@ func (s *Store) CommitReport(rec ReportRecord, check ReportCheck) error {
 		ctx.Current = st.current
 		if n := len(st.reports); n > 0 {
 			ctx.Last = st.reports[n-1]
+			// An epoch's reports are contiguous at the end of the stream: epochs only increase.
+			if ctx.Current != nil && ctx.Last.Epoch == ctx.Current.Parsed.Nonce {
+				ctx.LastInEpoch = ctx.Last
+			}
 		}
 	}
 	if v := s.st.vaults[r.Parsed.Vault]; v != nil {
@@ -482,29 +568,47 @@ func (s *Store) CommitReport(rec ReportRecord, check ReportCheck) error {
 	if ctx.Current == nil {
 		return errors.New("store: report check passed without a stored authorization")
 	}
-	// Record the authorization the report was accepted under, so the browser can verify both signatures.
+	// Record the authorization the report was accepted under, so the browser can verify both signatures. Its nonce is
+	// the report's epoch.
 	rec.Authorization = SignedAuthorization{
 		Authorization: ctx.Current.Record.Authorization,
 		Signature:     ctx.Current.Record.Signature,
 	}
 	r.Record = rec
-	if err := s.appendLocked(record{Type: recReport, Report: &rec}); err != nil {
+	r.Epoch = ctx.Current.Parsed.Nonce
+	line, err := encodeLine(record{Type: recReport, Report: &rec})
+	if err != nil {
 		return err
 	}
+	n := int64(len(line))
+	if err := s.checkQuotaLocked(opts.Quota, r.Parsed.Vault, r.Parsed.Operator, rec.ReceivedAt, n); err != nil {
+		return err
+	}
+	if err := s.checkHighWaterLocked(n, 0); err != nil {
+		return err
+	}
+	if err := s.appendLineLocked(line); err != nil {
+		return err
+	}
+	r.bytes = n
 	s.st.applyReport(r)
 	return nil
 }
 
+// isDuplicateLocked reports whether the stream already holds a report with r's chain, message, signature, and
+// payload, in any epoch.
 func (s *Store) isDuplicateLocked(r *Report) bool {
 	st := s.st.stream(KeyOfReport(r.Parsed), false)
 	if st == nil {
 		return false
 	}
-	prev := st.bySeq[r.Parsed.Sequence]
-	return prev != nil && prev.Record.Signature == r.Record.Signature && prev.Record.ChainID == r.Record.ChainID
+	prev := st.bySig[r.Record.Signature]
+	return prev != nil && prev.Record.ChainID == r.Record.ChainID && prev.Record.Report == r.Record.Report &&
+		prev.Record.PayloadBase64 == r.Record.PayloadBase64
 }
 
-// IsDuplicateReport reports whether rec was already stored with the same sequence and signature.
+// IsDuplicateReport reports whether rec (chain, message, signature, and payload) was already stored. It does no
+// signature work: an exact copy of a stored record was verified when it was accepted.
 func (s *Store) IsDuplicateReport(rec ReportRecord) bool {
 	r, err := parseReport(rec)
 	if err != nil {

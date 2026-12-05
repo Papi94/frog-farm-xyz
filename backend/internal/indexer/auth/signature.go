@@ -59,15 +59,20 @@ func recoverEOA(hash common.Hash, sig []byte) (common.Address, bool) {
 }
 
 // verifySignature accepts sig if it recovers to addr, or, when caller is set, if addr is a contract whose
-// isValidSignature(hash, sig) returns the ERC-1271 magic value. ctx bounds the RPC call.
-func verifySignature(ctx context.Context, caller Caller, addr common.Address, hash common.Hash, sig []byte) error {
+// isValidSignature(hash, sig) returns the ERC-1271 magic value. ctx bounds the RPC call's time and gas its execution:
+// without an explicit gas the node runs the call with its full RPC gas cap (often 50M), so a wallet contract that
+// burns gas could hold a contract-check slot for the whole timeout.
+func verifySignature(ctx context.Context, caller Caller, addr common.Address, hash common.Hash, sig []byte, gas uint64) error {
 	if signer, ok := recoverEOA(hash, sig); ok && signer == addr {
 		return nil
 	}
 	if caller == nil {
 		return errBadSignature
 	}
-	out, err := caller.CallContract(ctx, ethereum.CallMsg{To: &addr, Data: packIsValidSignature(hash, sig)}, nil)
+	if gas == 0 {
+		gas = DefaultContractCallGas
+	}
+	out, err := caller.CallContract(ctx, ethereum.CallMsg{To: &addr, Gas: gas, Data: packIsValidSignature(hash, sig)}, nil)
 	if err != nil {
 		// A revert is a refusal; anything else (timeout, transport) leaves the answer unknown.
 		var de interface{ ErrorData() interface{} }

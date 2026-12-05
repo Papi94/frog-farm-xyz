@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -219,11 +220,27 @@ func boolean(raw json.RawMessage) error {
 	return nil
 }
 
+// Bounds on a JSON number before exact parsing (Codex I1): big.Rat.SetString builds 10^exponent, so "1e9999999" in
+// a small payload would cost far more than its bytes. No payload field needs more than these.
+const (
+	maxNumberChars    = 128
+	maxNumberExponent = 400
+)
+
 // number parses a JSON number exactly. JSON Schema treats 1.0 and 1e0 as the integer 1, so this does too.
 func number(raw json.RawMessage) (*big.Rat, error) {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || !(t[0] == '-' || (t[0] >= '0' && t[0] <= '9')) {
 		return nil, fmt.Errorf("expected a number")
+	}
+	if len(t) > maxNumberChars {
+		return nil, fmt.Errorf("number is too long")
+	}
+	if i := bytes.IndexAny(t, "eE"); i >= 0 {
+		exp, err := strconv.Atoi(strings.TrimPrefix(string(t[i+1:]), "+"))
+		if err != nil || exp > maxNumberExponent || exp < -maxNumberExponent {
+			return nil, fmt.Errorf("number exponent is out of range")
+		}
 	}
 	var n json.Number
 	if err := json.Unmarshal(t, &n); err != nil {

@@ -70,7 +70,8 @@ type Agent struct {
 	mu    sync.Mutex
 	reads []time.Time
 
-	act actionState
+	act    actionState
+	writes writeLimiter
 }
 
 // New returns an agent. The vault and chain are fixed for its lifetime.
@@ -85,6 +86,9 @@ func New(o Options) (*Agent, error) {
 		o.Now = time.Now
 	}
 	if err := o.Actions.check(o.Practice); err != nil {
+		return nil, err
+	}
+	if err := o.Actions.Guards.resolve(o.Chain.ChainID); err != nil {
 		return nil, err
 	}
 	schemas, err := compileSchemas()
@@ -182,6 +186,11 @@ func (a *Agent) run(ctx context.Context, def *toolDef, args json.RawMessage) (an
 	}
 	if def.readOnly && !a.allowRead() {
 		return nil, fail(CodeRateLimited)
+	}
+	if !def.readOnly {
+		if terr := a.allowWrite(def.name); terr != nil {
+			return nil, terr
+		}
 	}
 	return def.run(a, ctx, args)
 }
