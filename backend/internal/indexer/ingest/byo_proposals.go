@@ -141,13 +141,13 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome
 	if err := v.CheckPayload(); err != nil {
 		return fromBYOError(err)
 	}
-	var adapterCode *common.Hash
+	var adapterCode *adapterRead
 	if a := v.Parsed.Adapter; a != nil {
-		h, o, ok := b.checkAdapter(ctx, p.Vault, a)
+		r, o, ok := b.checkAdapter(ctx, p.Vault, a)
 		if !ok {
 			return o
 		}
-		adapterCode = &h
+		adapterCode = &r
 	}
 	touched := v.Parsed.ReplaceGrantIDs
 	if v.Parsed.Kind == byo.KindPermitRevoke {
@@ -182,7 +182,7 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome
 	}
 	if adapterCode != nil {
 		// The read matched the proposal's codehash, but it can still differ from an enabled baseline on another vault.
-		if _, err := b.core.st.ObserveAdapterCode(v.Parsed.Adapter.Adapter, *adapterCode, receivedAt); err != nil {
+		if _, err := b.core.st.ObserveAdapterCode(v.Parsed.Adapter.Adapter, adapterCode.codehash, receivedAt, adapterCode.gen); err != nil {
 			b.logger.Error("store commit failed for an adapter read")
 		}
 	}
@@ -190,31 +190,38 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome
 }
 
 // checkAdapter is step 7's adapter.enable check. It returns the code's hash.
-func (b *BYO) checkAdapter(ctx context.Context, vault common.Address, a *byo.AdapterEnable) (common.Hash, outcome, bool) {
+func (b *BYO) checkAdapter(ctx context.Context, vault common.Address, a *byo.AdapterEnable) (adapterRead, outcome, bool) {
 	if b.code == nil {
-		return common.Hash{}, rejected(byo.CodeUnknownKind), false
+		return adapterRead{}, rejected(byo.CodeUnknownKind), false
 	}
 	if b.core.st.IsVaultToken(vault, a.Adapter) {
-		return common.Hash{}, rejected(byo.CodePayloadInvalid), false
+		return adapterRead{}, rejected(byo.CodePayloadInvalid), false
 	}
 	if !b.core.rpc.acquire(ctx) {
-		return common.Hash{}, retry(CodeRateLimited, verifyBusyWait), false
+		return adapterRead{}, retry(CodeRateLimited, verifyBusyWait), false
 	}
 	defer b.core.rpc.release()
+	gen := b.core.st.AdapterGeneration(a.Adapter)
 	cctx, cancel := context.WithTimeout(ctx, b.core.cfg.ChainTimeout)
 	defer cancel()
 	code, err := b.code.CodeAt(cctx, a.Adapter, nil)
 	switch {
 	case err != nil:
-		return common.Hash{}, retry(CodeUnavailable, unavailableRetry), false
+		return adapterRead{}, retry(CodeUnavailable, unavailableRetry), false
 	case len(code) == 0:
-		return common.Hash{}, rejected(CodeAdapterNoCode), false
+		return adapterRead{}, rejected(CodeAdapterNoCode), false
 	}
 	h := crypto.Keccak256Hash(code)
 	if h != a.Codehash {
-		return common.Hash{}, rejected(CodeAdapterCodehashMismatch), false
+		return adapterRead{}, rejected(CodeAdapterCodehashMismatch), false
 	}
-	return h, outcome{}, true
+	return adapterRead{h, gen}, outcome{}, true
+}
+
+// adapterRead is the ingest's code read: the hash, and the adapter generation taken before the read.
+type adapterRead struct {
+	codehash common.Hash
+	gen      uint64
 }
 
 // standing is steps 4 and 8: the proposer's standing from vault (nil when not indexed) and the operator's grants in

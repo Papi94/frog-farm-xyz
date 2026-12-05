@@ -85,7 +85,7 @@
       }
     },
     "purpose": {
-      "description": "One plain-text line the owner reads: 'Your agent wants to add a new way to trade: <purpose>.' At most 140 characters. It has no control characters (Unicode Cc), no format characters (Cf, which include every bidirectional mark, embedding, override and isolate, zero-width characters and the BOM), no line or paragraph separators (U+2028, U+2029) and no angle brackets. The pattern lists the Basic Multilingual Plane's Cf characters; verifiers reject every Cf character, including those outside it. The UI shows the purpose as text, never as markup.",
+      "description": "One plain-text line the owner reads: 'Your agent wants to add a new way to trade: <purpose>.' At most 140 characters. It has no control characters (Unicode Cc), no format characters (Cf, which include every bidirectional mark, embedding, override and isolate, zero-width characters and the BOM), no line or paragraph separators (U+2028, U+2029) and no angle brackets. This pattern is a subset of the rule: it lists only the Basic Multilingual Plane's Cf characters, because a pattern cannot name characters outside it portably. The verifiers are authoritative and reject every Cf character, including those outside it: backend/internal/byo (Go, unicode.Cf) and the browser's lib/byo (\\p{Cf} with the u flag). The UI shows the purpose as text, never as markup.",
       "type": "string",
       "minLength": 1,
       "maxLength": 140,

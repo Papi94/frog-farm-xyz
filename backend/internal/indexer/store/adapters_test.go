@@ -76,7 +76,7 @@ func TestAdapterWatchEnabled(t *testing.T) {
 	now := blockTime(enabledBlock) + 60
 	observe := func(h common.Hash, at uint64, wantLatched bool) {
 		t.Helper()
-		latched, err := e.st.ObserveAdapterCode(watchAdapter, h, int64(at))
+		latched, err := e.st.ObserveAdapterCode(watchAdapter, h, int64(at), e.st.AdapterGeneration(watchAdapter))
 		if err != nil || latched != wantLatched {
 			t.Fatalf("ObserveAdapterCode(%s): latched %v, %v; want %v", h, latched, err, wantLatched)
 		}
@@ -100,10 +100,11 @@ func TestAdapterWatchEnabled(t *testing.T) {
 		t.Fatalf("watched %v", got)
 	}
 
-	// After a restart the codehash is still recorded and the change still latched, though the reads are gone.
+	// After a restart the codehash is still recorded and the change still latched, served with the read that latched
+	// it (the in-memory reads are gone).
 	e.reopen()
 	if v, _ = e.adapterItem(watchAdapter); v.Status != store.AdapterChanged || v.Codehash == nil || *v.Codehash != codeA ||
-		v.ObservedCodehash != nil {
+		v.ObservedCodehash == nil || *v.ObservedCodehash != codeB || v.CheckedAt == nil || *v.CheckedAt != itoa(now+300) {
 		t.Fatalf("after reopen: %+v", v)
 	}
 	observe(codeA, now+900, false)
@@ -112,7 +113,8 @@ func TestAdapterWatchEnabled(t *testing.T) {
 	if v, _ = e.adapterItem(watchAdapter); v.EnabledBlock != enabledBlock || v.Codehash == nil || v.Status != store.AdapterChanged {
 		t.Fatalf("repeated enable: %+v", v)
 	}
-	// Disabled: not listed, not watched.
+	// Disabled: not listed, not watched. A read that started before the disable carries the old generation.
+	staleGen := e.st.AdapterGeneration(watchAdapter)
 	e.commit(it.AdapterSet(t, it.VectorVault, watchAdapter, false, e.next(0)))
 	if _, ok := e.adapterItem(watchAdapter); ok {
 		t.Fatal("a disabled adapter is listed")
@@ -133,8 +135,12 @@ func TestAdapterWatchEnabled(t *testing.T) {
 		Codehash: codeA, Block: e.block}}); err != nil {
 		t.Fatal(err)
 	}
+	// The stale read finishes after the new baseline: it is ignored, so it neither latches nor shows.
+	if latched, err := e.st.ObserveAdapterCode(watchAdapter, codeB, int64(now+1100), staleGen); latched || err != nil {
+		t.Fatalf("a stale read latched: %v", err)
+	}
 	observe(codeA, now+1200, false)
-	if v, _ = e.adapterItem(watchAdapter); v.Status != store.AdapterOK {
+	if v, _ = e.adapterItem(watchAdapter); v.Status != store.AdapterOK || *v.ObservedCodehash != codeA {
 		t.Fatalf("after disable and re-enable: %+v", v)
 	}
 }
@@ -153,14 +159,14 @@ func TestAdapterProposalWatchAndExecution(t *testing.T) {
 	if got := e.st.WatchedAdapters(now); !reflect.DeepEqual(got, []common.Address{watchAdapter}) {
 		t.Fatalf("watched %v", got)
 	}
-	if latched, err := e.st.ObserveAdapterCode(watchAdapter, codeB, int64(now)); !latched || err != nil {
+	if latched, err := e.st.ObserveAdapterCode(watchAdapter, codeB, int64(now), e.st.AdapterGeneration(watchAdapter)); !latched || err != nil {
 		t.Fatalf("change not latched: %v", err)
 	}
 	if w = e.view(id, now).AdapterWatch; w.Status != store.AdapterChanged {
 		t.Fatalf("watch after change %+v", w)
 	}
 	// The proposal's flag is latched too: the code changing back does not clear it.
-	if latched, _ := e.st.ObserveAdapterCode(watchAdapter, codeA, int64(now+1)); latched {
+	if latched, _ := e.st.ObserveAdapterCode(watchAdapter, codeA, int64(now+1), e.st.AdapterGeneration(watchAdapter)); latched {
 		t.Fatal("a matching read latched")
 	}
 	if w = e.view(id, now).AdapterWatch; w.Status != store.AdapterChanged {

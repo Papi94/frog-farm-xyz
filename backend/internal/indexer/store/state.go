@@ -249,6 +249,8 @@ type state struct {
 	usage usageIndex
 	// adapterReads holds the latest read of each watched adapter's code, in memory only (adapters.go).
 	adapterReads map[common.Address]adapterRead
+	// adapterGen counts each adapter's enable and disable transitions over all vaults (AdapterGeneration).
+	adapterGen map[common.Address]uint64
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -371,7 +373,12 @@ func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 		vals, verr := unpack(name, l, 2)
 		if aerr == nil && verr == nil && len(vals) == 1 {
 			if enabled, err := asBool(vals[0]); err == nil {
-				v.onAdapterSet(adapter, enabled, l)
+				if v.onAdapterSet(adapter, enabled, l) {
+					if st.adapterGen == nil {
+						st.adapterGen = map[common.Address]uint64{}
+					}
+					st.adapterGen[adapter]++
+				}
 			}
 		}
 	case evOwnershipTransferred:

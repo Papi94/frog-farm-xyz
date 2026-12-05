@@ -30,7 +30,9 @@ func validates(t *testing.T, schema *jsonschema.Schema, body []byte) {
 // TestAdaptersRoute: GET /v1/vaults/{v}/adapters and an adapter.enable proposal both validate against their schemas
 // in every watch status, and the ETag follows the watch.
 func TestAdaptersRoute(t *testing.T) {
-	st, err := store.Open(t.TempDir(), store.Meta{ChainID: fixtureChain, Factory: it.Factory, StartBlock: fixtureStart}, nil)
+	dir := t.TempDir()
+	meta := store.Meta{ChainID: fixtureChain, Factory: it.Factory, StartBlock: fixtureStart}
+	st, err := store.Open(dir, meta, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +122,9 @@ func TestAdaptersRoute(t *testing.T) {
 		code []byte
 		want string
 	}{{it.AdapterRuntime, store.AdapterOK}, {[]byte{0x00}, store.AdapterChanged}} {
-		st.ObserveAdapterCode(adapter, crypto.Keccak256Hash(c.code), int64(fixtureNow))
+		if _, err := st.ObserveAdapterCode(adapter, crypto.Keccak256Hash(c.code), int64(fixtureNow), st.AdapterGeneration(adapter)); err != nil {
+			t.Fatal(err)
+		}
 		var next string
 		body, next = get(adaptersPath)
 		validates(t, adapters, body)
@@ -148,5 +152,31 @@ func TestAdaptersRoute(t *testing.T) {
 	}
 	if rec := serve(h, "/v1/vaults/0x0000000000000000000000000000000000001234/adapters"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown vault: HTTP %d", rec.Code)
+	}
+
+	// After a restart the in-memory reads are gone, but the latched change is served with the read that latched it,
+	// and both bodies still validate.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = store.Open(dir, meta, nil); err != nil {
+		t.Fatal(err)
+	}
+	if h, err = api.New(st, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.SetClock(func() time.Time { return time.Unix(int64(fixtureNow), 0) })
+	body, _ = get(adaptersPath)
+	validates(t, adapters, body)
+	var ap store.AdaptersPage
+	_ = json.Unmarshal(body, &ap)
+	if len(ap.Items) != 1 || ap.Items[0].Status != store.AdapterChanged || ap.Items[0].ObservedCodehash == nil ||
+		*ap.Items[0].ObservedCodehash != crypto.Keccak256Hash([]byte{0x00}) || ap.Items[0].CheckedAt == nil {
+		t.Fatalf("adapters after restart: %s", body)
+	}
+	pb, _ = get(proposalsPath + "?status=all")
+	validates(t, proposals, pb)
+	if s := status(pb); len(s) != 1 || s[0] != store.AdapterChanged {
+		t.Fatalf("proposal watch after restart %v", s)
 	}
 }

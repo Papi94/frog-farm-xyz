@@ -368,7 +368,7 @@
       ]
     },
     "adapterWatch": {
-      "description": "The codehash watch on one adapter. status: unchecked until the indexer has read the adapter's code; ok while the reads match codehash; adapter-changed once a read differed, including when the code is gone (keccak256 of empty code). The change is latched: it stays set even if the code changes back, and survives restarts. observedCodehash is the latest read since the indexer started.",
+      "description": "The codehash watch on one adapter. status: unchecked until the indexer has read the adapter's code; ok while the reads match codehash; adapter-changed once a read differed, including when the code is gone (keccak256 of empty code). The change is latched: it stays set even if the code changes back, and survives restarts. observedCodehash is the latest read, or after a restart the read that latched the change, until the next read.",
       "type": "object",
       "additionalProperties": false,
       "required": [

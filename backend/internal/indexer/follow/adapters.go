@@ -137,13 +137,16 @@ func (w *AdapterWatcher) Sync(ctx context.Context) error {
 			return ctx.Err()
 		}
 		a := watched[(w.next+i)%len(watched)]
+		// The generation and the time are taken before the read: a read that started before a disable and re-enable
+		// is ignored rather than compared with the new baseline.
+		gen, at := w.st.AdapterGeneration(a), w.cfg.Now().Unix()
 		code, err := w.code(ctx, a, "latest")
 		if err != nil {
 			note(err)
 			continue
 		}
 		h := crypto.Keccak256Hash(code)
-		latched, err := w.st.ObserveAdapterCode(a, h, w.cfg.Now().Unix())
+		latched, err := w.st.ObserveAdapterCode(a, h, at, gen)
 		if err != nil {
 			note(err)
 		}

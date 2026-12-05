@@ -27,6 +27,8 @@ type fakeCodeRPC struct {
 	code     map[common.Address][]byte
 	historic map[common.Address][]byte
 	calls    []string
+	// onLatest, when set, runs during each latest-block code read, before it answers.
+	onLatest func(common.Address)
 }
 
 func (f *fakeCodeRPC) CallContext(_ context.Context, result any, method string, args ...any) error {
@@ -40,6 +42,9 @@ func (f *fakeCodeRPC) CallContext(_ context.Context, result any, method string, 
 	case "eth_getCode":
 		a, tag := args[0].(common.Address), args[1].(string)
 		f.calls = append(f.calls, method+" "+tag)
+		if tag == "latest" && f.onLatest != nil {
+			f.onLatest(a)
+		}
 		code := f.code[a]
 		if tag != "latest" && tag != hexutil.EncodeUint64(f.head) {
 			c, ok := f.historic[a]
@@ -189,5 +194,58 @@ func TestAdapterWatcherRoundRobin(t *testing.T) {
 		if v.CheckedAt == nil || v.Status != store.AdapterOK {
 			t.Fatalf("adapter %s not read after two syncs: %+v", v.Adapter, v)
 		}
+	}
+}
+
+// TestAdapterWatcherIgnoresStaleRead: a read that started before the owner disabled and re-enabled the adapter, and
+// finished after the new baseline was recorded, never latches the new baseline.
+func TestAdapterWatcherIgnoresStaleRead(t *testing.T) {
+	st, err := store.Open(t.TempDir(), store.Meta{ChainID: it.VectorChainID, Factory: it.Factory, StartBlock: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	adapter := common.HexToAddress("0xada0000000000000000000000000000000000001")
+	oldCode, newCode := it.AdapterRuntime, []byte{0x60, 0x01, 0x60, 0x00, 0xfd}
+	if err := st.CommitChain(store.ChainBatch{From: 1, To: 1, ToHash: it.BlockHash(1), Logs: []store.RawLog{
+		it.VaultCreated(it.Factory, it.Owner, it.VectorVault, it.At{Block: 1, Time: 1}),
+		it.AdapterSet(t, it.VectorVault, adapter, true, it.At{Block: 1, Time: 1, Index: 1}),
+	}}, true); err != nil {
+		t.Fatal(err)
+	}
+	rpc := &fakeCodeRPC{head: 1, code: map[common.Address][]byte{adapter: oldCode}, historic: map[common.Address][]byte{adapter: oldCode}}
+	w := follow.NewAdapterWatcher(rpc, st, follow.AdapterConfig{}, nil)
+	if err := w.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// During the next read the owner disables and re-enables the adapter, its new baseline is recorded, and the read
+	// itself returns other code.
+	rpc.onLatest = func(common.Address) {
+		rpc.onLatest = nil
+		if err := st.CommitChain(store.ChainBatch{From: 2, To: 2, ToHash: it.BlockHash(2), Logs: []store.RawLog{
+			it.AdapterSet(t, it.VectorVault, adapter, false, it.At{Block: 2, Time: 2}),
+			it.AdapterSet(t, it.VectorVault, adapter, true, it.At{Block: 2, Time: 2, Index: 1}),
+		}}, true); err != nil {
+			t.Error(err)
+		}
+		if _, err := st.CommitAdapterCode([]store.AdapterCode{{Vault: it.VectorVault, Adapter: adapter, EnabledBlock: 2,
+			Codehash: crypto.Keccak256Hash(oldCode), Block: 2}}); err != nil {
+			t.Error(err)
+		}
+		rpc.code[adapter] = newCode
+	}
+	if err := w.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	page, _ := st.Adapters(it.VectorVault)
+	if len(page.Items) != 1 || page.Items[0].Status == store.AdapterChanged {
+		t.Fatalf("a stale read latched the new baseline: %+v", page.Items)
+	}
+	// The next read, from the current generation, does latch.
+	if err := w.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if page, _ = st.Adapters(it.VectorVault); page.Items[0].Status != store.AdapterChanged {
+		t.Fatalf("a current read did not latch: %+v", page.Items[0])
 	}
 }

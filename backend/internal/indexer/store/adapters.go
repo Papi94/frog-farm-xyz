@@ -128,8 +128,9 @@ type adapterRead struct {
 	at       int64
 }
 
-// onAdapterSet applies an AdapterSet log to the vault's adapter flags.
-func (v *vaultState) onAdapterSet(adapter common.Address, enabled bool, l RawLog) {
+// onAdapterSet applies an AdapterSet log to the vault's adapter flags. It reports whether the flag changed: an enable
+// after a disable or none, or a disable, which starts a new baseline.
+func (v *vaultState) onAdapterSet(adapter common.Address, enabled bool, l RawLog) bool {
 	a := &v.adapters
 	if a.entries == nil {
 		a.entries = map[common.Address]*adapterEntry{}
@@ -143,10 +144,24 @@ func (v *vaultState) onAdapterSet(adapter common.Address, enabled bool, l RawLog
 	}
 	switch {
 	case !enabled:
+		changed := e.enabled
 		*e = adapterEntry{adapter: adapter}
+		return changed
 	case !e.enabled:
 		*e = adapterEntry{adapter: adapter, enabled: true, enabledBlock: l.Block, enabledTx: l.TxHash, enabledAt: l.BlockTime}
+		return true
 	}
+	return false
+}
+
+// AdapterGeneration returns the adapter's baseline generation: it increases whenever any vault enables or disables
+// the adapter. A reader takes it before it reads the code and passes it to ObserveAdapterCode, which ignores the read
+// when the generation moved meanwhile, so a read started before a disable and re-enable can never latch the new
+// baseline.
+func (s *Store) AdapterGeneration(adapter common.Address) uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.st.adapterGen[adapter]
 }
 
 // firstEnable returns the first AdapterSet(adapter, true) after basedOnBlock and no later than expiresAt, or nil.
@@ -189,9 +204,21 @@ func (st *state) applyAdapterCode(items []AdapterCode) []AdapterCode {
 	return applied
 }
 
+// noteRead keeps the newest read of an adapter's code.
+func (st *state) noteRead(adapter common.Address, codehash common.Hash, at int64) {
+	if st.adapterReads == nil {
+		st.adapterReads = map[common.Address]adapterRead{}
+	}
+	if prev, ok := st.adapterReads[adapter]; !ok || prev.at <= at {
+		st.adapterReads[adapter] = adapterRead{codehash: codehash, at: at}
+	}
+}
+
 // latchAdapter applies an adapterChange: every enabled entry with a baseline, and every adapter.enable proposal, of
 // the adapter whose baseline differs from the read is latched. It returns how many it latched that were not already.
+// The record's read is kept as a read too, so after a restart a latched watch still serves the read that latched it.
 func (st *state) latchAdapter(c AdapterChange) int {
+	st.noteRead(c.Adapter, c.Codehash, c.At)
 	n := 0
 	for _, va := range st.vaultOrder {
 		v := st.vaults[va]
@@ -308,15 +335,15 @@ func (s *Store) WatchedAdapters(now uint64) []common.Address {
 // ObserveAdapterCode records keccak256 of adapter's runtime code read at unix time at. The read itself is held in
 // memory, and an older read never replaces a newer one. A read that differs from a baseline not latched yet is also
 // written as an adapterChange record and latches it; ObserveAdapterCode then reports true.
-func (s *Store) ObserveAdapterCode(adapter common.Address, codehash common.Hash, at int64) (bool, error) {
+//
+// gen is AdapterGeneration taken before the read started; a read from an older generation is ignored entirely.
+func (s *Store) ObserveAdapterCode(adapter common.Address, codehash common.Hash, at int64, gen uint64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.st.adapterReads == nil {
-		s.st.adapterReads = map[common.Address]adapterRead{}
+	if gen != s.st.adapterGen[adapter] {
+		return false, nil
 	}
-	if prev, ok := s.st.adapterReads[adapter]; !ok || prev.at <= at {
-		s.st.adapterReads[adapter] = adapterRead{codehash: codehash, at: at}
-	}
+	s.st.noteRead(adapter, codehash, at)
 	if !s.st.wouldLatch(adapter, codehash) {
 		return false, nil
 	}
