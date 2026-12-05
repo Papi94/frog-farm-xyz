@@ -347,7 +347,14 @@ export type ProofResult =
 /** @deprecated Use ProofResult. Kept as an alias for backwards compatibility. */
 export type ReportVerificationProof = ProofResult;
 
-export type SpriteMotionState = "checking" | "waiting" | "acting";
+export type SpriteMotionState =
+  | "checking"
+  | "waiting"
+  | "acting"
+  | "idle"
+  | "working"
+  | "celebrating"
+  | "parked";
 
 export interface PlanStoryAction {
   id: string;

@@ -24,6 +24,7 @@ import { ProofPill } from "./ProofPill";
 import type {
   LivenessStatus,
   PlanActivity,
+  PlanEndReason,
   PlanKind,
   PlanLiveness,
   PlanSettingsStatus,
@@ -49,9 +50,10 @@ export interface HeartbeatProps {
   settingsStatus?: PlanSettingsStatus | null;
   /** Settings verifier code from /summary or /heartbeat when settingsStatus === "invalid". */
   settingsInvalidCode?: string | null;
-  /** Optional plan state and activity to refine sprite pose. */
+  /** Optional plan state, activity, and end reason to map sprite pose faithfully. */
   planState?: PlanState;
   activity?: PlanActivity;
+  endReason?: PlanEndReason;
   /** Optional chain config for ProofPill explorer links. */
   config?: ChainConfig;
   /** Uses compact sprite sizing for tighter containers such as HireWakeupScene. */
@@ -121,6 +123,7 @@ export function Heartbeat({
   settingsInvalidCode = null,
   planState,
   activity,
+  endReason,
   config,
   compact = false,
   hideSprite = false,
@@ -144,8 +147,10 @@ export function Heartbeat({
   const spriteState = deriveSpriteState({
     planState,
     activity,
+    endReason,
     liveness: liveness.status,
     reportState: safeReport?.state,
+    unverifiedHosted,
   });
   const isResting =
     unverifiedHosted ||

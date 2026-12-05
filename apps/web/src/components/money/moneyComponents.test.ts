@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_CHART_RANGES,
   EndStateCard,
   MoneyActions,
   MoneyTiles,
@@ -16,11 +17,15 @@ import {
   computeStance,
   deriveEndStateKind,
   deriveMoneyActions,
+  describeHistoryCoverage,
+  fillsForPlanAsset,
   formatBpsPct,
   formatPriceE8,
   formatTokenRaw,
   formatUsdE6,
   formatUsdE8,
+  grantsForPlanAsset,
+  resolveSelectedPlanAsset,
   type PlanEndStateKind,
   type PlanFill,
   type VaultHistoryV1,
@@ -269,6 +274,204 @@ describe("ValueChart", () => {
     );
     expect(cleanHtml).not.toContain("money-chart-partial-dot");
     expect(stripTags(cleanHtml)).not.toContain("Partial price points exclude");
+  });
+
+  it("renders 24H, 7D, 30D, and All chips by default plus honest empty and short-history states", () => {
+    expect(DEFAULT_CHART_RANGES).toEqual(["24h", "7d", "30d", "all"]);
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const base = loadHistoryFixture("seven-days");
+
+    // Default range chips include 24H, 7D, 30D, All.
+    const defaultHtml = renderToStaticMarkup(
+      createElement(ValueChart, {
+        history: base,
+        tokens: summary.money.byToken,
+        testnet: true,
+        onRangeChange: () => undefined,
+      }),
+    );
+    const defaultText = stripTags(defaultHtml);
+    expect(defaultText).toContain("24H");
+    expect(defaultText).toContain("7D");
+    expect(defaultText).toContain("30D");
+    expect(defaultText).toContain("All");
+
+    // Empty 24h window offers a calm action to view All history.
+    const empty24h: VaultHistoryV1 = { ...loadHistoryFixture("empty-all"), range: "24h" };
+    expect(describeHistoryCoverage(empty24h).kind).toBe("empty");
+    const empty24hText = stripTags(
+      renderToStaticMarkup(
+        createElement(ValueChart, {
+          history: empty24h,
+          testnet: true,
+          onRangeChange: () => undefined,
+        }),
+      ),
+    );
+    expect(empty24hText).toContain("No chart history in this range yet.");
+    expect(empty24hText).toContain("View All history");
+
+    // Single priced snapshot explains honestly instead of implying a trend line.
+    const singlePoint: VaultHistoryV1 = {
+      ...base,
+      range: "24h",
+      points: [base.points[0]],
+    };
+    expect(describeHistoryCoverage(singlePoint).kind).toBe("single-point");
+    const singleHtml = renderToStaticMarkup(
+      createElement(ValueChart, { history: singlePoint, tokens: summary.money.byToken, testnet: true }),
+    );
+    expect(singleHtml).toContain('data-chart-coverage="single-point"');
+    expect(stripTags(singleHtml)).toContain("Showing 1 priced snapshot in this range so far.");
+
+    // Short history inside a 30D window surfaces the actual covered span honestly.
+    const firstT = Number(base.points[0].t);
+    const short30d: VaultHistoryV1 = {
+      ...base,
+      range: "30d",
+      points: [
+        base.points[0],
+        { ...base.points[1], t: String(firstT + 3 * 3600) },
+      ],
+    };
+    expect(describeHistoryCoverage(short30d).kind).toBe("short");
+    const shortHtml = renderToStaticMarkup(
+      createElement(ValueChart, { history: short30d, tokens: summary.money.byToken, testnet: true }),
+    );
+    expect(shortHtml).toContain('data-chart-coverage="short"');
+    expect(stripTags(shortHtml)).toContain("Vault history covers 3 hours in this 30D window so far.");
+
+    // All-unpriced snapshots note that prices are left blank.
+    const unpricedHistory: VaultHistoryV1 = {
+      ...base,
+      points: base.points.map((pt) => ({ ...pt, vaultValueUsdE6: null })),
+    };
+    expect(describeHistoryCoverage(unpricedHistory).kind).toBe("unpriced");
+    const unpricedHtml = renderToStaticMarkup(
+      createElement(ValueChart, { history: unpricedHistory, tokens: summary.money.byToken, testnet: true }),
+    );
+    expect(unpricedHtml).toContain('data-chart-coverage="unpriced"');
+    expect(stripTags(unpricedHtml)).toContain("No priced vault snapshots in this range yet.");
+  });
+});
+
+describe("Multi-asset basket tabs (MoneyTiles & PlanResults)", () => {
+  it("renders per-asset basket tabs in PlanResults and scopes cost basis, grants, and fills per asset", () => {
+    const base = loadSummaryFixture("trench-digger-take-profit");
+    const wethAddr = "0x3333000000000000000000000000000000000003";
+    const wbtcAsset = base.plan!.assets[0];
+    const wethAsset = {
+      ...wbtcAsset,
+      asset: { address: wethAddr, symbol: "tWETH", decimals: 18 },
+      book: {
+        ...wbtcAsset.book!,
+        fills: 1,
+        units: "500000000000000000", // 0.5 tWETH
+        bought: "500000000000000000",
+        cost: "120000000",
+        avgCostE8: "240000000000", // $2,400
+        valueE8: "130000000000", // $1,300
+        basisE8: "120000000000",
+        upBps: "833",
+        resultSinceHireUsdE6: "100000000",
+        vaultHoldsRaw: "500000000000000000",
+      },
+      price: {
+        ...wbtcAsset.price!,
+        assetE8: "260000000000",
+      },
+    };
+    const wethBuyGrant = {
+      ...base.plan!.grants[0],
+      grantId: "99",
+      tokenOut: wethAddr,
+      totalBudgetRaw: "300000000",
+      spentRaw: "120000000",
+    };
+
+    const multiPlanSummary: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: [
+          ...base.money.byToken,
+          {
+            token: wethAddr,
+            symbol: "tWETH",
+            decimals: 18,
+            depositedRaw: "0",
+            withdrawnRaw: "0",
+            balanceNowRaw: "500000000000000000",
+            priceE8: "260000000000",
+            priceRoundId: "18446744073709562499",
+            priceUpdatedAt: base.asOf.time,
+            priceStatus: "fresh",
+            worthTodayUsdE6: "1300000000",
+          },
+        ],
+      },
+      plan: {
+        ...base.plan!,
+        grants: [...base.plan!.grants, wethBuyGrant],
+        assets: [wbtcAsset, wethAsset],
+      },
+    };
+
+    const fills: PlanFill[] = [
+      ...loadActivityTradeFills(),
+      {
+        grantId: "99",
+        tokenIn: wbtcAsset.stable.address,
+        tokenOut: wethAddr,
+        amountIn: "120000000",
+        amountOut: "500000000000000000",
+        block: 43922410,
+        time: base.asOf.time,
+        txHash: "0x9999999999999999999999999999999999999999999999999999999999999999",
+        side: "buy",
+      },
+    ];
+
+    // Single-asset plan stays free of basket tabs.
+    const singleHtml = renderToStaticMarkup(createElement(PlanResults, { summary: base }));
+    expect(singleHtml).not.toContain("BASKET ASSETS");
+
+    // Multi-asset helpers resolve asset, grants, and fills cleanly.
+    expect(resolveSelectedPlanAsset(multiPlanSummary.plan!.assets, wethAddr)?.asset.symbol).toBe("tWETH");
+    expect(grantsForPlanAsset(multiPlanSummary.plan!, wethAsset).buyGrant?.grantId).toBe("99");
+    expect(fillsForPlanAsset(fills, multiPlanSummary.plan!, wethAsset)).toHaveLength(1);
+
+    // Selected tWETH tab renders tWETH cost basis and budget instead of tWBTC.
+    const wethHtml = renderToStaticMarkup(
+      createElement(PlanResults, {
+        summary: multiPlanSummary,
+        fills,
+        selectedAssetAddress: wethAddr,
+      }),
+    );
+    const wethText = stripTags(wethHtml);
+    expect(wethText).toContain("BASKET ASSETS · 2");
+    expect(wethText).toContain("tWBTC");
+    expect(wethText).toContain("tWETH");
+    expect(wethText).toContain("You've accumulated 0.5 tWETH at an average of $2,400.00");
+    expect(wethText).toContain("300 tUSDC");
+
+    // MoneyTiles shows Vault assets basket tabs when 3+ tokens are present, and hides them on 2-token vaults.
+    const twoTokenHtml = renderToStaticMarkup(createElement(MoneyTiles, { summary: base }));
+    expect(twoTokenHtml).not.toContain("VAULT ASSETS");
+
+    const threeTokenHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: multiPlanSummary,
+        initialSelectedToken: wethAddr,
+      }),
+    );
+    const threeTokenText = stripTags(threeTokenHtml);
+    expect(threeTokenText).toContain("VAULT ASSETS · 3");
+    expect(threeTokenText).toContain("All assets");
+    expect(threeTokenText).toContain("tWETH · 0.5 tWETH");
+    expect(threeTokenText).toContain("$1,300.00");
+    expect(threeTokenText).toContain("Chainlink $2,600.00");
   });
 });
 

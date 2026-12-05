@@ -36,6 +36,7 @@ import {
   type ActivityFeedStatus,
   type ActivityTokenMeta,
 } from "@/components/vault/VaultActivityFeed";
+import { TradeToastStack } from "@/components/vault/TradeToast";
 import {
   createExecutionRefreshState,
   detectStaleSummary,
@@ -77,9 +78,22 @@ import {
   errorMessage,
   useCompleteHostedGrants,
   useCustomDepositToken,
+  useLocalStorage,
   useWalletTokenBalances,
   useWatchedVaults,
 } from "@/lib/hooks";
+import {
+  TRADE_NOTIFICATIONS_PREF_KEY,
+  advanceTradeToastTracker,
+  canSendTradeNotification,
+  createTradeToastTracker,
+  dispatchTradeNotification,
+  formatTradeToastEvent,
+  readNotificationPermission,
+  verifyExecutionOnChain,
+  type TradeToastItem,
+  type TradeToastTracker,
+} from "@/lib/tradeToast";
 import {
   readActivity,
   useActivity as useGroupedActivity,
@@ -754,6 +768,130 @@ function VaultBody({
     return map.size > 0 ? map : undefined;
   }, [state]);
 
+  const [tradeNotificationsPref] = useLocalStorage(TRADE_NOTIFICATIONS_PREF_KEY);
+  const [tradeToasts, setTradeToasts] = useState<TradeToastItem[]>([]);
+  const toastTrackerRef = useRef<TradeToastTracker>(createTradeToastTracker());
+  const notifiedTxRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const toastTokenMeta = useMemo<ActivityTokenMeta[]>(() => {
+    const byAddr = new Map<string, ActivityTokenMeta>();
+    for (const token of stateTokenMeta) {
+      byAddr.set(token.address.toLowerCase(), token);
+    }
+    if (summaryData) {
+      for (const token of summaryData.money.byToken) {
+        byAddr.set(token.token.toLowerCase(), {
+          address: token.token,
+          symbol: token.symbol,
+          decimals: token.decimals,
+        });
+      }
+    }
+    return [...byAddr.values()];
+  }, [stateTokenMeta, summaryData]);
+
+  const toastContextRef = useRef({
+    tokens: toastTokenMeta,
+    plan: summaryData?.plan ?? null,
+    heartbeatPlanKind: heartbeatQuery.data?.planKind,
+    heartbeatSettingsStatus: heartbeatQuery.data?.settingsStatus,
+    verifiedSettingsHash,
+    tradeNotificationsPref,
+    isOwner: scope.isOwner,
+    publicClient,
+  });
+  useEffect(() => {
+    toastContextRef.current = {
+      tokens: toastTokenMeta,
+      plan: summaryData?.plan ?? null,
+      heartbeatPlanKind: heartbeatQuery.data?.planKind,
+      heartbeatSettingsStatus: heartbeatQuery.data?.settingsStatus,
+      verifiedSettingsHash,
+      tradeNotificationsPref,
+      isOwner: scope.isOwner,
+      publicClient,
+    };
+  });
+
+  const heartbeatLatestExecution = heartbeatQuery.data?.latestExecution;
+  useEffect(() => {
+    const { nextTracker, newExecution } = advanceTradeToastTracker(toastTrackerRef.current, {
+      chainId: scope.config.id,
+      vault,
+      execution: heartbeatLatestExecution,
+      heartbeatReady: heartbeatStatus === "ready",
+      originVerified,
+    });
+    toastTrackerRef.current = nextTracker;
+    if (!newExecution) return;
+
+    const ctx = toastContextRef.current;
+    const toast = formatTradeToastEvent({
+      config: scope.config,
+      vault,
+      execution: newExecution,
+      tokens: ctx.tokens,
+      plan: ctx.plan,
+      heartbeatPlanKind: ctx.heartbeatPlanKind,
+      heartbeatSettingsStatus: ctx.heartbeatSettingsStatus,
+    });
+
+    setTradeToasts((prev) => {
+      if (prev.some((item) => item.id === toast.id)) return prev;
+      return [toast, ...prev].slice(0, 3);
+    });
+
+    const prefEnabled = ctx.tradeNotificationsPref === "true";
+    const permission = readNotificationPermission();
+    const planKind = ctx.plan?.kind ?? ctx.heartbeatPlanKind;
+    const settingsVerifiedOrByo =
+      planKind === "byo" ||
+      (planKind === "hosted" &&
+        Boolean(ctx.verifiedSettingsHash) &&
+        (ctx.plan?.settingsStatus ?? ctx.heartbeatSettingsStatus) === "verified");
+
+    if (
+      !prefEnabled ||
+      permission !== "granted" ||
+      !originVerified ||
+      !ctx.isOwner ||
+      !settingsVerifiedOrByo ||
+      !ctx.publicClient ||
+      notifiedTxRef.current.has(toast.id)
+    ) {
+      return;
+    }
+
+    void verifyExecutionOnChain(ctx.publicClient, vault, newExecution).then((receiptVerified) => {
+      if (!mountedRef.current || notifiedTxRef.current.has(toast.id)) return;
+      const latestCtx = toastContextRef.current;
+      if (
+        canSendTradeNotification({
+          enabled: latestCtx.tradeNotificationsPref === "true",
+          permission: readNotificationPermission(),
+          originVerified,
+          isOwner: latestCtx.isOwner,
+          receiptVerified,
+          settingsVerifiedOrByo,
+        })
+      ) {
+        notifiedTxRef.current.add(toast.id);
+        dispatchTradeNotification(toast);
+      }
+    });
+  }, [scope.config, vault, heartbeatLatestExecution, heartbeatStatus, originVerified]);
+
+  const dismissTradeToast = useCallback((id: string) => {
+    setTradeToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
   const expectedSettingsHash = useMemo(
     () =>
       matchingSettingsHashForPlan(
@@ -979,6 +1117,7 @@ function VaultBody({
       </div>
 
       {stopRevoke.dialog}
+      <TradeToastStack items={tradeToasts} onDismiss={dismissTradeToast} />
       <OwnerNote />
     </>
   );
