@@ -71,6 +71,7 @@ func TestSnapshot(t *testing.T) {
 	c.Handle(vaultAddr, vault.ABI, "getToken", func(_ ethereum.CallMsg, args []any) ([]byte, error) {
 		return getToken.Outputs.Pack(cfg[args[0].(common.Address)])
 	})
+	c.Return(vaultAddr, vault.ABI, "grantInvalidated", false)
 	c.Return(vaultAddr, vault.ABI, "getGrant", grantTuple{Operator: operator, Adapter: adapter, TokenIn: usdc, TokenOut: nvdac,
 		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: big.NewInt(50e6), Expiry: blockTime + 86400,
 		MaxExecutionsPerWindow: 4, WindowSeconds: 6 * 3600, WindowStart: blockTime - 600, ExecutionsInWindow: 1})
@@ -119,6 +120,14 @@ func TestSnapshot(t *testing.T) {
 	if !strings.Contains(string(sj), `"rateLimit":{"remaining":3,"windowResetsAt":`) {
 		t.Fatalf("snapshot JSON lacks the rate limit: %s", sj)
 	}
+
+	c.Return(vaultAddr, vault.ABI, "grantInvalidated", true)
+	invalidated, err := NewReader(c).Read(context.Background(), Request{ChainID: 8453, Vault: vaultAddr, StockToken: nvdac,
+		QuoteToken: usdc, BuyGrant: big.NewInt(1)})
+	if err != nil || !invalidated.Grants[0].Grant.Invalidated || invalidated.ProviderView(true).CanBuy {
+		t.Fatalf("invalidated grant still usable: %+v, err: %v", invalidated, err)
+	}
+	c.Return(vaultAddr, vault.ABI, "grantInvalidated", false)
 
 	// With no executions left the grant is rate limited and the provider is told it cannot buy.
 	remaining = 0

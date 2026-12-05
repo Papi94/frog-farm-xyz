@@ -357,6 +357,6 @@ func (s Snapshot) ProviderView(marketOpen bool) View {
 
 // Usable reports whether the grant exists, is live, has budget left, and is not rate limited in this snapshot.
 func (g Grant) Usable() bool {
-	return g.Grant.Exists() && !g.Grant.Revoked && !g.Expired && g.Remaining != nil && g.Remaining.Sign() > 0 &&
+	return g.Grant.Exists() && !g.Grant.Revoked && !g.Grant.Invalidated && !g.Expired && g.Remaining != nil && g.Remaining.Sign() > 0 &&
 		!g.RateLimited()
 }
