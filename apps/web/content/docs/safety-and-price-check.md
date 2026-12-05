@@ -40,20 +40,27 @@ Drag the fill price slider below to test when your vault allows or blocks a swap
 
 Max slippage is how far below a fresh quote a trade may fill. Farmhands use the slippage limit you sign in their settings. The default is 0.5%. Your own agent uses 0.5%, or the guarded adapter's limit when your vault has one.
 
-## Pool safety checks
+## Pool manipulation guard · TWAP
 
-The guarded Uniswap adapter adds two checks on every swap, on-chain:
+The guarded Uniswap adapter checks the pool itself before every swap, on-chain. It applies only to permissions that use the guarded adapter. Today that is Base Sepolia, adapter `0x21f1e528B6e33041dc5C29975D981cDc58aCD470`. A permission through the plain adapter gets none of this.
 
-- **Pool live price against its recent average.** A swap is refused when the pool price is too far from its average over the last few minutes.
-- **Pool live price against Chainlink.** A swap is refused when the pool price is too far from the Chainlink price.
+- **Pool live price against its recent average.** The adapter compares the pool's live price with its own average over the last 300 seconds, its TWAP. More than 2% apart, and the swap is blocked.
+- **A slippage floor against that average.** The swap must pay at least the TWAP price less 0.5%, whatever minimum the agent asked for.
+- **Pool live price against Chainlink.** A third check, run only while the Chainlink check is on for both tokens. The swap is blocked when the pool is more than 3% from Chainlink.
 
-With the guarded adapter, max slippage is enforced on-chain from 0.01% to 5%, with a 0.5% default. The guarded adapter is not deployed on the testnets yet, so the **Protections** tab shows pool safety as coming.
+**What it catches.** An untrusted agent, or anyone else, pushing the pool price just before a swap to get your vault a bad fill. A push like that moves the live price but not the 5-minute average, so the swap is blocked.
+
+**It works with the Chainlink check off.** The first two checks use only the pool's own history. In a fork test against the live Base Sepolia pool and demo vault, with Chainlink off, a 10% push blocks the swap; the same push through the plain adapter costs the vault 9.7%.
+
+**Limits.** The average lags real moves too, so after a fast real move, or a keeper step on the testnet pool, swaps can be blocked until the average catches up. A price held away for the whole window, in a thin pool, moves the average too, and the guard then agrees with it. Like the Chainlink check, it is an optional extra layer on top of your permission limits, not a replacement for them.
+
+**Where to set it.** Vault, then **Protections**: turn the pool manipulation guard on or off, and set its maximum deviation, its window, and max slippage, from 0.01% to 5% with a 0.5% default. The section shows the guard only once your vault has turned the guarded adapter on.
 
 ## Turning the price check off
 
 Turning the Chainlink check off is an owner-only choice, and only on testnets. Vaults built for mainnet refuse it. The **Protections** tab shows one plain line about what protects trades instead.
 
-- **With a guarded adapter,** trades use your slippage limit and the pool safety checks, enforced on-chain. No guarded adapter is deployed on the testnets yet.
+- **With a guarded adapter,** trades use your slippage limit and the pool manipulation guard, enforced on-chain. It is deployed on Base Sepolia.
 - **With a plain adapter,** the only price bound is the agent's own quote check. When you hire a Farmhand, the app warns that there is no on-chain price bound. When your own agent asks for such a permission, the pairing and request screens ask you to type I understand before you sign.
 
 ## On-chain vault limits versus agent rules

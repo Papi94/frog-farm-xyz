@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import base from "../../../../deploy/records/84532/deploy-1796327008.json";
 import baseDemo from "../../../../deploy/records/84532/testnet-demo-1796410972.json";
 import basePool from "../../../../deploy/records/84532/uniswap-pool-1796412046.json";
+import baseGuarded from "../../../../deploy/records/84532/guarded-uniswap-v3-adapter-1796458386.json";
 import hedera from "../../../../deploy/records/296/hedera-demo-1796328065.json";
 import deployments from "./deployments.json";
 import { chainConfigs } from "./chains";
@@ -14,6 +15,8 @@ it("ships exactly the addresses and scan start blocks from the live testnet depl
     blockNumber: base.blockNumber,
     factory: base.frogVaultFactory,
     uniswapV3Adapter: basePool.uniswapV3Adapter,
+    guardedUniswapV3Adapter: baseGuarded.guardedUniswapV3Adapter,
+    guardedUniswapV3AdapterOracleRequired: baseGuarded.oracleRequired,
     swapRouter02: base.uniswapV3Router,
     uniswapV3Pool: basePool.pool,
     uniswapV3PoolFee: basePool.fee,
@@ -35,7 +38,13 @@ it("ships exactly the addresses and scan start blocks from the live testnet depl
   });
   // Base Sepolia trades the demo tokens through UniswapV3Adapter and Frog Farm's own Uniswap v3 pool.
   const baseSepolia = chainConfigs.find(({ id }) => id === 84532);
-  expect(baseSepolia?.adapters.map(({ kind, address }) => [kind, address])).toEqual([["uniswap-v3", basePool.uniswapV3Adapter]]);
+  // The guarded adapter is listed second, so the wizard and hires keep the plain adapter.
+  expect(baseSepolia?.adapters.map(({ kind, address }) => [kind, address])).toEqual([
+    ["uniswap-v3", basePool.uniswapV3Adapter],
+    ["uniswap-v3", baseGuarded.guardedUniswapV3Adapter],
+  ]);
+  expect(baseSepolia?.guardedAdapters).toEqual([{ address: baseGuarded.guardedUniswapV3Adapter, oracleRequired: false }]);
+  expect(baseGuarded.oracleRequired).toBe(false);
   expect(baseSepolia?.tokens.map(({ symbol, address, feed }) => [symbol, address, feed?.address])).toEqual([
     ["tUSDC", basePool.tUSDC, baseDemo.tUSDC.chainlinkUsdFeed],
     ["tWBTC", basePool.tWBTC, baseDemo.tWBTC.chainlinkUsdFeed],

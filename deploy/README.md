@@ -94,6 +94,8 @@ forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url ht
 
 A broadcast writes `deploy/records/<chainId>/guarded-uniswap-v3-adapter-<timestamp>.json`.
 
+Base Sepolia: `0x21f1e528B6e33041dc5C29975D981cDc58aCD470`, oracle-optional profile, Sourcify exact match ([record](records/84532/guarded-uniswap-v3-adapter-1796458386.json)). The pool `0x4561…2321` already has observation cardinality 100, which covers the 3,600 s maximum window. No vault uses it yet; the owner calls for the demo vault, and the runner and indexer config entries the hosted fleet needs first, are in [OWNER-CALLS-guarded-adapter-84532.md](OWNER-CALLS-guarded-adapter-84532.md).
+
 ## Hedera testnet permission demo
 
 Hedera testnet has no BTC/ETH liquidity we control, so the demo uses test assets and a demo-only adapter:
