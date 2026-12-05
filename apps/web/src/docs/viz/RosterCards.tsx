@@ -68,8 +68,8 @@ export function RosterBriefView() {
         </li>
       ))}
       <li>
-        <strong>Bring your own agent</strong>, coming soon, lets you connect your own agent using a wallet you bring
-        yourself. Read full details in{" "}
+        <strong>Bring your own agent</strong> is live on Hedera testnet and Base Sepolia and lets you connect your own
+        agent using a wallet you bring yourself. Read full details in{" "}
         <Link href="/docs/the-agents" className="docs-link">
           The Farmhands
         </Link>

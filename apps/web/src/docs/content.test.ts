@@ -205,4 +205,21 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     expect(safeExternal).toContain('href="https://example.com/guide"');
     expect(safeExternal).toContain('rel="noopener noreferrer"');
   });
+
+  it("keeps live docs free of stale pre-launch BYO and runner-not-live wording", () => {
+    for (const chapter of loadAllLiveChapters()) {
+      const html = renderToStaticMarkup(
+        createElement(
+          DocsShell,
+          { currentSlug: chapter.slug, currentTitle: chapter.title },
+          createElement(DocsChapterView, { chapter }),
+        ),
+      );
+      const text = html.replace(/<[^>]+>/g, " ");
+      expect(text, `Stale runner wording in ${chapter.slug}`).not.toMatch(/once the (?:hosted )?runner is live/i);
+      expect(text, `Stale BYO coming-soon wording in ${chapter.slug}`).not.toMatch(
+        /Bring your own agent\s*,\s*coming soon|When Bring your own agent launches/i,
+      );
+    }
+  });
 });

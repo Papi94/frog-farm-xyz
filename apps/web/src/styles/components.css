@@ -1,7 +1,7 @@
 /* Ported from the staged Frog Farm UI v0.2 (components.css). Asset paths and the display font are adapted for the
    Next.js app; app-specific additions live in app.css. */
 /* Frog Farm / bespoke component system. Layered over the original page layouts. */
-:root{--pf-forest:#173b28;--pf-paper:#f6f3e8;--pf-card:#fffdf5;--pf-leaf:#6e8a4c;--pf-wheat:#ebcf7b;--pf-clay:#a15b43;--pf-rule:#c7cfbb;--pf-soft:#e9eedf;--pf-muted:#5f7152;--pf-shadow:0 1px 0 #173b2808,0 5px 15px #173b2805;--pf-radius:8px;--pf-fast:150ms;--pf-ease:cubic-bezier(.22,.7,.22,1);--pf-space-1:4px;--pf-space-2:8px;--pf-space-3:12px;--pf-space-4:16px;--pf-space-6:24px;--pf-space-8:32px;--pf-space-12:48px}
+:root{--pf-forest:#173b28;--pf-paper:#f6f3e8;--pf-card:#fffdf5;--pf-leaf:#6e8a4c;--pf-wheat:#ebcf7b;--pf-clay:#a15b43;--pf-rule:#c7cfbb;--pf-soft:#e9eedf;--pf-muted:#5f7152;--pf-shadow:0 1px 0 #173b2808,0 5px 15px #173b2805;--pf-radius:8px;--pf-fast:150ms;--pf-ease:cubic-bezier(.22,.7,.22,1);--pf-space-1:4px;--pf-space-2:8px;--pf-space-3:12px;--pf-space-4:16px;--pf-space-5:20px;--pf-space-6:24px;--pf-space-8:32px;--pf-space-12:48px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 body{font-variant-numeric:tabular-nums}
 .btn{position:relative;isolation:isolate;border-radius:6px;font-size:.9375rem;min-height:46px;letter-spacing:-.015em;border-width:1px;box-shadow:0 1px 0 #173b2808;transition:background var(--pf-fast),transform var(--pf-fast) var(--pf-ease),box-shadow var(--pf-fast)}

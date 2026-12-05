@@ -407,8 +407,8 @@ export function InboxView({
                 </Notice>
 
                 <div className="actions">
-                  <Link className="text-link small" href="/farmhands">
-                    Back to Farmhands <Icon name="arrow" />
+                  <Link className="text-link small" href="/agents">
+                    ← Back to Agents
                   </Link>
                 </div>
               </div>

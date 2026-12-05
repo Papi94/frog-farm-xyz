@@ -2,7 +2,7 @@
 slug: activity-and-results
 title: Activity and results
 eyebrow: Guide 6 of 8
-summary: Verified on-chain activity live today, signed decision notes once the runner is live, Farmhand statuses, and results compared with just holding.
+summary: Verified on-chain activity, signed decision notes, Farmhand statuses, and results compared with just holding.
 readTime: 2 min read
 art: pageActivity
 ctaLabel: Open Activity
@@ -11,12 +11,12 @@ ctaHref: /activity
 
 ## On-chain activity and signed notes
 
-The **Activity** screen shows verified on-chain events today, with signed decision notes arriving once the hosted runner is live:
+The **Activity** screen pairs verified on-chain events with signed decision notes:
 
-1. **Verified on-chain events:** swaps, deposits, withdrawals, permission changes, and revocations read directly from the blockchain today.
-2. **Signed decision notes:** plain-sentence entries signed by the hosted Farmhand explaining its decisions. These follow once the hosted runner is live.
+1. **Verified on-chain events:** swaps, deposits, withdrawals, permission changes, and revocations read directly from the blockchain.
+2. **Signed decision notes:** plain-sentence entries signed by the hosted Farmhand or your own agent explaining its decisions.
 
-Once live, each decision note answers three questions:
+Each decision note answers three questions:
 
 - **What it did:** bought, sold, held back, or paused.
 - **Why:** the 50-day trend position, dip trigger, News Gate pause, or price check result.
