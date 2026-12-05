@@ -1,4 +1,5 @@
 import { formatUnits } from "viem";
+import { describePausedActivity, type VerifiedLatestReport } from "@/components/plan/catalogAdapter";
 import type { StatusKind } from "@/components/ui";
 import type {
   PlanEndReason,
@@ -282,7 +283,15 @@ export function deriveEndStateKind(plan: SummaryPlan | null): PlanEndStateKind |
   return null;
 }
 
-export function describeSummaryStatus(summary: VaultSummaryV1): { label: string; kind: StatusKind } {
+/**
+ * Header status badge for a vault summary. `options.latest` is the browser-verified latest report with
+ * its signed vault and grant; it only adds the cooldown "Next buy after" detail when bound to this vault
+ * and plan.latest.grantId and still ahead of `options.nowSeconds`.
+ */
+export function describeSummaryStatus(
+  summary: VaultSummaryV1,
+  options?: { latest?: VerifiedLatestReport | null; nowSeconds?: string | number | bigint | null },
+): { label: string; kind: StatusKind; detail?: string } {
   if (summary.chainNote === "chain-no-trading") {
     return { label: "Can't trade on this network", kind: "warning" };
   }
@@ -305,7 +314,19 @@ export function describeSummaryStatus(summary: VaultSummaryV1): { label: string;
   }
   if (plan.activity === "sell-only") return { label: `${name} · Buying stopped`, kind: "warning" };
   if (plan.activity === "no-cash") return { label: `${name} · Out of cash`, kind: "warning" };
-  if (plan.activity === "paused") return { label: `${name} · Paused`, kind: "warning" };
+  if (plan.activity === "paused") {
+    const paused = describePausedActivity(plan.latest?.reasonCode, {
+      latest: options?.latest ?? null,
+      planGrantId: plan.latest?.grantId ?? null,
+      vault: summary.vault,
+      nowSeconds: options?.nowSeconds ?? null,
+    });
+    return {
+      label: `${name} · ${paused.label}`,
+      kind: paused.kind,
+      ...(paused.detail ? { detail: paused.detail } : {}),
+    };
+  }
   if (plan.activity === "holding") return { label: `${name} · Holding position`, kind: "info" };
   if (plan.activity === "buying") return { label: `${name} · Buying`, kind: "success" };
   if (plan.activity === "selling") return { label: `${name} · Selling`, kind: "info" };

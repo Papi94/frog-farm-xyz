@@ -1933,6 +1933,41 @@
         }
       ]
     },
+    "plan-paused-cooldown": {
+      "group": "plan",
+      "template": "Resting between buys",
+      "fields": []
+    },
+    "plan-paused-cooldown-next": {
+      "group": "plan",
+      "template": "Next buy after {next}",
+      "fields": [
+        {
+          "key": "next",
+          "kind": "time"
+        }
+      ]
+    },
+    "plan-paused-default": {
+      "group": "plan",
+      "template": "Paused",
+      "fields": []
+    },
+    "plan-paused-max-buys": {
+      "group": "plan",
+      "template": "Buy limit reached",
+      "fields": []
+    },
+    "plan-paused-news": {
+      "group": "plan",
+      "template": "Waiting out a news event",
+      "fields": []
+    },
+    "plan-paused-trading": {
+      "group": "plan",
+      "template": "Trading paused",
+      "fields": []
+    },
     "plan-sell-only": {
       "group": "plan",
       "template": "Buying is stopped. {farmhand} can still move your {asset} to cash.",

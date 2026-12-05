@@ -144,6 +144,8 @@ export function Heartbeat({
   const effectiveFarmhand = unverifiedHosted
     ? null
     : farmhand ?? (kind === "hosted" ? safeReport?.strategy.name ?? null : null);
+  // Any non-parked pause rests: calm art and the "Resting" pill. The badge carries any warning.
+  const paused = activity === "paused" || safeReport?.state === "paused";
   const spriteState = deriveSpriteState({
     planState,
     activity,
@@ -154,6 +156,7 @@ export function Heartbeat({
   });
   const isResting =
     unverifiedHosted ||
+    paused ||
     planState === "parked" ||
     planState === "finished" ||
     safeReport?.state === "parked" ||

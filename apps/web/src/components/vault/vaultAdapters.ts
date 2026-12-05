@@ -151,7 +151,14 @@ export function selectLatestVerifiedReport(
     preferredGrantId?: string | null;
     proofsPending?: boolean;
   },
-): { report: PlanReportPayloadV2 | null; proof: PlanProofResult | null } {
+): {
+  report: PlanReportPayloadV2 | null;
+  proof: PlanProofResult | null;
+  /** Grant ID from the selected verified row's signed envelope; null when no report is verified. */
+  grantId: string | null;
+  /** Vault from the selected verified row's signed envelope; null when no report is verified. */
+  vault: string | null;
+} {
   const allowedGrants =
     options?.grantIds && options.grantIds.length > 0 ? new Set(options.grantIds) : null;
   const scoped = allowedGrants
@@ -178,6 +185,8 @@ export function selectLatestVerifiedReport(
     return {
       report: verifiedResult.payload.value,
       proof: verifiedResult,
+      grantId: best.record.report.grantId,
+      vault: best.record.report.vault,
     };
   }
 
@@ -191,6 +200,8 @@ export function selectLatestVerifiedReport(
     return {
       report: null,
       proof: latestAttempt.result,
+      grantId: null,
+      vault: null,
     };
   }
 
@@ -198,10 +209,12 @@ export function selectLatestVerifiedReport(
     return {
       report: null,
       proof: { status: "pending", verified: false },
+      grantId: null,
+      vault: null,
     };
   }
 
-  return { report: null, proof: null };
+  return { report: null, proof: null, grantId: null, vault: null };
 }
 
 export function reportRecordKey(record: Pick<ReportRecord, "report">): string {

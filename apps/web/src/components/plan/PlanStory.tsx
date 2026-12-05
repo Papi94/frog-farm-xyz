@@ -12,8 +12,10 @@ import { PlanPath } from "../ui/PlanPath";
 import { Notice, Status, type StatusKind } from "../ui";
 import {
   catalogDisplayName,
+  describePausedActivity,
   formatUtcDay,
   isHostedSettingsUnverified,
+  type PausedActivityContext,
   renderCatalogReason,
   renderHostedSettingsLine,
   renderPlanCatalogLine,
@@ -35,6 +37,12 @@ export interface PlanStoryProps {
   plan: VaultPlanSummary;
   /** Optional latest v2 report payload matching this plan. */
   latestReport?: ReportPayloadV2 | null;
+  /** Grant ID from latestReport's verified signed envelope; the cooldown detail needs it to equal plan.latest.grantId. */
+  latestReportGrantId?: string | null;
+  /** Vault from latestReport's verified signed envelope; the cooldown detail needs it to equal `vault`. */
+  latestReportVault?: string | null;
+  /** Vault on screen, used to bind the cooldown "Next buy after" detail to this vault's report. */
+  vault?: string | null;
   /** Typed browser EIP-712 verification result produced by C2's verifier. */
   proof?: ProofResult | null;
   /** Optional chain-level catalog code from /summary, e.g. "chain-no-trading". */
@@ -84,8 +92,10 @@ function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } 
       return { label: "Sell-only", kind: "warning" };
     case "no-cash":
       return { label: "Needs cash", kind: "warning" };
-    case "paused":
-      return { label: "Paused", kind: "warning" };
+    case "paused": {
+      const paused = describePausedActivity(plan.latest?.reasonCode);
+      return { label: paused.label, kind: paused.kind };
+    }
     case "holding":
       return { label: "Holding", kind: "success" };
     default:
@@ -204,7 +214,10 @@ function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: st
  * Resolves the "Right now" beat directly from plan state and budget progress without repeating
  * the header status badge, Heartbeat's liveness line, or WatchLine's watch[] triggers.
  */
-function planRightNowBeat(plan: VaultPlanSummary): { value: string; detail?: string } {
+function planRightNowBeat(
+  plan: VaultPlanSummary,
+  pausedContext: PausedActivityContext,
+): { value: string; detail?: string } {
   if (plan.kind === "hosted" && plan.settingsStatus === "missing") {
     return { value: "Waiting for on-chain settings" };
   }
@@ -240,8 +253,10 @@ function planRightNowBeat(plan: VaultPlanSummary): { value: string; detail?: str
         value: `Needs ${primaryAsset?.stable.symbol ?? "cash"} for next buy`,
         detail: spendSummary,
       };
-    case "paused":
-      return { value: "Trading paused", detail: spendSummary };
+    case "paused": {
+      const paused = describePausedActivity(plan.latest?.reasonCode, pausedContext);
+      return { value: paused.rightNowLabel, detail: paused.detail ?? spendSummary };
+    }
     case "holding":
       return {
         value: primaryAsset ? `Holding ${primaryAsset.asset.symbol}` : "Holding current balance",
@@ -283,6 +298,9 @@ function computeTermProgress(
 export function PlanStory({
   plan,
   latestReport = null,
+  latestReportGrantId = null,
+  latestReportVault = null,
+  vault = null,
   proof = null,
   chainNote = null,
   nowSeconds,
@@ -356,7 +374,12 @@ export function PlanStory({
             value: planStartedValue(plan),
             detail: term ? `Day ${term.dayNow} of ${term.totalDays}` : undefined,
           }}
-          rightNow={planRightNowBeat(plan)}
+          rightNow={planRightNowBeat(plan, {
+            latest: { report: safeLatestReport, grantId: latestReportGrantId, vault: latestReportVault },
+            planGrantId: plan.latest?.grantId ?? null,
+            vault,
+            nowSeconds,
+          })}
           howItEnds={planHowItEndsBeat(plan)}
           activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
         />

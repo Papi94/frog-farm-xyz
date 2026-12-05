@@ -146,7 +146,7 @@ function artworkForPlan(plan: SummaryPlan): ArtAsset {
     unverifiedHosted ? null : plan.farmhand,
     plan.kind,
     spriteState,
-    unverifiedHosted || plan.state === "parked" || plan.state === "finished",
+    unverifiedHosted || plan.state === "parked" || plan.state === "finished" || plan.activity === "paused",
   );
 }
 
@@ -840,7 +840,7 @@ export function PlanResults({
           {(isByo || showStatusBadge) && (
             <div className="actions">
               {isByo && <Status label="Not run by Frog Farm" kind="info" />}
-              {showStatusBadge && <Status {...statusBadge} />}
+              {showStatusBadge && <Status label={statusBadge.label} kind={statusBadge.kind} />}
             </div>
           )}
         </header>

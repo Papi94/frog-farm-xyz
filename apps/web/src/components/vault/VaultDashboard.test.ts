@@ -1159,3 +1159,207 @@ describe("Weathervane final-day exit in the vault detail panel", () => {
     expect(render("weathervane-sell-only")).not.toContain("Final day rule");
   });
 });
+
+describe("Cooldown routine pause header wiring in VaultDashboard", () => {
+  it("shows calm Resting between buys and verified Next buy detail in VaultMoneyHeader and gates session-scoped payloads", () => {
+    const base = loadSummary("trench-digger-take-profit");
+    const grantId = base.plan!.grants[0].grantId;
+    const cooldownSummary: VaultSummary = {
+      ...base,
+      plan: {
+        ...base.plan!,
+        state: "running",
+        activity: "paused",
+        latest: { grantId, sequence: "116", reasonCode: "cooldown" },
+      },
+    };
+    const cooldownPayload = {
+      schemaVersion: "2" as const,
+      strategy: { name: "trench-digger", version: "2.0.0", rulebook: "trench-digger-2.0.0" },
+      provider: { name: "rules" as const },
+      settingsHash: base.plan!.settings!.hash as `0x${string}`,
+      dryRun: false,
+      state: "paused" as const,
+      reasonCode: "cooldown",
+      reasons: [
+        {
+          code: "cooldown",
+          fields: [
+            { key: "every", kind: "seconds" as const, value: "21600" },
+            { key: "next", kind: "time" as const, value: "1796457371" },
+          ],
+        },
+      ],
+      watch: [],
+      checkedAt: "1796447305",
+      nextCheckAt: "1796447605",
+      coalesce: { count: "39", sinceAt: "1796436072" },
+      checks: [{ name: "cooldown", ok: false }],
+    };
+    const verifiedCooldownRow: HeartbeatReport = {
+      record: {
+        schemaVersion: "1",
+        chainId: base.chainId,
+        report: {
+          vault: base.vault as `0x${string}`,
+          grantId,
+          operator: base.plan!.operator as `0x${string}`,
+          reporter: "0xae5dfcc3b33adbad31835d0e357cf441fd82df08",
+          sequence: "116",
+          issuedAt: "1796447310",
+          kind: "hold",
+          payloadHash: "0xf29e70451829e11590a4b38193a511a1edfb346c01a817a7e3ed91aaaa791d8a",
+        },
+        signature: "0x01",
+        payloadBase64: "",
+        authorization: {
+          authorization: {
+            vault: base.vault as `0x${string}`,
+            grantId,
+            operator: base.plan!.operator as `0x${string}`,
+            reporter: "0xae5dfcc3b33adbad31835d0e357cf441fd82df08",
+            nonce: "1",
+            expiresAt: "1799006009",
+          },
+          signature: "0x02",
+        },
+        receivedAt: 1796447310,
+      },
+      result: {
+        status: "verified",
+        verified: true,
+        grantId,
+        sequence: "116",
+        reporter: "0xae5dfcc3b33adbad31835d0e357cf441fd82df08",
+        operator: base.plan!.operator as `0x${string}`,
+        payloadHash: "0xf29e70451829e11590a4b38193a511a1edfb346c01a817a7e3ed91aaaa791d8a",
+        settingsHash: base.plan!.settings!.hash as `0x${string}`,
+        eip712: {},
+        proof: {},
+        payload: { kind: "hold", value: cooldownPayload },
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Base Vault",
+        nowSeconds: BigInt(cooldownSummary.asOf.time),
+        summary: { status: "ready", data: cooldownSummary, indexedBlock: cooldownSummary.asOf.block },
+        heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+        verifiedActivityReports: indexVerifiedReports([verifiedCooldownRow]),
+        history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [] },
+        hireHref: `/permissions?vault=${cooldownSummary.vault}`,
+      }),
+    );
+    const headerSlice = html.slice(0, html.indexOf("vault-dash-overview"));
+    const overviewSlice = html.slice(html.indexOf("vault-dash-overview"));
+    expect(headerSlice).toContain("Trench Digger · Resting between buys");
+    expect(headerSlice).toContain("Next buy after 07:56 UTC");
+    expect(headerSlice).not.toContain("Trench Digger · Paused");
+    expect(overviewSlice).toContain("Resting between buys");
+    expect(overviewSlice).toContain("Next buy after 07:56 UTC");
+    expect(overviewSlice).not.toContain("Trading paused");
+
+    // Authenticated activity payload for another address stays hidden in header too
+    const wrongSessionHtml = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Base Vault",
+        nowSeconds: BigInt(cooldownSummary.asOf.time),
+        summary: { status: "ready", data: cooldownSummary, indexedBlock: cooldownSummary.asOf.block },
+        heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+        verifiedActivityReports: indexVerifiedReports([verifiedCooldownRow]),
+        history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+        fills: { status: "idle" },
+        activity: {
+          status: "ready",
+          items: [],
+          sessionAddress: "0x1111111111111111111111111111111111111111",
+        },
+        walletSession: { status: "signed-out" },
+        hireHref: `/permissions?vault=${cooldownSummary.vault}`,
+      }),
+    );
+    const wrongHeaderSlice = wrongSessionHtml.slice(0, wrongSessionHtml.indexOf("vault-dash-overview"));
+    expect(wrongHeaderSlice).toContain("Trench Digger · Resting between buys");
+    expect(wrongHeaderSlice).not.toContain("Next buy after 07:56 UTC");
+    // The overview PlanStory gates the same session-scoped payload.
+    const wrongOverviewStart = wrongSessionHtml.indexOf("vault-dash-overview");
+    expect(wrongOverviewStart).toBeGreaterThan(0);
+    const wrongOverviewSlice = wrongSessionHtml.slice(wrongOverviewStart);
+    expect(wrongOverviewSlice).toContain("Resting between buys");
+    expect(wrongOverviewSlice).not.toContain("Next buy after");
+
+    // The selection carries the verified report's signed grant and vault.
+    const selected = selectLatestVerifiedReport([verifiedCooldownRow], {
+      grantIds: cooldownSummary.plan!.grants.map((grant) => grant.grantId),
+      preferredGrantId: grantId,
+    });
+    expect(selected.grantId).toBe(grantId);
+    expect(selected.vault).toBe(base.vault);
+
+    const renderWith = (data: VaultSummary) => {
+      const out = renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "Base Vault",
+          nowSeconds: BigInt(data.asOf.time),
+          summary: { status: "ready", data, indexedBlock: data.asOf.block },
+          heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+          verifiedActivityReports: indexVerifiedReports([verifiedCooldownRow]),
+          history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+          fills: { status: "idle" },
+          activity: { status: "ready", items: [] },
+          hireHref: `/permissions?vault=${data.vault}`,
+        }),
+      );
+      const split = out.indexOf("vault-dash-overview");
+      expect(split).toBeGreaterThan(0);
+      return { header: out.slice(0, split), overview: out.slice(split) };
+    };
+
+    // Cross-grant: the plan's latest grant is another grant of the same plan, and only the
+    // first grant has a verified cooldown report. No detail in the header or the overview.
+    const otherGrantId = base.plan!.grants[1].grantId;
+    expect(otherGrantId).not.toBe(grantId);
+    const crossGrant = renderWith({
+      ...cooldownSummary,
+      plan: {
+        ...cooldownSummary.plan!,
+        latest: { grantId: otherGrantId, sequence: "117", reasonCode: "cooldown" },
+      },
+    });
+    expect(crossGrant.header).toContain("Trench Digger · Resting between buys");
+    expect(crossGrant.header).not.toContain("Next buy after");
+    expect(crossGrant.overview).toContain("Resting between buys");
+    expect(crossGrant.overview).not.toContain("Next buy after");
+
+    // Null plan reason with a verified cooldown report: warning Paused in the header and the
+    // PlanStory overview, no detail anywhere.
+    const nullReason = renderWith({
+      ...cooldownSummary,
+      plan: { ...cooldownSummary.plan!, latest: null },
+    });
+    expect(nullReason.header).toContain("Trench Digger · Paused");
+    expect(nullReason.header).toContain("badge-warning");
+    expect(nullReason.header).not.toContain("Resting between buys");
+    expect(nullReason.header).not.toContain("Next buy after");
+    expect(nullReason.overview).toContain(">Paused<");
+    expect(nullReason.overview).toContain("Trading paused");
+    expect(nullReason.overview).not.toContain("Resting between buys");
+    expect(nullReason.overview).not.toContain("Next buy after");
+
+    // A cooldown `next` already in the past: no detail in the header or the overview.
+    const pastNext = renderWith({
+      ...cooldownSummary,
+      asOf: { ...cooldownSummary.asOf, time: "1796460000" },
+    });
+    expect(pastNext.header).toContain("Trench Digger · Resting between buys");
+    expect(pastNext.header).not.toContain("Next buy after");
+    expect(pastNext.overview).toContain("Resting between buys");
+    expect(pastNext.overview).not.toContain("Next buy after");
+  });
+});
