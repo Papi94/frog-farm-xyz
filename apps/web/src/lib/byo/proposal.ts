@@ -126,7 +126,8 @@ async function grantReview(
   context: ReviewContext, live: LiveContext, state: ProposalState, operator: Address,
   replaceGrantIds: readonly bigint[], limits?: GrantTightening,
 ): Promise<Review> {
-  const pinned = live.deployment.adapters.some((item) => item.tier === 0 && same(item.address, payload.grant.adapter));
+  // Any adapter the signed manifest lists, at any tier, keeps the existing path and its existing refusals.
+  const pinned = live.deployment.adapters.some((item) => same(item.address, payload.grant.adapter));
   if (!pinned && context.agentAdapters) {
     return agentGrantReview(payload, context, context.agentAdapters, live, state, operator, replaceGrantIds, limits);
   }
@@ -167,12 +168,17 @@ async function agentGrantReview(
 ): Promise<Review> {
   const setup = await agentAdapterGrantSetup(payload.grant, {
     client: context.client, chainId: context.chainId, vault: context.vault, operator, config: live.config, agent,
-    adapterEnabled: state.adapters[0]?.enabled ?? false, signal: context.signal,
+    adapterEnabled: state.adapters.find((item) => same(item.adapter, payload.grant.adapter))?.enabled ?? false,
+    signal: context.signal,
   }, live);
   if ("risk" in setup) return setup;
   const { defaults, expiryCap } = setup.agentAdapter;
-  const requestedEnd = limits?.expiry ?? payload.grant.expiry;
-  const applied: GrantTightening = limits ? { ...limits, expiry: requestedEnd < expiryCap ? requestedEnd : expiryCap } : defaults;
+  // The owner's own numbers win field by field; every field they leave out keeps its Careful default, never the
+  // agent's request. The end is always clamped to the 7 day cap.
+  const chosen = Object.fromEntries(Object.entries(limits ?? {}).filter(([, value]) => value !== undefined)) as GrantTightening;
+  const merged: GrantTightening = { ...defaults, ...chosen };
+  const requestedEnd = merged.expiry ?? defaults.expiry;
+  const applied: GrantTightening = { ...merged, expiry: requestedEnd < expiryCap ? requestedEnd : expiryCap };
   const grant = tighten(payload.grant, applied);
   if (!grant) return blocked("invalid-tightening");
   if (grant.expiry <= live.timestamp) return blocked("grant-expired");

@@ -35,7 +35,8 @@ export function AgentAdapterGrantPanel({
     <div className="stack" data-agent-adapter-grant data-adapter-tier={review.report.tier}>
       <Notice kind="warning">
         <strong>Frog Farm has not reviewed this adapter.</strong> Your agent built it and you turned it on. It passed every check
-        your browser ran just now. Careful caps and an end within 7 days are set for you, and you can only lower them.
+        your browser ran just now. Careful limits are set by default. You can raise them up to what your agent asked for, and
+        the end never goes past 7 days.
       </Notice>
       <div className="hire-contract-box" data-adapter-risk-line>
         <span className="fh-qa-kicker">WHAT THE ADAPTER CAN DO</span>

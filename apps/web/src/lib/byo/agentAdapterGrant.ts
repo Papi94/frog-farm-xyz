@@ -74,24 +74,32 @@ export interface AgentAdapterSetup {
 type Live = { blockNumber: bigint; timestamp: bigint };
 type Client = Pick<PublicClient, "readContract" | "getCode" | "getStorageAt" | "call">;
 
-/** Signed adapter.enable requests from this operator for this vault and adapter, verified in the browser. */
+/**
+ * The newest signed adapter.enable request from this operator for this vault and adapter, verified in the browser.
+ * The shared verifier makes adapter.enable operator-only: the signature must recover to the proposer, and the proposer
+ * must be the operator, so a request that only names the operator in a field is no evidence.
+ * Only the newest request counts, by nonce, so routes or a codehash the agent later replaced cannot be used. The
+ * feed's superseded status is per operator and kind, so a later request for a different adapter does not erase this one.
+ */
 export async function agentAdapterEvidence(
   agent: AgentAdapterContext, chainId: number, vault: Address, operator: Address, adapter: Address,
 ) {
-  const vectors = new Map<Hex, Hex>();
-  const codehashes = new Set<Hex>();
+  let newest: Awaited<ReturnType<typeof verifyAdapterProposalRequest>> | undefined;
   for (const request of agent.requests) {
     try {
       const verified = await verifyAdapterProposalRequest(decodeFragment(encodeProposalRequestFragment(request)), chainId);
       const { payload, proposal } = verified;
-      if (!same(proposal.vault, vault) || !same(proposal.operator, operator) || !same(payload.adapter, adapter)) continue;
-      codehashes.add(payload.codehash);
-      for (const vector of payload.routeVectors ?? []) vectors.set(keccak256(vector), vector);
+      if (!same(proposal.vault, vault) || !same(proposal.operator, operator) || !same(proposal.proposer, operator) ||
+          !same(payload.adapter, adapter)) continue;
+      if (!newest || proposal.nonce > newest.proposal.nonce) newest = verified;
     } catch {
       // A request that fails verification is no evidence at all.
     }
   }
-  return codehashes.size ? { vectors, codehashes } : undefined;
+  if (!newest) return undefined;
+  const vectors = new Map<Hex, Hex>();
+  for (const vector of newest.payload.routeVectors ?? []) vectors.set(keccak256(vector), vector);
+  return { vectors, codehash: newest.payload.codehash, nonce: newest.proposal.nonce };
 }
 
 const NAMED_ACTIONS = ["SUPPLY", "WITHDRAW", "DEPOSIT", "REDEEM", "BUY", "SELL", "SWAP"] as const;
@@ -201,13 +209,11 @@ export async function agentAdapterGrantSetup(
   if (watched?.status === "adapter-changed") return blocked("agent-adapter-changed");
 
   const code = await client.getCode({ address: grant.adapter, blockNumber: live.blockNumber });
-  const liveCodehash = code && code !== "0x" ? keccak256(code) : undefined;
-  // The codehash recorded when the adapter was enabled, else the one the agent signed for it.
-  const expected = watched?.codehash ??
-    ([...evidence.codehashes].find((hash) => hash === liveCodehash) ?? [...evidence.codehashes][0]!);
+  // The codehash recorded when the adapter was enabled, else the one in the agent's newest signed request.
+  const expected = watched?.codehash ?? evidence.codehash;
   const report = await runAdapterChecks({
-    client, chainId, adapter: grant.adapter, codehash: expected, blockNumber: live.blockNumber,
-    fetchImpl: agent.fetchImpl, signal: context.signal,
+    client, chainId, adapter: grant.adapter, codehash: expected, baselineCodehash: watched?.codehash,
+    blockNumber: live.blockNumber, fetchImpl: agent.fetchImpl, signal: context.signal,
   });
   if (report.checks.find((check) => check.id === "code")?.status !== "pass") return blocked("agent-adapter-changed");
   if (report.tier !== "checks-passed") return blocked("agent-adapter-checks");
@@ -233,10 +239,13 @@ export async function agentAdapterGrantSetup(
 
   const expiryCap = agentExpiryCap(live.timestamp);
   const caps = carefulCaps(inDecimals, price.unitUsd);
-  const maxAmountPerTrade = caps ? minBig(grant.maxAmountPerTrade, caps[0]) : grant.maxAmountPerTrade;
+  // Without a fresh price there are no Careful caps to set, and the agent's own numbers are never a fallback.
+  if (!caps) return blocked("agent-adapter-price");
+  const maxAmountPerTrade = minBig(grant.maxAmountPerTrade, caps[0]);
+  const budgetCap = minBig(grant.totalBudget, caps[1]);
   const defaults = {
     maxAmountPerTrade,
-    totalBudget: caps ? (minBig(grant.totalBudget, caps[1]) < maxAmountPerTrade ? maxAmountPerTrade : minBig(grant.totalBudget, caps[1])) : grant.totalBudget,
+    totalBudget: budgetCap < maxAmountPerTrade ? maxAmountPerTrade : budgetCap,
     expiry: minBig(grant.expiry, expiryCap),
     maxExecutionsPerWindow: Math.min(grant.maxExecutionsPerWindow, CAREFUL_RUNS),
     windowSeconds: Math.max(grant.windowSeconds, CAREFUL_WINDOW),

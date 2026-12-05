@@ -49,11 +49,16 @@ export const CODEHASH = keccak256(CODE);
 
 export const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
-export async function signed(kind: string, payload: unknown, signer = operator, stateHashValue: Hex = zeroHash): Promise<ProposalRequestWire> {
+export async function signed(
+  kind: string, payload: unknown, signer = operator, stateHashValue: Hex = zeroHash,
+  options: { nonce?: bigint; claimedOperator?: Address } = {},
+): Promise<ProposalRequestWire> {
   const payloadBytes = bytesOf(payload);
   const message = {
-    vault: VAULT, operator: signer.address.toLowerCase() as Address, proposer: signer.address.toLowerCase() as Address,
-    nonce: kind === ADAPTER_ENABLE_KIND ? 3n : 4n, issuedAt: now - 60n, expiresAt: now + 3600n, kind,
+    vault: VAULT,
+    operator: (options.claimedOperator ?? signer.address).toLowerCase() as Address,
+    proposer: (options.claimedOperator ?? signer.address).toLowerCase() as Address,
+    nonce: options.nonce ?? (kind === ADAPTER_ENABLE_KIND ? 3n : 4n), issuedAt: now - 60n, expiresAt: now + 3600n, kind,
     payloadHash: keccak256(payloadBytes), playbookHash: zeroHash, basedOnBlock: 90n, stateHash: stateHashValue,
   };
   const typed = byoTypedData("AgentProposal", CHAIN, message);
@@ -66,13 +71,15 @@ export async function signed(kind: string, payload: unknown, signer = operator, 
   };
 }
 
-export function adapterEnable(overrides: Record<string, unknown> = {}, signer = operator) {
+export function adapterEnable(
+  overrides: Record<string, unknown> = {}, signer = operator, options: { nonce?: bigint; claimedOperator?: Address } = {},
+) {
   return signed(ADAPTER_ENABLE_KIND, {
     schemaVersion: "1", kind: ADAPTER_ENABLE_KIND, chainId: CHAIN, vault: VAULT, adapter: ADAPTER, codehash: CODEHASH,
     sourceUrl: `https://repo.sourcify.dev/${CHAIN}/${ADAPTER}`, routeEncoding: "custom", routeVectors: [SUPPLY_ROUTE, WITHDRAW_ROUTE],
     pairs: [{ tokenIn: USDC, tokenOut: AUSDC }, { tokenIn: AUSDC, tokenOut: USDC }], purpose: "Lend idle USDC on Aave V3",
     ...overrides,
-  }, signer);
+  }, signer, zeroHash, options);
 }
 
 export const GRANT: GrantFields = {
@@ -84,7 +91,9 @@ export interface ClientOptions {
   enabled?: boolean;
   code?: Hex;
   slot?: Partial<Record<Hex, Hex>>;
-  token?: Partial<{ allowed: boolean; oracleCheckDisabled: boolean; maxSpreadBps: number }>;
+  token?: Partial<{ allowed: boolean; oracleCheckDisabled: boolean; maxSpreadBps: number; maxStaleness: number }>;
+  /** Seconds since the input feed last updated. Older than the token's maxStaleness reads as no fresh price. */
+  priceAge?: bigint;
 }
 
 export function client(options: ClientOptions = {}) {
@@ -115,7 +124,10 @@ export function client(options: ClientOptions = {}) {
         case "isRouteAllowed": return false;
         case "symbol": return address.toLowerCase() === USDC ? "USDC" : "aBasSepUSDC";
         case "decimals": return address.toLowerCase() === FEED ? 8 : 6;
-        case "latestRoundData": return [1n, 100_000_000n, now - 100n, now - 100n, 1n];
+        case "latestRoundData": {
+          const updatedAt = now - (options.priceAge ?? 100n);
+          return [1n, 100_000_000n, updatedAt, updatedAt, 1n];
+        }
         default: throw new Error(`unexpected read ${functionName}`);
       }
     },

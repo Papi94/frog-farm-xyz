@@ -181,6 +181,13 @@ export function describeBlockCode(code: BlockCode, options?: { targetChainName?:
         isTampered: false,
         needsWalletOrNetwork: false,
       };
+    case "agent-adapter-price":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "Frog Farm could not read a fresh price for the token this permission spends, so it cannot set Careful limits. Try again later.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
     case "route-not-reviewed":
       return {
         heading: "Frog Farm will not build this.",

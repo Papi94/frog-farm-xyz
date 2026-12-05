@@ -10,7 +10,7 @@ import type { IndexedAdapter } from "../enabledAdapters";
 import { agentAdapterGrantSetup, agentExpiryCap, AGENT_ADAPTER_MAX_TERM, type AgentAdapterContext } from "./agentAdapterGrant";
 import {
   ADAPTER, adapterEnable, CHAIN, client, CODEHASH, config, context, dispatcher, GRANT, now, operator, otherOperator, owner,
-  permitGrantFragment, sourcify, SUPPLY_ROUTE, VAULT, type ClientOptions,
+  permitGrantFragment, sourcify, SUPPLY_ROUTE, VAULT, WITHDRAW_ROUTE, type ClientOptions,
 } from "./agentAdapterGrant.fixtures";
 import { reviewProposalFragment } from "./proposal";
 
@@ -52,6 +52,29 @@ describe("grants naming an agent-built adapter: gates", () => {
     const tampered = await adapterEnable();
     tampered.signature = (tampered.signature.slice(0, -4) + "0000") as Hex;
     expect(code(await setup({}, { requests: [tampered], fetchImpl: sourcify }))).toBe("adapter-not-reviewed");
+  });
+
+  it("refuses a request that names the operator but was signed by another key", async () => {
+    const forged = await adapterEnable({}, otherOperator, { claimedOperator: operator.address });
+    expect(code(await setup({}, { requests: [forged], fetchImpl: sourcify }))).toBe("adapter-not-reviewed");
+  });
+
+  it("uses only the newest signed request for the adapter", async () => {
+    const older = await adapterEnable({}, operator, { nonce: 3n });
+    const newer = await adapterEnable({ routeVectors: [WITHDRAW_ROUTE] }, operator, { nonce: 5n });
+    // The supply route was withdrawn by the newer request, in either order in the feed.
+    expect(code(await setup({}, { requests: [older, newer], fetchImpl: sourcify }))).toBe("route-not-reviewed");
+    expect(code(await setup({}, { requests: [newer, older], fetchImpl: sourcify }))).toBe("route-not-reviewed");
+    const withdraw = { ...GRANT, tokenIn: GRANT.tokenOut, tokenOut: GRANT.tokenIn, routeHashes: [keccak256(WITHDRAW_ROUTE)] };
+    expect(code(await setup({}, { requests: [older, newer], fetchImpl: sourcify }, withdraw))).toBe("accepted");
+  });
+
+  it("refuses when no fresh input price can set Careful caps, never falling back to the request", async () => {
+    expect(code(await setup({ priceAge: 200_000n }))).toBe("agent-adapter-price");
+  });
+
+  it("refuses a token with no feed age limit", async () => {
+    expect(code(await setup({ token: { maxStaleness: 0 } }))).toBe("oracle-policy");
   });
 
   it("refuses a disabled adapter", async () => {
@@ -113,11 +136,34 @@ describe("permission request review with an agent-built adapter", () => {
     expect(params).toMatchObject({ maxAmountPerTrade: 25_000_000n, totalBudget: 100_000_000n, expiry: agentExpiryCap(now), maxExecutionsPerWindow: 2 });
   });
 
-  it("lets the owner choose limits up to the request, but never an end beyond 7 days", async () => {
+  it("lets the owner choose limits up to the request, keeps Careful defaults for the rest, and never ends beyond 7 days", async () => {
     const result = await review(await context(), {}, { maxAmountPerTrade: 40_000_000n, expiry: now + 20n * 86_400n });
     if (result.risk === "Blocked") throw new Error(result.code);
     expect(result.grant?.maxAmountPerTrade).toBe(40_000_000n);
     expect(result.grant?.expiry).toBe(agentExpiryCap(now));
+    // Fields the owner left out keep the Careful defaults, not the agent's 500 USDC and 4 per hour.
+    expect(result.grant?.totalBudget).toBe(100_000_000n);
+    expect(result.grant?.maxExecutionsPerWindow).toBe(2);
+    expect(result.grant?.windowSeconds).toBe(21_600);
+  });
+
+  it("rebuilds the same call on the pre-sign re-check with the saved limits", async () => {
+    const first = await review(await context());
+    if (first.risk === "Blocked") throw new Error(first.code);
+    const again = await review(await context(), {}, first.agentAdapter!.defaults);
+    if (again.risk === "Blocked") throw new Error(again.code);
+    expect(again.transaction.data).toBe(first.transaction.data);
+    expect(again.grant).toEqual(first.grant);
+  });
+
+  it("keeps a manifest adapter on the existing path even with agent evidence present", async () => {
+    const manifestAdapter = "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1";
+    const result = await reviewProposalFragment(await permitGrantFragment({ adapter: manifestAdapter }), {
+      client: client() as never, chainId: CHAIN, vault: VAULT, account: owner.address, now, agentAdapters: await context(),
+    });
+    // The existing manifest path refuses the Aave route for this adapter; the agent path is never entered.
+    expect(result).toMatchObject({ risk: "Blocked", code: "route-not-reviewed" });
+    expect("agentAdapter" in result && result.agentAdapter).toBeFalsy();
   });
 
   it("refuses a disabled adapter and a changed codehash in the full review", async () => {
@@ -170,5 +216,7 @@ describe("inbox card for a permission naming an agent-built adapter", () => {
     expect(html).toContain('placeholder="I understand"');
     expect(html).toContain("Frog Farm has not reviewed this adapter.");
     expect(html).toContain("Type I understand to let your agent trade through this adapter");
+    expect(html).toContain("You can raise them up to what your agent asked for, and the end never goes past 7 days.");
+    expect(html).not.toContain("you can only lower them");
   });
 });
