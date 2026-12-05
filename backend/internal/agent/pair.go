@@ -20,6 +20,7 @@ import (
 // propose_permission kinds. pair_and_grant is a pairing link whose embedded initial proposal is a permit.grant.
 const (
 	ProposePairAndGrant = "pair_and_grant"
+	ProposeGrant        = byo.KindPermitGrant
 	ProposeChange       = byo.KindPermitChange
 	ProposeRevoke       = byo.KindPermitRevoke
 )
@@ -102,6 +103,7 @@ type proposeArgs struct {
 	ExpiryDays             *int            `json:"expiryDays"`
 	MaxExecutionsPerWindow *int            `json:"maxExecutionsPerWindow"`
 	WindowSeconds          *int            `json:"windowSeconds"`
+	Route                  string          `json:"route"`
 	Reason                 json.RawMessage `json:"reason"`
 }
 
@@ -235,18 +237,18 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 		"/tokenIn": in.TokenIn != "", "/tokenOut": in.TokenOut != "", "/adapter": in.Adapter != "",
 		"/maxAmountPerTrade": in.MaxAmountPerTrade != "", "/totalBudget": in.TotalBudget != "",
 		"/expiryDays": in.ExpiryDays != nil, "/maxExecutionsPerWindow": in.MaxExecutionsPerWindow != nil,
-		"/windowSeconds": in.WindowSeconds != nil,
+		"/windowSeconds": in.WindowSeconds != nil, "/route": in.Route != "",
 	}
 	grantFields := []string{"/tokenIn", "/tokenOut", "/maxAmountPerTrade", "/totalBudget", "/expiryDays", "/maxExecutionsPerWindow", "/windowSeconds"}
 	var required, refused []string
 	switch in.Kind {
-	case ProposePairAndGrant:
+	case ProposePairAndGrant, ProposeGrant:
 		required, refused = grantFields, []string{"/replaceGrantIds", "/grantIds"}
 	case ProposeChange:
 		required, refused = append([]string{"/replaceGrantIds"}, grantFields...), []string{"/grantIds"}
 	case ProposeRevoke:
 		required = []string{"/grantIds"}
-		refused = append([]string{"/replaceGrantIds", "/adapter"}, grantFields...)
+		refused = append([]string{"/replaceGrantIds", "/adapter", "/route"}, grantFields...)
 	default:
 		return nil, &ToolError{Code: CodeInvalidArguments, Field: "/kind"}
 	}
@@ -271,7 +273,23 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 	var tokens []byo.TokenState
 	var adapters []byo.AdapterState
 	var pinnedAdapter Adapter
-	if needGrant {
+	custom := false
+	if needGrant && in.Adapter != "" && a.o.Chain.Testnet {
+		_, pinned := a.o.Chain.Adapter(common.HexToAddress(in.Adapter))
+		custom = !pinned
+	}
+	if custom {
+		// An owner-enabled agent-built adapter on a testnet (customgrant.go).
+		var terr *ToolError
+		if g, tokens, adapters, terr = a.customProposedGrant(ctx, in, at, head); terr != nil {
+			return nil, terr
+		}
+		pinnedAdapter = Adapter{Name: CustomAdapterName, Address: g.Adapter, Tier: 2}
+	} else if in.Route != "" {
+		// A route is taken only from an agent-built adapter's own proposal; pinned adapters use the manifest route.
+		return nil, &ToolError{Code: CodeInvalidArguments, Field: "/route"}
+	}
+	if needGrant && !custom {
 		var terr *ToolError
 		g, pinnedAdapter, terr = a.proposedGrant(in, head.Time)
 		if terr != nil {
@@ -322,6 +340,9 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 			MaxAmountPerTrade: g.MaxAmountPerTrade.String(), TotalBudget: g.TotalBudget.String(), Expiry: u64(g.Expiry),
 			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds, RouteHashes: []string{hexHash(g.RouteHashes[0])},
 		}
+	}
+	if in.Kind == ProposeGrant {
+		return a.signGrantProposal(ctx, in, out, g, tokens, adapters, head)
 	}
 	now := uint64(a.o.Now().Unix())
 

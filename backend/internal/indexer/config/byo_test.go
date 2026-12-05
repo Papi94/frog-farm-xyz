@@ -170,3 +170,42 @@ func TestHouseIngestStaysLoopback(t *testing.T) {
 		}
 	}
 }
+
+// TestBYOIngestPerChain: the byoIngest sections DEPLOY.md gives for each live testnet load on top of the committed
+// config, with the chain's own ID, on a loopback port that no other listener of either chain uses: 8785 for Hedera
+// testnet, 8786 for Base Sepolia.
+func TestBYOIngestPerChain(t *testing.T) {
+	used := map[string]string{}
+	for _, c := range []struct {
+		file, listen string
+		chainID      uint64
+	}{
+		{"indexer.hedera-testnet.json", "127.0.0.1:8785", 296},
+		{"indexer.base-sepolia.json", "127.0.0.1:8786", 84532},
+	} {
+		b, err := os.ReadFile("../../../config/" + c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["byoIngest"] = map[string]any{"listen": c.listen, "houseOperators": m["houseOperators"], "clientIpHeader": "CF-Connecting-IP"}
+		out, _ := json.Marshal(m)
+		f, err := Parse(out)
+		if err != nil {
+			t.Fatalf("%s with byoIngest: %v", c.file, err)
+		}
+		bc, on := f.BYOConfig()
+		if !on || bc.ChainID != c.chainID || len(bc.HouseOperators) != 1 {
+			t.Fatalf("%s: byoIngest %+v on %v", c.file, bc, on)
+		}
+		for _, l := range []string{f.Ingest.Listen, f.ReadAPI.Listen, f.BYOIngest.Listen} {
+			if prev, dup := used[l]; dup {
+				t.Errorf("%s: %s is also used by %s", c.file, l, prev)
+			}
+			used[l] = c.file
+		}
+	}
+}
