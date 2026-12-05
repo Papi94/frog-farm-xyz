@@ -100,7 +100,7 @@ export function Landing() {
             <article className="how-step">
               <span className="home-step-icon"><Icon name="lock" /></span>
               <h3>Revoke anytime</h3>
-              <p>Only your owner wallet can withdraw funds or stop an agent permanently on-chain.</p>
+              <p>Only you can withdraw or stop an agent.</p>
             </article>
           </div>
         </section>

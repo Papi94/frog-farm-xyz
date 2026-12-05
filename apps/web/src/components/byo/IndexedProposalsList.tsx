@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { onboardCopy } from "@/lib/onboarding";
 import type { Address } from "viem";
 import { Icon } from "@/components/icons";
 import { AddressText, explorerUrl, Notice, Status } from "@/components/ui";
@@ -52,6 +53,8 @@ export interface IndexedProposalsListProps {
   selectedProposalId?: string;
   dismissedIds?: readonly string[];
   walletSession?: WalletSessionState;
+  /** A wallet is connected, so the no-vault state asks for a vault rather than a connection. */
+  connected?: boolean;
   onOpenProposal: (item: ProposalsPageProposal) => void;
   onRefresh?: () => void;
   onLoadMore?: () => void;
@@ -72,6 +75,7 @@ export function IndexedProposalsList({
   selectedProposalId,
   dismissedIds = [],
   walletSession,
+  connected = false,
   onOpenProposal,
   onRefresh,
   onLoadMore,
@@ -107,12 +111,22 @@ export function IndexedProposalsList({
         <div className="byo-section-body">
           <h2>Your agent inbox</h2>
           <p className="small muted">
-            Connect your owner wallet or pick a vault to check pending and recent agent requests from the indexer. You can also paste any request link below without connecting first.
+            {connected && vaultOptions.length === 0
+              ? `${onboardCopy("vault-first-body")} You can also paste any request link below.`
+              : connected
+                ? "Pick a vault to check pending and recent agent requests from the indexer. You can also paste any request link below."
+                : "Connect your owner wallet or pick a vault to check pending and recent agent requests from the indexer. You can also paste any request link below without connecting first."}
           </p>
           <div className="actions">
-            <Link className="game-btn game-btn-gold game-btn-sm" href="/connect">
-              <Icon name="wallet" /> Connect wallet
-            </Link>
+            {connected && vaultOptions.length === 0 ? (
+              <Link className="game-btn game-btn-gold game-btn-sm" href="/deploy">
+                <Icon name="plus" /> {onboardCopy("create-vault")}
+              </Link>
+            ) : !connected ? (
+              <Link className="game-btn game-btn-gold game-btn-sm" href="/connect">
+                <Icon name="wallet" /> Connect wallet
+              </Link>
+            ) : null}
             <Link className="text-link small" href="/agents/pair">
               Pair an agent <Icon name="arrow" />
             </Link>

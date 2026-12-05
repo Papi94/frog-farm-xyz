@@ -18,7 +18,7 @@ Every page in these docs uses the same plain terms shown across the app.
 
 ## Can an agent withdraw my funds?
 
-No. Only your owner wallet can call **Withdraw funds**. Your own agent and every Farmhand can only run swaps within your signed permissions, and every swap output returns straight to your vault.
+No. Only you can withdraw, with **Withdraw funds** from your wallet. Your own agent and every Farmhand can only run swaps within your signed permissions, and every swap output returns straight to your vault.
 
 ## Can an agent lose money?
 

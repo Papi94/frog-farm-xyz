@@ -407,7 +407,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="game-hud-right">
           <ChainSignpost />
           <WalletSignInControl />
-          <WalletKeyring onOpenConnect={() => setConnectOpen(true)} onOpenWallet={() => setWalletOpen(true)} />
+          <WalletKeyring
+            onOpenConnect={() => setConnectOpen(true)}
+            onOpenWallet={() => setWalletOpen(true)}
+            secondary={pageLeadsWithConnect(route)}
+          />
           <button
             type="button"
             className="game-compass-btn"
@@ -821,18 +825,26 @@ export function WalletDialogTestFundsSection({
   );
 }
 
+/** Routes whose page already leads with a gold Connect wallet, so the header Connect stays secondary there. */
+export function pageLeadsWithConnect(route: string): boolean {
+  return route === "/" || route === "/connect";
+}
+
 function WalletKeyring({
   onOpenConnect,
   onOpenWallet,
+  secondary = false,
 }: {
   onOpenConnect: () => void;
   onOpenWallet: () => void;
+  /** True where the page itself shows the gold Connect wallet, keeping one gold button per screen. */
+  secondary?: boolean;
 }) {
   const { account } = useFarm();
 
   if (!account) {
     return (
-      <button type="button" className="game-btn game-btn-gold game-btn-hud" onClick={onOpenConnect}>
+      <button type="button" className={`game-btn ${secondary ? "game-btn-wood" : "game-btn-gold"} game-btn-hud`} onClick={onOpenConnect}>
         <Icon name="wallet" />
         <span>Connect</span>
       </button>

@@ -184,6 +184,44 @@ body {
   box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.75), 0 4px 0 var(--ff-timber);
 }
 
+/* A full-width choice in a small dialog, such as Add an agent: the whole tile is the link. */
+.ff-choice-tile {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, #fffdf6 0%, var(--ff-parchment) 100%);
+  border: 2px solid var(--ff-ink);
+  border-radius: 14px;
+  box-shadow: 0 3px 0 var(--ff-ink);
+  color: var(--ff-ink);
+  text-decoration: none;
+}
+
+.ff-choice-tile:hover,
+.ff-choice-tile:focus-visible {
+  background: var(--ff-linen);
+}
+
+.ff-choice-icon {
+  display: grid;
+  place-items: center;
+}
+
+.ff-choice-copy {
+  display: grid;
+  gap: 2px;
+}
+
+/* Selected state of a toggle group: pine like the Map | List segment, never gold, so gold stays the page's one action. */
+.game-btn-pine {
+  background: var(--ff-pine);
+  color: #fffdf5;
+  box-shadow: 0 4px 0 var(--ff-ink);
+}
+
 .game-btn-wood:hover:not(:disabled) {
   background: linear-gradient(180deg, #fffaf0 0%, #f3e6c5 100%);
   box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.85), 0 6px 0 var(--ff-timber);
@@ -1296,6 +1334,19 @@ body {
 
 .meadow-guardian-bar {
   display: flex;
+  /* A parchment surface so the trust strip and its link stay legible over the pond and the dark pine backdrop. */
+  background: rgba(251, 245, 230, 0.94);
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  padding: 10px 16px;
+  box-shadow: 0 4px 0 var(--ff-ink);
+}
+
+.meadow-guardian-bar .ff-trust-strip--compact {
+  width: 100%;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .meadow-guard-mini {
@@ -1452,6 +1503,11 @@ body {
 /* ============================================================================
    Storybook Parchment Modals & Fine-Print Disclosures
    ============================================================================ */
+
+.modal:focus {
+  /* The dialog itself takes focus on open; its controls keep their own focus-visible rings. */
+  outline: none;
+}
 
 .modal {
   background: var(--ff-parchment);
@@ -1933,9 +1989,22 @@ body {
     padding-top: 10px;
   }
 
+  /* The primary action spans the top row and the secondary actions share the row below, so dialog bodies keep room. */
   .modal-footer {
-    flex-direction: column-reverse;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 12px 16px;
+  }
+
+  .modal-footer > .game-btn-gold,
+  .modal-footer > :only-child,
+  .modal-footer > :last-child:nth-child(odd):not(:first-child) {
+    grid-column: 1 / -1;
+  }
+
+  .modal-footer > .game-btn-gold {
+    order: -1;
   }
 
   .modal-footer .game-btn {

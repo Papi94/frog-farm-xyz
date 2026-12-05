@@ -26,7 +26,7 @@ export interface AgentsHubViewProps {
 
 /**
  * Agents overview (/agents): one bring-your-own-agent card with the 3-step prompt flow,
- * selected vault strip, and compact ready-made Farmhand cards.
+ * selected vault strip, and compact Farmhand cards.
  */
 export function AgentsHubView({
   config,
@@ -49,11 +49,11 @@ export function AgentsHubView({
         description="Bring your own agent. It trades only inside the limits you sign. Or hire a Farmhand."
         actions={
           <div className="actions">
-            <Link href={templatesHref} className="game-btn game-btn-gold">
+            <Link href={templatesHref} className="game-btn game-btn-wood">
               <Icon name="book" /> Set up your agent
             </Link>
             <Link href={readyMadeHref} className="game-btn game-btn-wood">
-              <Icon name="sprout" /> Ready-made
+              <Icon name="sprout" /> Farmhands
             </Link>
           </div>
         }
@@ -106,11 +106,11 @@ export function AgentsHubView({
       <section className="ff-agents-section" aria-labelledby="agents-ready-made-title">
         <div className="ff-agents-section-head">
           <div>
-            <span className="barn-kicker">READY-MADE AGENTS</span>
-            <h2 id="agents-ready-made-title">Built-in Farmhands live on testnet</h2>
+            <span className="barn-kicker">FARMHANDS</span>
+            <h2 id="agents-ready-made-title">Ready-made agents we run for you</h2>
           </div>
           <Link href={readyMadeHref} className="game-btn game-btn-wood game-btn-sm">
-            All ready-made
+            All Farmhands
           </Link>
         </div>
 
@@ -123,11 +123,11 @@ export function AgentsHubView({
               <div className="ff-home-agent-id">
                 <Status label="Live · 50-day trend" kind="success" />
                 <h3>Weathervane</h3>
-                <p>Rides the 50-day trend above average and moves to cash when it breaks.</p>
+                <p>Follows the 50-day trend. Holds Bitcoin in uptrends, cash in downtrends.</p>
               </div>
             </div>
             <div className="ff-home-agent-actions">
-              <Link href={vaultHref("/farmhands", vault)} className="game-btn game-btn-wood game-btn-sm">
+              <Link href={vault ? `/farmhands?vault=${vault}&farmhand=weathervane` : "/farmhands?farmhand=weathervane"} className="game-btn game-btn-wood game-btn-sm">
                 Try Weathervane
               </Link>
               <Link href={vaultHref("/configure", vault)} className="text-link small">
@@ -144,7 +144,7 @@ export function AgentsHubView({
               <div className="ff-home-agent-id">
                 <Status label="Live · Dip buyer" kind="success" />
                 <h3>Trench Digger</h3>
-                <p>Buys dips in chunks on triggers you set, with take profit and news pauses.</p>
+                <p>Buys dips in small steps. Optional take profit.</p>
               </div>
             </div>
             <div className="ff-home-agent-actions">

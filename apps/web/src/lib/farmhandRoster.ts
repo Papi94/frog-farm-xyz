@@ -236,9 +236,9 @@ export function farmhandAvailabilityStatus(
   }
   if (registryAvailability === "available") {
     return {
-      stageLabel: `Live on ${chainName}`,
+      stageLabel: "Live on 2 testnets",
       shortLabel: `Ready on ${chainName}`,
-      ctaLabel: `Live on ${chainName}`,
+      ctaLabel: "Live on 2 testnets",
       badgeLabel: profile.badge,
       kind: "success",
       hireable: true,

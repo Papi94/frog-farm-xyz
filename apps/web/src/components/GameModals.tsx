@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { onboardCopy } from "@/lib/onboarding";
 import { useCreateVaultNeedsGas, ZeroGasNotice } from "./ZeroGasNotice";
 import { useState, useSyncExternalStore } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
@@ -223,7 +224,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Friendly explanation of on-chain vault rules & Chainlink price check. */
+/** Plain explanation of the vault rules: the limits first, the price check last as an extra layer. */
 export function FenceRulesModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
@@ -239,7 +240,7 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
         <SpotArt asset={art.priceGuardScale} className="game-modal-character" />
         <div>
           <p className="game-modal-lead">
-            Every rule lives inside your own vault contract on-chain. Your Farmhand can only trade inside the permissions you set.
+            Your limits do the work. Every rule lives inside your own vault contract on-chain.
           </p>
         </div>
       </div>
@@ -248,8 +249,22 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
         <li>
           <span className="game-rule-mark" aria-hidden="true"><Icon name="wallet" /></span>
           <div>
-            <strong>Only you hold the keys</strong>
-            <p>Only you can withdraw, enable adapters, sign limits or stop an agent. Agents never hold owner keys.</p>
+            <strong>Only you can withdraw</strong>
+            <p>Agents can trade. They can never withdraw or change your limits. Agents never hold your keys.</p>
+          </div>
+        </li>
+        <li>
+          <span className="game-rule-mark" aria-hidden="true"><Icon name="clock" /></span>
+          <div>
+            <strong>Limits enforced on-chain</strong>
+            <p>The limits you sign set the tokens, how much per trade, how much in total, how often, and until when. Your vault checks every trade against them.</p>
+          </div>
+        </li>
+        <li>
+          <span className="game-rule-mark" aria-hidden="true"><Icon name="gate" /></span>
+          <div>
+            <strong>Stop any agent anytime</strong>
+            <p>One transaction from your wallet. Its next trade fails. A trade that already settled stays settled.</p>
           </div>
         </li>
         <li>
@@ -257,20 +272,6 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
           <div>
             <strong>Price check · an extra layer</strong>
             <p>Your limits always apply. On top of them, where the check is on, your vault refuses a fill more than your allowed spread below the Chainlink price. The default is 2.00% for the pair.</p>
-          </div>
-        </li>
-        <li>
-          <span className="game-rule-mark" aria-hidden="true"><Icon name="clock" /></span>
-          <div>
-            <strong>Hard caps &amp; energy windows</strong>
-            <p>Every permit caps how much a Farmhand can spend per trade, its total budget, how many trades it can make per 6-hour window, defaulting to 4, and when it expires.</p>
-          </div>
-        </li>
-        <li>
-          <span className="game-rule-mark" aria-hidden="true"><Icon name="gate" /></span>
-          <div>
-            <strong>Cancel anytime</strong>
-            <p>Revoking a permit blocks every later trade immediately. It does not undo a trade that already settled on-chain.</p>
           </div>
         </li>
       </ul>
@@ -402,7 +403,7 @@ export function PlantFarmModal({
 
   return (
     <Modal
-      title={createdHere ? "Your vault is created" : phase === "in-flight" ? "Creating your vault" : "Create your first vault"}
+      title={createdHere ? "Your vault is created" : phase === "in-flight" ? "Creating your vault" : onboardCopy("create-vault")}
       onClose={onClose}
       closeDisabled={tx.busy}
       footer={
@@ -452,7 +453,7 @@ export function PlantFarmModal({
             ) : (
               <button
                 type="button"
-                className="game-btn game-btn-gold"
+                className={`game-btn ${zeroGas ? "game-btn-wood" : "game-btn-gold"}`}
                 onClick={plant}
                 disabled={tx.busy || zeroGas}
                 data-create-vault-blocked={zeroGas || undefined}
@@ -471,7 +472,7 @@ export function PlantFarmModal({
           config={config}
           status={tx.state.status === "pending" ? "pending" : "signing"}
           hash={hash}
-          artwork={art.seedSatchel}
+          artwork={art.vaultBarnChest}
         />
       ) : createdHere ? (
         <FlowDoneScene
@@ -515,10 +516,10 @@ export function PlantFarmModal({
       ) : (
         <>
           <div className="game-modal-intro">
-            <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
+            <SpotArt asset={art.vaultBarnChest} className="game-modal-satchel" />
             <div>
               <p className="game-modal-lead">
-                Your vault is your own FrogVault smart contract on {config.name}. Only you control it. It starts empty, with no Farmhands hired.
+                Your vault holds your money on-chain, on {config.name}. Only you can withdraw. It starts empty, with no agent added.
               </p>
             </div>
           </div>

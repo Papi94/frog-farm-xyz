@@ -46,7 +46,7 @@ import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/toke
 const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" | "info" }> = {
   active: { label: "Active", kind: "success" },
   "rate-limited": { label: "Trade limit reached", kind: "warning" },
-  unassigned: { label: "No Farmhand", kind: "neutral" },
+  unassigned: { label: "No agent", kind: "neutral" },
   paused: { label: "Adapter off", kind: "warning" },
   revoked: { label: "Stopped", kind: "danger" },
   expired: { label: "Permissions ended", kind: "warning" },
@@ -277,10 +277,10 @@ export function FarmMapScreen() {
                       title="Deploy a new FrogVault smart contract on-chain"
                       onClick={() => setPlantOpen(true)}
                     >
-                      <SpotArt asset={art.seedSatchel} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
+                      <SpotArt asset={art.vaultBarnChest} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
                       <span className="meadow-plot-plaque">
                         <strong>+ Create another vault</strong>
-                        <span>Deploy a new vault on {config.name}</span>
+                        <span>Create a new vault on {config.name}</span>
                       </span>
                     </button>
                   )}
@@ -450,7 +450,7 @@ export function HomeHeroStage({
     ? `Frog Farm is not live on ${config.name} yet. Use a live testnet below to bring your own agent or hire a Farmhand.`
     : HOME_LEAD;
 
-  const stepArt = [art.seedSatchel, art.customAgentFarmhand, art.contractScrollSeal] as const;
+  const stepArt = [art.vaultBarnChest, art.customAgentFarmhand, art.contractScrollSeal] as const;
   const beats = onboardingSteps().map((item, index) => ({
     ...item,
     asset: stepArt[index],
@@ -790,7 +790,7 @@ export function describeVaultOperators(
         art: art.fieldRest,
       };
     }
-    return { label: "No Farmhand hired yet", isHosted: false };
+    return { label: "No agent added yet", isHosted: false };
   }
   const hosted = config.farmhandOperator?.toLowerCase();
   const allHosted = Boolean(hosted && operators.every((op) => op.toLowerCase() === hosted));

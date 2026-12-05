@@ -3,7 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
-import { vaultPillAction } from "@/components/AppShell";
+import { pageLeadsWithConnect, vaultPillAction } from "@/components/AppShell";
+import { IndexedProposalsList } from "@/components/byo/IndexedProposalsList";
+import { FenceRulesModal } from "@/components/GameModals";
 import { CreateVaultFirst } from "@/components/NoVaultGuard";
 import { ZeroGasNotice, ZERO_GAS_RECHECK_MS } from "@/components/ZeroGasNotice";
 import { OnboardingActions } from "@/components/OnboardingActions";
@@ -130,7 +132,10 @@ describe("onboarding: guards and hand-offs", () => {
     const props = { config: hedera, account: OWNER, evaluation, onClose: noop, faucetSlot: createElement("div") };
     const withVault = renderToStaticMarkup(createElement(TestFundsModalView, props));
     expect(withVault).not.toContain("Next: create your vault");
-    const noVault = renderToStaticMarkup(createElement(TestFundsModalView, { ...props, onCreateVault: noop }));
+    // With 0 gas the hand-off is secondary; once gas arrives it becomes the gold next step.
+    const noGas = renderToStaticMarkup(createElement(TestFundsModalView, { ...props, nativeBalance: 0n, onCreateVault: noop }));
+    expect(noGas).toMatch(/game-btn game-btn-wood" data-test-funds-next="create-vault">Next: create your vault/);
+    const noVault = renderToStaticMarkup(createElement(TestFundsModalView, { ...props, nativeBalance: 10n ** 18n, onCreateVault: noop }));
     expect(noVault).toMatch(/game-btn game-btn-gold" data-test-funds-next="create-vault">Next: create your vault/);
     expect(noVault).toContain("Not now");
   });
@@ -220,5 +225,33 @@ describe("protections framing: limits first, the price check as an extra layer",
     expect(safety).toContain("Your limits are the protection that always applies. The price check is a second layer against bad fills.");
     expect(safety).not.toMatch(/^summary: The Chainlink price check/m);
     expect(read("../content/docs/faq.md")).toContain("It reduces bad fills. It does not remove risk.");
+  });
+});
+
+describe("design review and live QA fixes", () => {
+  it("keeps one gold Connect: the header Connect is secondary where the page already leads with Connect wallet", () => {
+    expect(pageLeadsWithConnect("/")).toBe(true);
+    expect(pageLeadsWithConnect("/connect")).toBe(true);
+    expect(pageLeadsWithConnect("/vault")).toBe(false);
+  });
+
+  it("explains the vault rules with the limits first and the price check last", () => {
+    const text = strip(renderToStaticMarkup(createElement(FenceRulesModal, { onClose: noop })));
+    expect(text).toMatch(/Only you can withdraw.*Limits enforced on-chain.*Stop any agent anytime.*Price check · an extra layer/);
+    expect(text).not.toMatch(/Chainlink fair price|energy windows|\bpermit\b|Only your wallet/);
+  });
+
+  it("asks a connected wallet with no vault to create one on Requests, not to connect", () => {
+    const props = { config: hedera, feed: { kind: "no-vault" } as const, onOpenProposal: noop };
+    const connected = strip(renderToStaticMarkup(createElement(IndexedProposalsList, { ...props, connected: true })));
+    expect(connected).toContain("Create your vault");
+    expect(connected).not.toContain("Connect wallet");
+    expect(strip(renderToStaticMarkup(createElement(IndexedProposalsList, props)))).toContain("Connect wallet");
+  });
+
+  it("renders the Add an agent choices as full-width tiles", () => {
+    const step = onboardingStep("funded-no-agent", { vault: VAULT, canPair: true });
+    const open = renderToStaticMarkup(createElement(OnboardingActions, { step, initialChoiceOpen: true }));
+    expect(open.match(/class="ff-choice-tile"/g)).toHaveLength(2);
   });
 });

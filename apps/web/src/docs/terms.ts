@@ -38,7 +38,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Withdraw funds",
     whereInApp: "Owner controls, Withdraw",
-    meaning: "Move tokens out of your vault back to your wallet. Only your owner wallet can call this.",
+    meaning: "Move tokens out of your vault back to your wallet. Only you can do this.",
   },
   {
     term: "The price check",

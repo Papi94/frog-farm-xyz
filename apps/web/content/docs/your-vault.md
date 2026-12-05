@@ -15,7 +15,7 @@ When you click **Create vault**, Frog Farm deploys a dedicated smart contract ow
 
 Your tokens sit in your own vault contract. They are never pooled with other users or sent to a hosted account.
 
-:::callout rule | Only your wallet can withdraw
+:::callout rule | Only you can withdraw
 No agent or backend service can withdraw. Every approved swap returns its output tokens directly to your vault.
 :::
 

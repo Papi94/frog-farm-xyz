@@ -329,6 +329,7 @@ export function InboxView({
               selectedProposalId={selectedProposalId}
               dismissedIds={dismissedIds}
               walletSession={walletSession}
+              connected={Boolean(account)}
               onOpenProposal={(item) => onOpenIndexedProposal?.(item)}
               onRefresh={onRefreshFeed}
               onLoadMore={onLoadMoreFeed}
@@ -843,7 +844,7 @@ export function InboxView({
                   whatThisDoes={whatThisDoes}
                   targetAddress={transaction.to}
                   targetLabel="your vault"
-                  fundsMovedSummary="None · only your wallet can withdraw"
+                  fundsMovedSummary="None · only you can withdraw"
                   estimatedFeeLabel={review.estimatedFeeLabel ?? estimatedFeeLabel}
                   chainName={config.name}
                   cancelled={txCancelled}
@@ -895,6 +896,7 @@ export function InboxView({
           selectedProposalId={selectedProposalId}
           dismissedIds={dismissedIds}
           walletSession={walletSession}
+          connected={Boolean(account)}
           onOpenProposal={(item) => onOpenIndexedProposal?.(item)}
           onRefresh={onRefreshFeed}
           onLoadMore={onLoadMoreFeed}

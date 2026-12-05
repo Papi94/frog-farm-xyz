@@ -31,12 +31,16 @@ export function OnboardingChoiceDialog({
       <div className="stack" data-onboarding-choice={action.id}>
         <p className="muted">{action.body}</p>
         {action.choices.map((choice) => (
-          <div key={choice.id} className="actions">
-            <Link href={choice.href} className="game-btn game-btn-wood" data-onboarding-choice-option={choice.id}>
-              <Icon name={ICONS[choice.id] ?? "arrow"} /> {choice.label}
-            </Link>
-            <span className="small muted">{choice.detail}</span>
-          </div>
+          <Link key={choice.id} href={choice.href} className="ff-choice-tile" data-onboarding-choice-option={choice.id}>
+            <span className="ff-choice-icon" aria-hidden="true">
+              <Icon name={ICONS[choice.id] ?? "arrow"} />
+            </span>
+            <span className="ff-choice-copy">
+              <strong>{choice.label}</strong>
+              <span className="small muted">{choice.detail}</span>
+            </span>
+            <Icon name="arrow" />
+          </Link>
         ))}
       </div>
     </Modal>
@@ -94,10 +98,20 @@ export function OnboardingActions({
   };
   return (
     <>
-      <div className={className}>
-        {button(step.primary, true)}
-        {step.secondary.map((action) => button(action, false))}
-      </div>
+      {hero && step.secondary.length > 0 ? (
+        // Hero: the one gold action on its own row, the two other ways paired below it, so nothing wraps alone.
+        <>
+          <div className={className}>{button(step.primary, true)}</div>
+          <div className={className} data-onboarding-secondary>
+            {step.secondary.map((action) => button(action, false))}
+          </div>
+        </>
+      ) : (
+        <div className={className}>
+          {button(step.primary, true)}
+          {step.secondary.map((action) => button(action, false))}
+        </div>
+      )}
       {choosing && <OnboardingChoiceDialog action={choosing} onClose={() => setChoosing(undefined)} />}
     </>
   );

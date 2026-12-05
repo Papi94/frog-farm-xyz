@@ -1293,7 +1293,7 @@ export function PairAgentView({
                       whatThisDoes={whatThisDoes}
                       targetAddress={transaction.to}
                       targetLabel="your vault"
-                      fundsMovedSummary="None · only your wallet can withdraw"
+                      fundsMovedSummary="None · only you can withdraw"
                       estimatedFeeLabel={effectiveFeeLabel}
                       chainName={config.name}
                       cancelled={txCancelled}

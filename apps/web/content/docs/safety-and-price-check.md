@@ -17,7 +17,7 @@ Most protections do not depend on an agent behaving well.
 - **On-chain in a guarded adapter,** when a swap goes through one: max slippage and the pool safety checks below.
 - **Off-chain in the agent:** with the check off and a plain adapter, the only price bound is the agent's own fresh quote less your slippage limit. Your vault then only requires a minimum output above zero, so a faulty or compromised agent could skip that bound.
 
-Only your owner wallet can change a protection, on the **Protections** tab of your vault.
+Only you can change a protection, on the **Protections** tab of your vault.
 
 ## The price check
 

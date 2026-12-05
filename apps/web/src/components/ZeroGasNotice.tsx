@@ -22,7 +22,10 @@ export function useCreateVaultNeedsGas(config: ChainConfig, account: Address | u
   return deployNeedsGas({ account, factoryDeployed: Boolean(config.factory), nativeBalance: gas.data });
 }
 
-/** "You need HBAR for the network fee before you can create a vault." with a link to test funds on testnets. */
+/**
+ * "You need HBAR for the network fee before you can create a vault." with Get test funds as the gold action, since
+ * the create button is disabled and secondary until gas arrives.
+ */
 export function ZeroGasNotice({ config, onNavigate }: { config: ChainConfig; onNavigate?: () => void }) {
   return (
     <Notice kind="warning">
@@ -31,7 +34,7 @@ export function ZeroGasNotice({ config, onNavigate }: { config: ChainConfig; onN
       </span>
       {isTestFundsAvailable(config) && (
         <div className="actions" style={{ marginTop: 8 }}>
-          <Link className="game-btn game-btn-wood game-btn-sm" href="/faucet/" onClick={onNavigate}>
+          <Link className="game-btn game-btn-gold game-btn-sm" href="/faucet/" onClick={onNavigate}>
             <Icon name="sprout" /> {renderPlanCatalogLine("plan-onboard-get-test-funds")}
           </Link>
         </div>

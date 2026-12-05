@@ -155,7 +155,7 @@ export function DeployScreen() {
               ) : (
                 <button
                   type="button"
-                  className="game-btn game-btn-gold"
+                  className={`game-btn ${zeroGas ? "game-btn-wood" : "game-btn-gold"}`}
                   onClick={create}
                   disabled={!canSign || !config.factory || zeroGas || Boolean(createdHere) || Boolean(unconfirmedHere)}
                 >

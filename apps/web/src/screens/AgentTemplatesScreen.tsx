@@ -63,7 +63,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
         }
         actions={
           <div className="actions">
-            <a href={HOSTED_SKILL_PATH} className="game-btn game-btn-gold" target="_blank" rel="noreferrer">
+            <a href={HOSTED_SKILL_PATH} className="game-btn game-btn-wood" target="_blank" rel="noreferrer">
               <Icon name="external" /> SKILL.md
             </a>
             <a href={HOSTED_SKILL_SOURCE_URL} className="game-btn game-btn-wood" target="_blank" rel="noreferrer">

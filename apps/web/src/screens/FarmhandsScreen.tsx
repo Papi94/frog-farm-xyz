@@ -403,7 +403,7 @@ export function FarmhandsBody({
         <PoliteStatus>{`${selected.name}: ${selected.tagline}`}</PoliteStatus>
 
         {selected.id === "custom" ? (
-          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
+          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} primary={false} />
         ) : (
           <article className="fh-showcase-card" aria-labelledby="fh-showcase-title">
             <div className="fh-showcase-stage">
@@ -490,11 +490,12 @@ export function FarmhandsBody({
       {/* 2. BRING YOUR OWN AGENT ENTRY CARD (FROM U5 ByoPanel) */}
       {selected.id !== "custom" && (
         <section className="fh-directory-section" aria-label="Bring your own agent">
-          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
+          <ByoPanel vault={vault} chainId={config.id} chainName={config.name} primary={false} />
         </section>
       )}
 
-      {/* 3. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
+      {/* 3. SEPARATE LIVE "YOUR VAULT" STATUS STRIP, hidden while the wallet has no vault: the hire button already says to create one. */}
+      {!noVault && (
       <section className="fh-vault-panel" aria-labelledby="fh-vault-status-heading">
         <div className="fh-vault-panel-head">
           <div>
@@ -573,6 +574,7 @@ export function FarmhandsBody({
           liveVaultNode
         )}
       </section>
+      )}
 
       <TrustStrip vault={vault} />
     </div>

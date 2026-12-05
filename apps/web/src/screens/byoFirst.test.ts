@@ -84,7 +84,9 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     // Disconnected: Connect wallet leads, and the two agent buttons follow as secondary. One gold button.
     expect(html).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*>.*?Connect wallet<\/button>/);
     expect(html.match(/game-btn-gold/g)).toHaveLength(1);
-    const actions = stripTags(html.match(/class="meadow-primary-actions">([\s\S]*?)<\/div>/)![1]);
+    // The gold action sits on its own row; the two other ways are paired on the row below.
+    const actions = stripTags([...html.matchAll(/class="meadow-primary-actions"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => m[1]).join(" "));
+    expect(html).toContain("data-onboarding-secondary");
     expect(actions).toContain("Bring your own agent");
     expect(actions).toContain("Hire a Farmhand");
     expect(actions.match(/Bring your own agent|Hire a Farmhand/g)).toHaveLength(2);
@@ -380,7 +382,8 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     expect((hubHederaHtml.match(/class="fh-showcase-card byo-panel/g) ?? []).length).toBe(1);
     expect(hubHederaHtml).not.toContain("ff-agents-quick-tile");
     expect(hubHederaHtml).not.toContain("ff-metric-grid--2");
-    expect(hubHedera).toContain("Live on Hedera testnet");
+    // The badge and the sentence beside it now agree: both testnets.
+    expect(hubHedera).toContain("Live on 2 testnets");
     expect(hubHedera).toContain("Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign.");
     expect(hubHedera).not.toContain("Live trading opens with the signed release.");
     expect(hubHedera).not.toContain("Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets.");
@@ -398,7 +401,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
         }),
       ),
     );
-    expect(hubSepolia).toContain("Live on Base Sepolia");
+    expect(hubSepolia).toContain("Live on 2 testnets");
     expect(hubSepolia).not.toContain("Practice on Base Sepolia");
     expect(hubSepolia).toContain(
       `Read ${HOSTED_SKILL_URL} and set up a Frog Farm agent for my vault ${VAULT} on Base Sepolia.`,
@@ -407,7 +410,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     const byoPanelSepolia = stripTags(
       renderToStaticMarkup(createElement(ByoPanel, { vault: VAULT, chainId: baseSepolia.id })),
     );
-    expect(byoPanelSepolia).toContain("Live on Base Sepolia");
+    expect(byoPanelSepolia).toContain("Live on 2 testnets");
     expect(byoPanelSepolia).not.toContain("Practice on Base Sepolia");
 
     // Unsigned vs signed manifest helpers flip cleanly between practice preview and live trading

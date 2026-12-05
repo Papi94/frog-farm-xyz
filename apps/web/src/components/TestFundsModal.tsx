@@ -85,7 +85,13 @@ export function TestFundsModalView({
             {closeLabel}
           </button>
           {onCreateVault && (
-            <button type="button" className="game-btn game-btn-gold" data-test-funds-next="create-vault" onClick={onCreateVault}>
+            <button
+              type="button"
+              // Gold only once the wallet has gas: with none, creating a vault cannot go through yet.
+              className={`game-btn ${nativeBalance !== undefined && nativeBalance > 0n ? "game-btn-gold" : "game-btn-wood"}`}
+              data-test-funds-next="create-vault"
+              onClick={onCreateVault}
+            >
               {renderPlanCatalogLine("plan-onboard-next-create-vault")}
             </button>
           )}
