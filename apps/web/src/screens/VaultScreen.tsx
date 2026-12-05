@@ -1,5 +1,6 @@
 "use client";
 
+import { BreakItPanel } from "@/components/vault/BreakItPanel";
 import { reviewTokenProtection, TOKEN_PROTECTION_REVIEW_TEXT } from "@/lib/vaultSafety";
 import { encodeSetTokens } from "@/lib/vaultCalls";
 
@@ -1842,6 +1843,7 @@ function Permissions({
           <div className="ws-grant-cards">{retiredList.map(renderCard)}</div>
         </section>
       )}
+      <BreakItPanel config={scope.config} state={state} initialGrantId={permit} />
       {revoke.dialog}
     </>
   );

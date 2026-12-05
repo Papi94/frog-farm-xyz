@@ -714,6 +714,8 @@ export function DepositForm({
           rows={depositReviewRows(review, vault)}
           config={config}
           account={review.preview.account}
+          vault={vault}
+          tokens={review.preview.asset.kind === "erc20" ? [{ ...review.preview.asset }] : undefined}
           to={review.preview.to}
           data={review.preview.data}
           value={review.preview.value}
@@ -842,6 +844,7 @@ export function DepositForm({
             ]}
             config={config}
             account={account}
+            vault={vault}
             to={vault}
             data={allowDialog.data}
             canSign={ownerActions}

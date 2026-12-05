@@ -279,6 +279,8 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
           )}
           config={config}
           account={account}
+          vault={vault}
+          tokens={state.tokens}
           to={vault}
           data={review.preview.data}
           canSign={canSign}

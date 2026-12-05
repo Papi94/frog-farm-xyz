@@ -53,6 +53,7 @@ import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
 import { describeHireTransaction } from "@/lib/hireCallSummary";
+import { DecodedCalls } from "./DecodedCalls";
 import { parsePercentToBps } from "@/lib/protections";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
@@ -3284,6 +3285,16 @@ export function HireWorkspace({
                         );
                       })()}
                     </p>
+                  )}
+                  {(review?.transaction ?? activePlan?.transaction) && (
+                    <DecodedCalls
+                      config={config}
+                      vault={state.address}
+                      tokens={state.tokens}
+                      to={(review?.transaction ?? activePlan?.transaction)!.vault}
+                      data={(review?.transaction ?? activePlan?.transaction)!.data}
+                      showRaw={false}
+                    />
                   )}
                   {(review?.transaction ?? activePlan?.transaction) && (
                     <details className="flow-envelope">
