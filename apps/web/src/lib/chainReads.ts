@@ -543,7 +543,7 @@ export function usdEstimate(raw: bigint, tokenDecimals: number, answer: bigint, 
   return Number(scaled) / 1_000_000;
 }
 
-async function readUsd(
+export async function readUsd(
   client: PublicClient,
   feed: Address,
   maxAgeSeconds: number,

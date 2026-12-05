@@ -17,7 +17,8 @@ export type BlockCode = VerificationCode
   | "grant-operator-mismatch" | "replace-required" | "state-unavailable"
   | "adapter-not-reviewed" | "adapter-disabled" | "token-not-reviewed" | "oracle-policy"
   | "route-not-reviewed" | "grant-expired" | "invalid-tightening" | "simulation-failed" | "unbounded-price"
-  | "oracle-check-required" | "grants-will-be-invalidated" | "grant-invalidation-review-unavailable";
+  | "oracle-check-required" | "grants-will-be-invalidated" | "grant-invalidation-review-unavailable"
+  | "agent-adapter-disabled" | "agent-adapter-checks" | "agent-adapter-changed" | "agent-adapter-price";
 
 export type Blocked = { risk: "Blocked"; code: BlockCode; activeGrantIds?: bigint[]; protectionReview?: TokenProtectionReview; transaction?: never };
 export function blocked(code: BlockCode): Blocked {

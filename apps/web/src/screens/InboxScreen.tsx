@@ -11,6 +11,8 @@ import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   AdapterRequestCard,
+  AgentAdapterGrantPanel,
+  adapterTierDisplay,
   BYO_WORST_CASE_LINE,
   ByoBadge,
   INBOX_FRAGMENT_SESSION_KEY,
@@ -70,7 +72,10 @@ import {
   type ProposalPayload,
 } from "@/lib/byo/bundle";
 import { isAdapterProposalBytes, reviewAdapterProposal, type AdapterReviewResult } from "@/lib/byo/adapterProposal";
+import type { AgentAdapterContext, AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
+import { parseIndexedAdapters } from "@/lib/enabledAdapters";
+import { useIndexerView } from "@/lib/indexer/client";
 import type { BlockCode, Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyProposalRequest, type VerifiedProposal } from "@/lib/byo/verify";
 import { errorMessage } from "@/lib/errors";
@@ -117,6 +122,8 @@ export type InboxReviewState =
       /** Bumped whenever a pre-sign re-review detects drift so confirmations reset. */
       recheckRevision?: number;
       recheckNotice?: string;
+      /** Set when the permission names an adapter the agent built and every gate passed. */
+      agentAdapter?: AgentAdapterGrantReview;
     };
 
 export interface InboxViewProps {
@@ -549,7 +556,9 @@ export function InboxView({
               : stateChanged && !confirmedStateDrift
                 ? "Tick the updated vault state box above first."
                 : isDangerous && !dangerConfirmed
-                  ? "Type I understand above to approve higher limits."
+                  ? review.agentAdapter
+                    ? "Type I understand above to use this adapter."
+                    : "Type I understand above to approve higher limits."
                   : undefined;
           const primaryCtaLabel =
             payload.kind === "permit.revoke"
@@ -589,6 +598,9 @@ export function InboxView({
               : []),
             ...(payload.kind !== "permit.revoke"
               ? ([["Price bound", priceBoundInfo.finePrint]] as [string, string][])
+              : []),
+            ...(review.agentAdapter
+              ? review.agentAdapter.routes.map((route, index) => [`Route ${index + 1} bytes`, route.bytes] as [string, string])
               : []),
             ["Proposal digest", verified.digest],
             ["Calldata size", `${(transaction.data.length - 2) / 2} bytes`],
@@ -678,6 +690,12 @@ export function InboxView({
                 <div className="actions">
                   <span className="badge">{formatProposalKindLabel(payload.kind)}</span>
                   {stateChanged && <Status label="Vault changed" kind="warning" />}
+                  {review.agentAdapter && (
+                    <Status
+                      label={adapterTierDisplay(review.agentAdapter.report.tier).label}
+                      kind={adapterTierDisplay(review.agentAdapter.report.tier).kind}
+                    />
+                  )}
                   <Status label={risk} kind={riskStatusKind(risk)} />
                 </div>
               </header>
@@ -733,6 +751,15 @@ export function InboxView({
                       </span>
                     </label>
                   </div>
+                )}
+
+                {review.agentAdapter && effectiveGrant && assets && (
+                  <AgentAdapterGrantPanel
+                    config={config}
+                    review={review.agentAdapter}
+                    grant={effectiveGrant}
+                    inputDecimals={assets.input.decimals}
+                  />
                 )}
 
                 {!isRevoke && priceBoundInfo.warningText && (
@@ -842,16 +869,26 @@ export function InboxView({
                 {isDangerous && !priceBoundBlocked && (
                   <>
                     <Notice kind="danger">
-                      <strong>{isUnboundedPrice ? "No on-chain price bound on this request." : "Higher risk change."}</strong>{" "}
+                      <strong>
+                        {isUnboundedPrice
+                          ? "No on-chain price bound on this request."
+                          : review.agentAdapter
+                            ? "Adapter not reviewed by Frog Farm."
+                            : "Higher risk change."}
+                      </strong>{" "}
                       {isUnboundedPrice
                         ? "Tightening limits above does not add a price floor. Turn the Chainlink price check on or use a guarded adapter, or confirm explicitly before signing on testnet."
-                        : "Tighten limits downward above, or confirm explicitly before signing."}
+                        : review.agentAdapter
+                          ? "Your agent built this adapter. Keep the limits low, and confirm explicitly before signing."
+                          : "Tighten limits downward above, or confirm explicitly before signing."}
                     </Notice>
                     <label className="field byo-danger-confirm">
                       <span>
                         {isUnboundedPrice
                           ? "Type I understand to sign without an on-chain price bound on testnet"
-                          : "Type I understand to sign these higher limits"}
+                          : review.agentAdapter
+                            ? "Type I understand to let your agent trade through this adapter"
+                            : "Type I understand to sign these higher limits"}
                       </span>
                       <input
                         type="text"
@@ -937,6 +974,8 @@ export function InboxView({
  * - Opening any item (or loading a fragment link `/inbox/#<bundle>`) runs the exact U5 fragment-link flow:
  *   browser EIP-712 verification, live on-chain vault state checks, simulation, and local browser dismissals.
  */
+const ADAPTERS_PARAMS = new URLSearchParams();
+
 /** Turns an adapter review into the inbox state, with a fee estimate when the owner can sign. */
 async function adapterReviewState(
   result: AdapterReviewResult,
@@ -1057,6 +1096,24 @@ export function InboxScreen() {
     (list[0]?.vault.toLowerCase() as Address | undefined);
 
   const proposalsQuery = useVaultProposals(config, activeInboxVault, walletSession.state);
+  const indexedAdapters = useIndexerView(config, activeInboxVault, "adapters", ADAPTERS_PARAMS, parseIndexedAdapters, () => 30_000);
+
+  // Evidence for permissions that name an adapter the agent built: its signed adapter.enable requests from the feed and
+  // the indexer's codehash watch. The review re-verifies every request and re-checks the adapter itself.
+  const agentAdapterRequests = useMemo(
+    () => proposalsQuery.items.filter((item) => item.kind === "adapter.enable"),
+    [proposalsQuery.items],
+  );
+  const agentAdapterKey = [
+    ...agentAdapterRequests.map((item) => item.id),
+    ...(indexedAdapters.data ?? []).map((item) => `${item.adapter}:${item.codehash ?? ""}:${item.status ?? ""}`),
+  ].join(",");
+  const agentAdapters = useMemo<AgentAdapterContext>(
+    () => ({ requests: agentAdapterRequests.map((item) => item.request), indexed: indexedAdapters.data }),
+    // The key captures every field the review reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [agentAdapterKey],
+  );
 
   const inboxFeed: InboxFeedState = useMemo(() => {
     if (!activeInboxVault) return { kind: "no-vault" };
@@ -1117,6 +1174,7 @@ export function InboxScreen() {
         canSign,
         explicitUrlVault ?? "",
         reloadNonce,
+        agentAdapterKey,
         tighten
           ? {
               cap: tighten.maxAmountPerTrade?.toString(),
@@ -1262,6 +1320,7 @@ export function InboxScreen() {
         account,
         now: nowSeconds,
         signal: controller.signal,
+        agentAdapters,
       };
 
       const result = await reviewProposalFragment(extractedFragment, context, tighten);
@@ -1299,9 +1358,10 @@ export function InboxScreen() {
           transaction: result.transaction,
           effectiveGrant: result.grant,
           assets: result.assets ?? manifestAssets,
-          tightened: tighten,
+          tightened: tighten ?? result.agentAdapter?.defaults,
           estimatedFeeLabel: fee?.label,
           nowSeconds,
+          agentAdapter: result.agentAdapter,
         },
       });
     };
@@ -1312,7 +1372,7 @@ export function InboxScreen() {
       active = false;
       controller.abort();
     };
-  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault]);
+  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault, agentAdapters]);
 
   const handleFragmentSubmit = useCallback(
     (raw: string, indexedMeta?: { id: string; status: ProposalStatus }) => {
@@ -1458,7 +1518,7 @@ export function InboxScreen() {
     // Re-run full lib/byo review right before handing the reviewed transaction to MetaMask.
     const fresh = await reviewProposalFragment(
       fragment,
-      { client, chainId: config.id, vault: review.verified.proposal.vault, account },
+      { client, chainId: config.id, vault: review.verified.proposal.vault, account, agentAdapters },
       review.tightened,
     );
     const drift = checkPreSignProposalDrift(
@@ -1502,6 +1562,7 @@ export function InboxScreen() {
           transaction: drift.fresh.transaction,
           effectiveGrant: drift.fresh.grant,
           assets: drift.fresh.assets ?? review.assets,
+          agentAdapter: drift.fresh.agentAdapter,
           estimatedFeeLabel: refreshedFee?.label ?? review.estimatedFeeLabel,
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
@@ -1534,7 +1595,7 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter, agentAdapters]);
 
   const queryVaultRaw = params.get("vault");
   const navVault =
