@@ -1,6 +1,6 @@
 import type { Address } from "viem";
 import { ADAPTER_ENABLE_KIND } from "./adapterProposal";
-import type { ProposalRequestWire } from "./bundle";
+import { decodeProposalRequest, type ProposalRequestWire } from "./bundle";
 
 /**
  * Signed adapter.enable requests the owner already opened in this browser, kept per chain and vault.
@@ -53,5 +53,16 @@ export function storeAdapterRequest(
     storage.setItem(adapterEvidenceKey(chainId, vault), JSON.stringify([request, ...kept].slice(0, MAX_STORED)));
   } catch {
     // Storage full or blocked: the feed stays the only evidence source.
+  }
+}
+
+/** Stores the exact request bytes of an adapter.enable link the browser verified. Decoding stays in lib/byo. */
+export function storeVerifiedAdapterLink(
+  storage: Pick<Storage, "getItem" | "setItem"> | undefined, chainId: number, vault: Address, bytes: Uint8Array,
+): void {
+  try {
+    storeAdapterRequest(storage, chainId, vault, decodeProposalRequest(bytes) as unknown as ProposalRequestWire);
+  } catch {
+    // Not a well-formed request: nothing to keep.
   }
 }

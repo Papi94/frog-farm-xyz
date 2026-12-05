@@ -70,9 +70,8 @@ import {
   encodeProposalRequestFragment,
   type GrantFields,
   type ProposalPayload,
-  type ProposalRequestWire,
 } from "@/lib/byo/bundle";
-import { readStoredAdapterRequests, storeAdapterRequest } from "@/lib/byo/adapterEvidenceStore";
+import { readStoredAdapterRequests, storeVerifiedAdapterLink } from "@/lib/byo/adapterEvidenceStore";
 import { isAdapterProposalBytes, reviewAdapterProposal, type AdapterReviewResult } from "@/lib/byo/adapterProposal";
 import type { AgentAdapterContext, AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
@@ -980,6 +979,19 @@ export function InboxView({
  */
 const ADAPTERS_PARAMS = new URLSearchParams();
 
+/**
+ * The Careful defaults that actually differ from the agent's request, so only those tiles read "Tightened". The
+ * pre-sign re-check merges this onto the same defaults, so the built call does not change.
+ */
+function changedDefaults(defaults: AgentAdapterGrantReview["defaults"], requested: GrantFields): GrantTightening | undefined {
+  const changed = Object.fromEntries(
+    (Object.keys(defaults) as (keyof typeof defaults)[])
+      .filter((key) => defaults[key] !== requested[key])
+      .map((key) => [key, defaults[key]]),
+  ) as GrantTightening;
+  return Object.keys(changed).length ? changed : undefined;
+}
+
 /** Turns an adapter review into the inbox state, with a fee estimate when the owner can sign. */
 async function adapterReviewState(
   result: AdapterReviewResult,
@@ -1270,8 +1282,7 @@ export function InboxScreen() {
           // Keep the request the browser just verified, so a later permission request for this adapter has its signed
           // routes and codehash even where no indexer feed carries it. It is re-verified again before it counts.
           if (result.status === "review" && typeof window !== "undefined") {
-            storeAdapterRequest(window.localStorage, config.id, result.verified.proposal.vault,
-              JSON.parse(new TextDecoder().decode(bytes)) as ProposalRequestWire);
+            storeVerifiedAdapterLink(window.localStorage, config.id, result.verified.proposal.vault, bytes);
           }
           setReviewRecord({ key: reviewKey, state: await adapterReviewState(result, client, account, canSign, config) });
           return;
@@ -1379,7 +1390,9 @@ export function InboxScreen() {
           transaction: result.transaction,
           effectiveGrant: result.grant,
           assets: result.assets ?? manifestAssets,
-          tightened: tighten ?? result.agentAdapter?.defaults,
+          tightened: tighten ?? (result.agentAdapter && result.verified.payload.kind !== "permit.revoke"
+            ? changedDefaults(result.agentAdapter.defaults, result.verified.payload.grant)
+            : undefined),
           estimatedFeeLabel: fee?.label,
           nowSeconds,
           agentAdapter: result.agentAdapter,

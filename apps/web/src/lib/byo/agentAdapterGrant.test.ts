@@ -154,6 +154,10 @@ describe("permission request review with an agent-built adapter", () => {
     if (again.risk === "Blocked") throw new Error(again.code);
     expect(again.transaction.data).toBe(first.transaction.data);
     expect(again.grant).toEqual(first.grant);
+    // The inbox passes only the defaults that differ from the request; the rebuilt call is the same.
+    const changedOnly = await review(await context(), {}, { maxExecutionsPerWindow: 2, windowSeconds: 21_600 });
+    if (changedOnly.risk === "Blocked") throw new Error(changedOnly.code);
+    expect(changedOnly.transaction.data).toBe(first.transaction.data);
   });
 
   it("keeps a manifest adapter on the existing path even with agent evidence present", async () => {

@@ -801,7 +801,7 @@ export function DepositForm({
             artwork={art.priceGuardScale}
             reviewSummary={
               <AllowTokenReviewSummary
-                symbol={allowDialog.token.symbol}
+                symbol={allowSymbols}
                 vaultName={vaultName}
                 config={config}
                 priceCheckOff={priceCheckOff}
