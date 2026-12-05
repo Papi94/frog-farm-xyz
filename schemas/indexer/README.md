@@ -83,3 +83,5 @@ Fixtures are in [../examples/indexer](../examples/indexer). Run the checks with:
 ```sh
 cd backend && go test ./internal/schemas/
 ```
+
+Hardened vaults emit `TokenProtectionWeakened` with a token and the first grant ID still valid for that token. The indexer marks older affected permissions final. Summary grants carry `revoked: true` and `invalidated: true`, the current heartbeat can carry `invalidatedGrants`, and activity uses `permission-invalidated`. The activity row lists up to 32 IDs and carries the full count. The older vault ABI continues to use the explicit revocation event.

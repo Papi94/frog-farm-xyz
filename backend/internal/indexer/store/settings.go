@@ -111,7 +111,7 @@ func (st *state) permit(v *vaultState, now uint64) *settings.Permit {
 		}
 		p.Grants = append(p.Grants, settings.PermitGrant{
 			GrantID: gid, Adapter: g.Adapter, In: g.TokenIn, Out: g.TokenOut, MaxAmountPerTrade: maxPer, TotalBudget: budget,
-			Expiry: g.Expiry, Revoked: g.Revoked, MaxExecutionsPerWindow: g.MaxExecutionsPerWindow,
+			Expiry: g.Expiry, Revoked: g.Revoked, Invalidated: g.Invalidated, MaxExecutionsPerWindow: g.MaxExecutionsPerWindow,
 			WindowSeconds: g.WindowSeconds,
 		})
 	}

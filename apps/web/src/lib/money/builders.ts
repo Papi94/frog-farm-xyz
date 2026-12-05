@@ -1,3 +1,4 @@
+import { readGrantAuthority } from "@/lib/vaultSafety";
 import { encodeFunctionData, isAddress, maxUint256, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
@@ -203,7 +204,7 @@ async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapsh
   const [owner, firstGrantId, grants] = await Promise.all([
     client.readContract({ ...contract, functionName: "owner" }),
     client.readContract({ ...contract, functionName: "nextGrantId" }),
-    Promise.all(originals.map(({ id }) => client.readContract({ ...contract, functionName: "getGrant", args: [id] }))),
+    Promise.all(originals.map(({ id }) => readGrantAuthority(client, vault, id, blockNumber))),
   ]);
   if (!sameToken(owner, request.account)) throw new Error("The vault owner changed. Reopen the review.");
   for (let i = 0; i < grants.length; i++) {

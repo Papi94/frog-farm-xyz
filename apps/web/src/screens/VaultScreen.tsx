@@ -1,5 +1,8 @@
 "use client";
 
+import { reviewTokenProtection, TOKEN_PROTECTION_REVIEW_TEXT } from "@/lib/vaultSafety";
+import { encodeSetTokens } from "@/lib/vaultCalls";
+
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -1338,15 +1341,19 @@ function StockBarnCard({
   const hasGuardedAdapter = guardQuery.data?.status === "active";
   const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
   const allowToken = useCallback(
-    (setting: TokenSettingInput) =>
-      writeContract(wagmiConfig, {
+    async (setting: TokenSettingInput) => {
+      if (!client) throw new Error(TOKEN_PROTECTION_REVIEW_TEXT["grant-invalidation-review-unavailable"]);
+      const review = await reviewTokenProtection(client, state.address, encodeSetTokens([setting]));
+      if (review.code !== "no-impact") throw new Error(TOKEN_PROTECTION_REVIEW_TEXT[review.code]);
+      return writeContract(wagmiConfig, {
         chainId: config.id,
         address: state.address,
         abi: frogVaultAbi,
         functionName: "setTokens",
         args: [[setting]],
-      }),
-    [wagmiConfig, config.id, state.address],
+      });
+    },
+    [wagmiConfig, config.id, state.address, client],
   );
   const [customAddress, setCustomAddress] = useState("");
   const depositableAddresses = useMemo(() => {
@@ -1413,6 +1420,7 @@ function StockBarnCard({
         prepare={prepare}
         simulate={simulate}
         send={send}
+        requireOracle={state.requireOracle}
         onAllowToken={allowToken}
         onConfirmed={refresh}
         onRefresh={refresh}

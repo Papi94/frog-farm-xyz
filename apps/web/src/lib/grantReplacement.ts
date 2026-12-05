@@ -1,3 +1,4 @@
+import { readGrantAuthority } from "./vaultSafety";
 import { isAddressEqual, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
@@ -61,7 +62,7 @@ export async function fetchReplacementSnapshot(
   const { timestamp, number } = await client.getBlock({ blockTag: "latest" });
   const contract = { address: vault, abi: frogVaultAbi, blockNumber: number } as const;
   const [grant, [remaining, windowResetsAt], input, output, adapterEnabled, owner, nextGrantId] = await Promise.all([
-    client.readContract({ ...contract, functionName: "getGrant", args: [original.id] }),
+    readGrantAuthority(client, vault, original.id, number ?? undefined),
     client.readContract({ ...contract, functionName: "executionsRemaining", args: [original.id] }),
     client.readContract({ ...contract, functionName: "getToken", args: [original.tokenIn] }),
     client.readContract({ ...contract, functionName: "getToken", args: [original.tokenOut] }),

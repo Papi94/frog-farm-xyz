@@ -1,3 +1,4 @@
+import { protectionReviewAllowsSigning, reviewTokenProtection, TOKEN_PROTECTION_REVIEW_TEXT, type TokenProtectionReview } from "@/lib/vaultSafety";
 import type { Address, Hex } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import { findHireAsset, getHireRegistry, sameToken } from "@/config/hireRegistry";
@@ -21,7 +22,8 @@ export type HireScope = { config: ChainConfig; vault: Address; account?: Address
 export type HirePreparationCheck = HireCheck | {
   code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable"
     | "token-not-allowed" | "oracle-check-disabled" | "spread-above-default" | "staleness-above-default" | "feed-stale"
-    | "feed-answer-invalid" | "adapter-disabled" | "replace-unavailable" | "unbounded-price" | "oracle-check-required";
+    | "feed-answer-invalid" | "adapter-disabled" | "replace-unavailable" | "unbounded-price" | "oracle-check-required"
+    | "grants-will-be-invalidated" | "grant-invalidation-review-unavailable";
   severity: HireCheck["severity"];
   path?: string;
   text: string;
@@ -46,9 +48,11 @@ export type HireReview = {
   simulation: "not-run" | "passed" | "failed";
   checks: HirePreparationCheck[];
   canSign: boolean;
+  protectionReview?: TokenProtectionReview;
+  protectionAcknowledgment?: string;
 };
 
-type Request = ({ mode: "hire"; operator?: Address; replaceGrantIds?: readonly bigint[] } &
+type Request = ({ mode: "hire"; operator?: Address; replaceGrantIds?: readonly bigint[]; protectionAcknowledgment?: string } &
     ({ settings: unknown; options: BasketPermitOptions } | { draft: HireSettingsDraft; advanced?: HostedHireAdvanced }))
   | { mode: "settings-only"; settings: unknown; operator?: Address };
 
@@ -68,6 +72,14 @@ export function unboundedPriceChecks(config: ChainConfig, settings: FarmhandSett
       .filter((path) => !required.includes(path))
       .map((path): HirePreparationCheck => ({ code: "unbounded-price", severity, path, text: unboundedPriceText(config.id) })),
   ];
+}
+
+export function tokenProtectionCheck(review: TokenProtectionReview, acknowledgment?: string): HirePreparationCheck | undefined {
+  if (review.code === "no-impact") return undefined;
+  return { code: review.code, severity: protectionReviewAllowsSigning(review, acknowledgment) ? "warning" : "blocking",
+    text: review.code === "grants-will-be-invalidated"
+      ? `${TOKEN_PROTECTION_REVIEW_TEXT[review.code]} ${review.grantIds.map((id) => `#${id}`).join(", ")}`
+      : TOKEN_PROTECTION_REVIEW_TEXT[review.code] };
 }
 
 export async function prepareHireReview(scope: HireScope, request: Request): Promise<HireReview> {
@@ -183,6 +195,11 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
     return stop([{ code: "settings-invalid", severity: "blocking", text: errorMessage(error) }]);
   }
 
+  const protectionAcknowledgment = request.mode === "hire" ? request.protectionAcknowledgment : undefined;
+  const protectionReview = request.mode === "hire" ? await reviewTokenProtection(client, vault, transaction.data) : undefined;
+  const protectionCheck = protectionReview && tokenProtectionCheck(protectionReview, protectionAcknowledgment);
+  if (protectionCheck) checks.push(protectionCheck);
+
   const simulationCheck = withRouteDeadline<HirePreparationCheck>(simulateSettingsTransaction(client, account, transaction)
     .then((): HirePreparationCheck => ({ code: "simulation-passed", severity: "ok", text: "The exact transaction simulated successfully." }))
     .catch((error: unknown) => ({ code: "simulation-failed", severity: "blocking", text: describeRevert(error) })),
@@ -190,7 +207,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   const [routes, simulation] = await Promise.all([routeChecks, simulationCheck]);
   checks.push(...(routes ?? []), simulation);
   return {
-    ...identity, checks, permit: plan, plan, settings: plan?.settings ?? settings, transaction, simulation: simulation.code === "simulation-passed" ? "passed" : "failed",
+    ...identity, checks, protectionReview, protectionAcknowledgment, permit: plan, plan, settings: plan?.settings ?? settings, transaction, simulation: simulation.code === "simulation-passed" ? "passed" : "failed",
     canSign: checks.every(({ severity }) => severity !== "blocking"),
   };
 }

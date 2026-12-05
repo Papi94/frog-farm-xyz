@@ -92,6 +92,7 @@ function makeSpyClient(opts: {
       return opts.factoryIsVault;
     }
     if (req.functionName === "nextGrantId") return opts.nextGrantId ?? 2n;
+    if (req.functionName === "grantInvalidated") return false;
     if (req.functionName === "getGrant") {
       return {
         operator: opts.operator,

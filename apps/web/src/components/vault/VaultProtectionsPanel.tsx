@@ -52,6 +52,8 @@ import {
   type TokenProtectionDraft,
 } from "@/lib/protections";
 import { describeRevert } from "@/lib/revert";
+import { canOfferOracleOptOut, protectionReviewAllowsSigning, reviewTokenProtection, TOKEN_PROTECTION_REVIEW_TEXT,
+  type TokenProtectionReview } from "@/lib/vaultSafety";
 import type { TxState } from "@/lib/tx";
 
 function isWalletRejection(error: unknown): boolean {
@@ -100,6 +102,9 @@ export interface VaultProtectionsViewProps {
   onRetryGuardProbe?: () => void;
   onSimulate: () => void;
   onSign: () => void;
+  protectionReview?: TokenProtectionReview;
+  invalidationAcknowledged?: boolean;
+  onAcknowledgeInvalidation?: (checked: boolean) => void;
   ownerNoteSlot?: React.ReactNode;
 }
 
@@ -137,6 +142,9 @@ export function VaultProtectionsView({
   onRetryGuardProbe,
   onSimulate,
   onSign,
+  protectionReview,
+  invalidationAcknowledged,
+  onAcknowledgeInvalidation,
   ownerNoteSlot,
 }: VaultProtectionsViewProps) {
   const idPrefix = useId();
@@ -405,7 +413,7 @@ export function VaultProtectionsView({
                       <TokenChip symbol={row.symbol} />
                       <span className="ff-prot-token-name">{row.name}</span>
                     </div>
-                    <button
+                    {canOfferOracleOptOut(state.requireOracle) && <button
                       type="button"
                       role="switch"
                       aria-checked={row.chainlinkEnabled}
@@ -424,7 +432,7 @@ export function VaultProtectionsView({
                       <span>
                         Chainlink price check: {row.chainlinkEnabled ? "On" : "Off"}
                       </span>
-                    </button>
+                    </button>}
                   </div>
 
                   {row.chainlinkEnabled ? (
@@ -899,7 +907,7 @@ export function VaultProtectionsView({
             {hostedLimitExceededSymbols.length > 0 && (
               <Notice kind="warning">
                 <strong>Hosted Farmhand limit warning:</strong>{" "}
-                {hostedLimitExceededSymbols.join(", ")} has a Chainlink spread above 1% or max price age above the default. Default hosted Farmhands hold while Chainlink is on above those limits; lower to Standard or turn Chainlink off if you want hosted Farmhands to trade.
+                {hostedLimitExceededSymbols.join(", ")} has a Chainlink spread above 1% or max price age above the default. Default hosted Farmhands hold while Chainlink is on above those limits; lower to Standard{canOfferOracleOptOut(state.requireOracle) ? " or turn Chainlink off" : ""} if you want hosted Farmhands to trade.
               </Notice>
             )}
 
@@ -988,6 +996,18 @@ export function VaultProtectionsView({
               </div>
             </details>
 
+            {protectionReview && protectionReview.code !== "no-impact" && (
+              <Notice kind="warning">
+                {TOKEN_PROTECTION_REVIEW_TEXT[protectionReview.code]}
+                {protectionReview.code === "grants-will-be-invalidated" && (
+                  <label>
+                    <input type="checkbox" checked={invalidationAcknowledged ?? false}
+                      onChange={(event) => onAcknowledgeInvalidation?.(event.target.checked)} />
+                    I acknowledge cancellation of {protectionReview.grantIds.map((id) => `#${id}`).join(", ")}.
+                  </label>
+                )}
+              </Notice>
+            )}
             <div className="ff-prot-review-actions">
               <button
                 type="button"
@@ -1065,6 +1085,7 @@ export function VaultProtectionsPanel({
   const [customExpanded, setCustomExpanded] = useState(false);
   const [simulation, setSimulation] = useState<ProtectionsSimulationState>({ status: "idle" });
   const [feeEstimate, setFeeEstimate] = useState<{ key: string; label?: string }>();
+  const [invalidationAck, setInvalidationAck] = useState<string>();
   const [cancelledPlanKey, setCancelledPlanKey] = useState<string | null>(null);
 
   const draft = editedDraft ?? baseDraft;
@@ -1090,6 +1111,15 @@ export function VaultProtectionsPanel({
   );
   const decodedMatches = Boolean(decoded?.matchesReview);
   const planKey = built.plan ? `${built.plan.to.toLowerCase()}:${built.plan.data}` : "";
+  const needsProtectionReview = Boolean(built.plan?.changedTokens.length);
+  const protection = useQuery({
+    queryKey: ["token-protection-review", scope.config.id, state.address, planKey, state.nextGrantId.toString()],
+    enabled: Boolean(client && built.plan && needsProtectionReview),
+    retry: false,
+    queryFn: () => reviewTokenProtection(client!, state.address, built.plan!.data),
+  });
+  const protectionReview = needsProtectionReview ? protection.data : { code: "no-impact" } as const;
+  const protectionApproved = Boolean(protectionReview && protectionReviewAllowsSigning(protectionReview, invalidationAck));
   const estimatedFee = feeEstimate?.key === planKey ? feeEstimate.label : undefined;
   const walletCancelled = cancelledPlanKey !== null && cancelledPlanKey === planKey;
 
@@ -1185,6 +1215,8 @@ export function VaultProtectionsPanel({
   const handleSign = useCallback(async () => {
     if (
       !built.plan ||
+      !client ||
+      !protectionApproved ||
       !scope.ownerActions ||
       !scope.account ||
       !decodedMatches ||
@@ -1197,6 +1229,13 @@ export function VaultProtectionsPanel({
     const activePlan = built.plan;
     const outcome = await tx.run(scope.config.id, async () => {
       try {
+        if (activePlan.changedTokens.length) {
+          const latest = await reviewTokenProtection(client, state.address, activePlan.data);
+          if (!protectionReviewAllowsSigning(latest, invalidationAck)) {
+            await protection.refetch();
+            throw new Error(latest.code === "no-impact" ? "Review the protection update again." : TOKEN_PROTECTION_REVIEW_TEXT[latest.code]);
+          }
+        }
         return await sendTransaction(wagmi, {
           account: scope.account,
           chainId: scope.config.id,
@@ -1219,6 +1258,11 @@ export function VaultProtectionsPanel({
     }
   }, [
     built.plan,
+    client,
+    invalidationAck,
+    protection,
+    protectionApproved,
+    state.address,
     decodedMatches,
     planKey,
     queryClient,
@@ -1248,7 +1292,13 @@ export function VaultProtectionsPanel({
       decodedMatches={decodedMatches}
       simulation={simulation}
       estimatedFee={estimatedFee}
-      canSign={scope.ownerActions}
+      canSign={scope.ownerActions && protectionApproved}
+      protectionReview={protectionReview}
+      invalidationAcknowledged={protectionReview?.code === "grants-will-be-invalidated" &&
+        protectionReview.acknowledgment === invalidationAck}
+      onAcknowledgeInvalidation={(checked) => setInvalidationAck(
+        checked && protectionReview?.code === "grants-will-be-invalidated" ? protectionReview.acknowledgment : undefined,
+      )}
       ownerActions={scope.ownerActions}
       ownerBlockedReason={ownerBlockedReason}
       txState={tx.state}

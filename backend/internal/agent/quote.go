@@ -374,6 +374,9 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 	if !g.Exists() {
 		return nil, &ToolError{Code: CodeUnknownGrant, Field: "/grantId"}
 	}
+	if g.Invalidated {
+		return nil, fail(vault.CodeGrantInvalidated)
+	}
 	ad, adPinned := a.o.Chain.Adapter(g.Adapter)
 	_, inPinned := a.o.Chain.Token(g.TokenIn)
 	_, outPinned := a.o.Chain.Token(g.TokenOut)

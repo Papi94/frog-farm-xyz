@@ -194,6 +194,8 @@ var (
 	settingsStatuses = []string{"verified", "missing", "invalid"}
 	// SettingsInvalidCodes are the catalog's plan-group codes other than plan-*, liveness-* and settings-*.
 	SettingsInvalidCodes = []string{
+		"grant-invalidated",
+		"vault-oracle-required",
 		"amount-above-cap", "amount-precision", "asset-is-stable", "bad-json", "bad-magic", "band-outside-range",
 		"basket-duplicate-asset", "basket-sum", "basket-target-total", "buy-not-granted", "calldata-malformed",
 		"chain-mismatch", "duplicate-key", "execution-unavailable", "feed-answer-invalid", "feed-stale",

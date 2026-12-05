@@ -124,6 +124,7 @@ func newHarnessWithKey(t *testing.T, prov provider.Provider, simulate func() ([]
 	op := signer.Address()
 
 	c := testutil.New(uint64(now.Unix()))
+	c.Return(vaultAddr, vault.ABI, "grantInvalidated", false)
 	c.Return(vaultAddr, vault.ABI, "getGrant", grantTuple{Operator: op, Adapter: adapter, TokenIn: usdc, TokenOut: nvdac,
 		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: new(big.Int), Expiry: uint64(now.Unix() + 86400),
 		MaxExecutionsPerWindow: 4, WindowSeconds: 6 * 3600})

@@ -116,6 +116,7 @@ export function legacyActivityItems(page: ActivityPage, vault: Address, receiptE
       case "deposit": return [{ ...position, kind: "TokenReceived", args: { token: item.token, from: item.from, to: vault, value: BigInt(item.amountRaw) } }];
       case "withdraw": return [{ ...position, kind: "Withdrawn", args: { token: item.token, to: item.to, amount: BigInt(item.amountRaw) } }];
       case "stop": return item.grants.map((id) => ({ ...position, kind: "GrantRevoked", args: { grantId: BigInt(id) } }));
+      case "permission-invalidated": return item.grants.map((id) => ({ ...position, kind: "GrantInvalidated", args: { grantId: BigInt(id) } }));
       case "owner-call": return [{ ...position, kind: "OwnerCallExecuted", args: { target: item.target, selector: item.selector } }];
     }
   });

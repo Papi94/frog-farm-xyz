@@ -1,3 +1,4 @@
+import { readGrantAuthority } from "@/lib/vaultSafety";
 import { createPublicClient, http, parseAbi, zeroAddress, type Address, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, uniswapV3AdapterAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
@@ -78,7 +79,7 @@ export async function readLiveHireGrantIds(client: PublicClient, input: {
       deadline.throwIfAborted();
       const count = Number(nextId - first < 12n ? nextId - first : 12n);
       const ids = Array.from({ length: count }, (_, i) => first + BigInt(i));
-      const grants = await Promise.all(ids.map((id) => client.readContract({ ...contract, functionName: "getGrant", args: [id] })));
+      const grants = await Promise.all(ids.map((id) => readGrantAuthority(client, input.vault, id, head.blockNumber ?? undefined)));
       grants.forEach((grant, i) => {
         if (sameToken(grant.operator, input.operator) && isLivePermit(grant, head.nowSeconds)) live.push(ids[i]);
       });
@@ -182,7 +183,7 @@ export async function readActiveHirePermit(
         const count = Number(end - first > 6n ? 6n : end - first);
         const ids = Array.from({ length: count }, (_, i) => end - 1n - BigInt(i));
         end -= BigInt(count);
-        const reads = await Promise.all(ids.map((id) => client.readContract({ ...scoped, functionName: "getGrant", args: [id] })));
+        const reads = await Promise.all(ids.map((id) => readGrantAuthority(client, request.vault, id, block.number ?? undefined)));
         reads.forEach((grant, i) => {
           if (!sameToken(request.operator, grant.operator) || grant.revoked || grant.expiry <= block.timestamp ||
               !needed.delete(pairKey(grant.tokenIn, grant.tokenOut))) return;

@@ -186,6 +186,10 @@ func (c EthChain) Permit(ctx context.Context, v common.Address, tokens []common.
 	}
 	caller := pinned{c: ethclient.NewClient(c.RPC), block: block}
 	vc := vault.NewClient(caller, v)
+	p.RequireOracle, err = vc.RequireOracle(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, t := range tokens {
 		cfg, err := vc.GetToken(ctx, t)
 		if err != nil {
@@ -218,7 +222,7 @@ func (c EthChain) Permit(ctx context.Context, v common.Address, tokens []common.
 		p.Grants = append(p.Grants, PermitGrant{
 			GrantID: new(big.Int).Set(gid), Adapter: g.Adapter, In: g.TokenIn, Out: g.TokenOut,
 			MaxAmountPerTrade: g.MaxAmountPerTrade, TotalBudget: g.TotalBudget, Expiry: g.Expiry, Revoked: g.Revoked,
-			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds,
+			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds, Invalidated: g.Invalidated,
 		})
 	}
 	return p, nil

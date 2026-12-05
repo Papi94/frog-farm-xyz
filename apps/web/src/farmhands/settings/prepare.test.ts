@@ -85,6 +85,7 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
       if (decoded.functionName === "nextGrantId") {
         return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: nextGrantId }));
       }
+      if (decoded.functionName === "grantInvalidated" || decoded.functionName === "requireOracle") return respond("0x");
       if (permit && decoded.functionName === "getGrant") {
         const grant = permit.grants.find(({ grantId }) => BigInt(grantId) === decoded.args[0])!;
         return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "getGrant", result: {

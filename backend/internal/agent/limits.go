@@ -59,6 +59,7 @@ type TokenRef struct {
 // GrantLimits is the grant_limits result. Raw amounts are tokenIn base units as decimal strings; times are unix
 // seconds as decimal strings.
 type GrantLimits struct {
+	Invalidated    bool     `json:"invalidated,omitempty"`
 	GrantID        string   `json:"grantId"`
 	Block          uint64   `json:"block"`
 	BlockTime      string   `json:"blockTime"`
@@ -176,6 +177,10 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	if !g.Exists() {
 		return nil, &ToolError{Code: CodeUnknownGrant, Field: "/grantId"}
 	}
+	requireOracle, err := vc.RequireOracle(ctx)
+	if err != nil {
+		return nil, fail(CodeRPCUnavailable)
+	}
 	rl, err := vc.ExecutionsRemaining(ctx, id)
 	if err != nil {
 		return nil, fail(CodeRPCUnavailable)
@@ -236,7 +241,8 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		VaultTokenInBalanceRaw: dec(balance),
 		Expiry:                 u64(g.Expiry),
 		SecondsUntilExpiry:     "0",
-		Revoked:                g.Revoked,
+		Revoked:                g.Revoked || g.Invalidated,
+		Invalidated:            g.Invalidated,
 		Expired:                now > g.Expiry,
 		MaxExecutionsPerWindow: g.MaxExecutionsPerWindow,
 		WindowSeconds:          g.WindowSeconds,
@@ -278,6 +284,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		}
 	}
 	add(g.Revoked, BlockGrantRevoked)
+	add(g.Invalidated, vault.CodeGrantInvalidated)
 	add(o.Expired, BlockGrantExpired)
 	add(!enabled, BlockAdapterDisabled)
 	add(!o.AdapterPinned, BlockAdapterNotPinned)
@@ -285,11 +292,12 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	add(o.Route == nil, BlockRouteNotPinned)
 	add(o.Route != nil && !o.RouteAllowed, BlockRouteNotAllowed)
 	add(!allowed, BlockTokenNotAllowed)
+	add(requireOracle && checkOff, vault.CodeOracleCheckRequired)
 	add(o.PriceBound == minout.BoundNone && minout.Mainnet(a.o.Chain.ChainID), BlockUnboundedPrice)
 	add(g.Remaining().Sign() == 0, BlockBudgetUsed)
 	add(rl.Remaining == 0, BlockWindowFull)
 	add(balance.Sign() == 0, BlockNoVaultBalance)
-	o.Live = !g.Revoked && !o.Expired && enabled
+	o.Live = !g.Revoked && !g.Invalidated && !o.Expired && enabled
 	o.MaxExecutableNowRaw = "0"
 	if len(o.Blockers) == 0 {
 		o.MaxExecutableNowRaw = minBig(g.MaxAmountPerTrade, g.Remaining(), balance).String()
