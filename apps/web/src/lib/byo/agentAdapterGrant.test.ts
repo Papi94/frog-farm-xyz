@@ -218,5 +218,6 @@ describe("inbox card for a permission naming an agent-built adapter", () => {
     expect(html).toContain("Type I understand to let your agent trade through this adapter");
     expect(html).toContain("You can raise them up to what your agent asked for, and the end never goes past 7 days.");
     expect(html).not.toContain("you can only lower them");
+    expect(html).toContain("Type I understand above to use this adapter.");
   });
 });

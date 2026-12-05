@@ -556,7 +556,9 @@ export function InboxView({
               : stateChanged && !confirmedStateDrift
                 ? "Tick the updated vault state box above first."
                 : isDangerous && !dangerConfirmed
-                  ? "Type I understand above to approve higher limits."
+                  ? review.agentAdapter
+                    ? "Type I understand above to use this adapter."
+                    : "Type I understand above to approve higher limits."
                   : undefined;
           const primaryCtaLabel =
             payload.kind === "permit.revoke"
