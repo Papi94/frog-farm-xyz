@@ -49,6 +49,10 @@ export interface MoneyTilesProps {
   initialSelectedToken?: string;
   /** Optional browser-verified latest v2 report payload for surfacing cooldown next-buy time in the header. */
   latestReport?: ReportPayloadV2 | null;
+  /** Grant ID from latestReport's verified signed envelope; the detail needs it to equal plan.latest.grantId. */
+  latestReportGrantId?: string | null;
+  /** Vault from latestReport's verified signed envelope; the detail needs it to equal summary.vault. */
+  latestReportVault?: string | null;
   /** Owner wallet address when latestReport came from an authenticated include-mode read. */
   payloadSessionAddress?: Address | null;
   /** Current wallet sign-in session; authenticated owner payloads stay hidden unless matching payloadSessionAddress. */
@@ -72,6 +76,8 @@ export function MoneyTiles({
   originBadge,
   initialSelectedToken = "all",
   latestReport = null,
+  latestReportGrantId = null,
+  latestReportVault = null,
   payloadSessionAddress = null,
   walletSession,
 }: MoneyTilesProps) {
@@ -81,7 +87,10 @@ export function MoneyTiles({
   const referenceTime = nowSeconds ?? summary.asOf.time;
   const heading = vaultName ?? `Vault ${shortAddress(summary.vault)}`;
   const safeLatestReport = sessionMatchesPayload(payloadSessionAddress, walletSession) ? latestReport : null;
-  const statusBadge = describeSummaryStatus(summary, safeLatestReport);
+  const statusBadge = describeSummaryStatus(summary, {
+    latest: { report: safeLatestReport, grantId: latestReportGrantId, vault: latestReportVault },
+    nowSeconds,
+  });
   const chainNoteText = formatChainNote(summary.chainNote);
   const hasComparison = money.marketMoveUsdE6 !== null;
   const ownerUrl = formatExplorerAddressUrl(explorerBaseUrl, summary.owner);

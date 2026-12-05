@@ -1241,20 +1241,101 @@ describe("MoneyActions & WalletPreview", () => {
       kind: "info",
     });
 
-    // Cooldown with verified report carrying `next` -> info badge + "Next buy after 07:56 UTC" detail
-    expect(describeSummaryStatus(cooldownSummary, cooldownReport)).toEqual({
+    // Cooldown with a verified report bound to this vault and plan.latest.grantId, `next` still ahead
+    // -> info badge + "Next buy after 07:56 UTC" detail
+    const beforeNext = "1796447456";
+    const boundCooldown = { report: cooldownReport, grantId: "5", vault: base.vault };
+    expect(describeSummaryStatus(cooldownSummary, { latest: boundCooldown, nowSeconds: beforeNext })).toEqual({
       label: "Trench Digger · Resting between buys",
       kind: "info",
       detail: "Next buy after 07:56 UTC",
     });
 
     const cooldownTilesHtml = renderToStaticMarkup(
-      createElement(MoneyTiles, { summary: cooldownSummary, latestReport: cooldownReport }),
+      createElement(MoneyTiles, {
+        summary: cooldownSummary,
+        nowSeconds: beforeNext,
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: base.vault,
+      }),
     );
     expect(cooldownTilesHtml).toContain("badge-info");
     expect(cooldownTilesHtml).toContain("Trench Digger · Resting between buys");
     expect(cooldownTilesHtml).toContain("Next buy after 07:56 UTC");
     expect(cooldownTilesHtml).not.toContain("Trench Digger · Paused");
+
+    // Report from another grant of the same plan -> no detail
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { ...boundCooldown, grantId: "6" },
+        nowSeconds: beforeNext,
+      }),
+    ).toEqual({ label: "Trench Digger · Resting between buys", kind: "info" });
+    const crossGrantTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: cooldownSummary,
+        nowSeconds: beforeNext,
+        latestReport: cooldownReport,
+        latestReportGrantId: "6",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(crossGrantTilesHtml).toContain("Trench Digger · Resting between buys");
+    expect(crossGrantTilesHtml).not.toContain("Next buy after");
+
+    // Report signed for another vault, or with no envelope binding -> no detail
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { ...boundCooldown, vault: "0x1111111111111111111111111111111111111111" },
+        nowSeconds: beforeNext,
+      }).detail,
+    ).toBeUndefined();
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { report: cooldownReport, grantId: null, vault: null },
+        nowSeconds: beforeNext,
+      }).detail,
+    ).toBeUndefined();
+
+    // `next` already passed -> no detail, at the exact second and after it
+    expect(
+      describeSummaryStatus(cooldownSummary, { latest: boundCooldown, nowSeconds: "1796457371" }).detail,
+    ).toBeUndefined();
+    expect(
+      describeSummaryStatus(cooldownSummary, { latest: boundCooldown, nowSeconds: "1796460000" }).detail,
+    ).toBeUndefined();
+    const pastTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: cooldownSummary,
+        nowSeconds: "1796460000",
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(pastTilesHtml).toContain("Trench Digger · Resting between buys");
+    expect(pastTilesHtml).not.toContain("Next buy after");
+
+    // Null plan reason with a verified cooldown report -> warning "Paused", no detail.
+    // The report never decides the class.
+    const nullReasonSummary = withPausedReason(null);
+    expect(
+      describeSummaryStatus(nullReasonSummary, { latest: boundCooldown, nowSeconds: beforeNext }),
+    ).toEqual({ label: "Trench Digger · Paused", kind: "warning" });
+    const nullReasonTilesHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: nullReasonSummary,
+        nowSeconds: beforeNext,
+        latestReport: cooldownReport,
+        latestReportGrantId: "5",
+        latestReportVault: base.vault,
+      }),
+    );
+    expect(nullReasonTilesHtml).toContain("badge-warning");
+    expect(nullReasonTilesHtml).toContain("Trench Digger · Paused");
+    expect(nullReasonTilesHtml).not.toContain("Resting between buys");
+    expect(nullReasonTilesHtml).not.toContain("Next buy after");
 
     // Non-cooldown latest report must not leak a stale `next` timestamp onto cooldown status
     const mismatchedReport: HoldPayloadV2 = {
@@ -1262,7 +1343,12 @@ describe("MoneyActions & WalletPreview", () => {
       state: "waiting",
       reasonCode: "no-dip",
     };
-    expect(describeSummaryStatus(cooldownSummary, mismatchedReport)).toEqual({
+    expect(
+      describeSummaryStatus(cooldownSummary, {
+        latest: { ...boundCooldown, report: mismatchedReport },
+        nowSeconds: beforeNext,
+      }),
+    ).toEqual({
       label: "Trench Digger · Resting between buys",
       kind: "info",
     });

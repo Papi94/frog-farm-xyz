@@ -1,5 +1,6 @@
 export {
   catalogDisplayName,
+  boundCooldownNextTime,
   describePausedActivity,
   extractCooldownNextTime,
   formatBpsPercent,
@@ -20,7 +21,12 @@ export {
   renderPlanParkedLine,
   settingsHashMatches,
 } from "./catalogAdapter";
-export type { PausedActivityDescription, PlanExitSummaryInput } from "./catalogAdapter";
+export type {
+  PausedActivityContext,
+  PausedActivityDescription,
+  PlanExitSummaryInput,
+  VerifiedLatestReport,
+} from "./catalogAdapter";
 export {
   deriveSpriteState,
   FarmhandSprite,

@@ -1047,7 +1047,12 @@ function VaultBody({
       proofsPending: heartbeatQuery.proofsPending,
     });
     if (fromHeartbeat.report) {
-      return { report: fromHeartbeat.report, sessionAddress: heartbeatQuery.sessionAddress ?? null };
+      return {
+        report: fromHeartbeat.report,
+        grantId: fromHeartbeat.grantId,
+        vault: fromHeartbeat.vault,
+        sessionAddress: heartbeatQuery.sessionAddress ?? null,
+      };
     }
     if (activityProofsQuery.data && activityProofsQuery.data.size > 0) {
       const fromActivity = selectLatestVerifiedReport([...activityProofsQuery.data.values()], {
@@ -1055,10 +1060,15 @@ function VaultBody({
         preferredGrantId,
       });
       if (fromActivity.report) {
-        return { report: fromActivity.report, sessionAddress: activityQuery.sessionAddress ?? null };
+        return {
+          report: fromActivity.report,
+          grantId: fromActivity.grantId,
+          vault: fromActivity.vault,
+          sessionAddress: activityQuery.sessionAddress ?? null,
+        };
       }
     }
-    return { report: null, sessionAddress: null };
+    return { report: null, grantId: null, vault: null, sessionAddress: null };
   }, [
     summaryData?.plan,
     heartbeatQuery.verifiedReports,
@@ -1081,6 +1091,8 @@ function VaultBody({
         onRefreshAll={refreshAll}
         fallbackHero={state ? <Summary scope={scope} state={state} onStock={openStock} /> : undefined}
         latestReport={headerLatestReport.report}
+        latestReportGrantId={headerLatestReport.grantId}
+        latestReportVault={headerLatestReport.vault}
         payloadSessionAddress={headerLatestReport.sessionAddress}
         walletSession={walletSession}
       />

@@ -1286,5 +1286,80 @@ describe("Cooldown routine pause header wiring in VaultDashboard", () => {
     const wrongHeaderSlice = wrongSessionHtml.slice(0, wrongSessionHtml.indexOf("vault-dash-overview"));
     expect(wrongHeaderSlice).toContain("Trench Digger · Resting between buys");
     expect(wrongHeaderSlice).not.toContain("Next buy after 07:56 UTC");
+    // The overview PlanStory gates the same session-scoped payload.
+    const wrongOverviewStart = wrongSessionHtml.indexOf("vault-dash-overview");
+    expect(wrongOverviewStart).toBeGreaterThan(0);
+    const wrongOverviewSlice = wrongSessionHtml.slice(wrongOverviewStart);
+    expect(wrongOverviewSlice).toContain("Resting between buys");
+    expect(wrongOverviewSlice).not.toContain("Next buy after");
+
+    // The selection carries the verified report's signed grant and vault.
+    const selected = selectLatestVerifiedReport([verifiedCooldownRow], {
+      grantIds: cooldownSummary.plan!.grants.map((grant) => grant.grantId),
+      preferredGrantId: grantId,
+    });
+    expect(selected.grantId).toBe(grantId);
+    expect(selected.vault).toBe(base.vault);
+
+    const renderWith = (data: VaultSummary) => {
+      const out = renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "Base Vault",
+          nowSeconds: BigInt(data.asOf.time),
+          summary: { status: "ready", data, indexedBlock: data.asOf.block },
+          heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+          verifiedActivityReports: indexVerifiedReports([verifiedCooldownRow]),
+          history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+          fills: { status: "idle" },
+          activity: { status: "ready", items: [] },
+          hireHref: `/permissions?vault=${data.vault}`,
+        }),
+      );
+      const split = out.indexOf("vault-dash-overview");
+      expect(split).toBeGreaterThan(0);
+      return { header: out.slice(0, split), overview: out.slice(split) };
+    };
+
+    // Cross-grant: the plan's latest grant is another grant of the same plan, and only the
+    // first grant has a verified cooldown report. No detail in the header or the overview.
+    const otherGrantId = base.plan!.grants[1].grantId;
+    expect(otherGrantId).not.toBe(grantId);
+    const crossGrant = renderWith({
+      ...cooldownSummary,
+      plan: {
+        ...cooldownSummary.plan!,
+        latest: { grantId: otherGrantId, sequence: "117", reasonCode: "cooldown" },
+      },
+    });
+    expect(crossGrant.header).toContain("Trench Digger · Resting between buys");
+    expect(crossGrant.header).not.toContain("Next buy after");
+    expect(crossGrant.overview).toContain("Resting between buys");
+    expect(crossGrant.overview).not.toContain("Next buy after");
+
+    // Null plan reason with a verified cooldown report: warning Paused in the header and the
+    // PlanStory overview, no detail anywhere.
+    const nullReason = renderWith({
+      ...cooldownSummary,
+      plan: { ...cooldownSummary.plan!, latest: null },
+    });
+    expect(nullReason.header).toContain("Trench Digger · Paused");
+    expect(nullReason.header).toContain("badge-warning");
+    expect(nullReason.header).not.toContain("Resting between buys");
+    expect(nullReason.header).not.toContain("Next buy after");
+    expect(nullReason.overview).toContain(">Paused<");
+    expect(nullReason.overview).toContain("Trading paused");
+    expect(nullReason.overview).not.toContain("Resting between buys");
+    expect(nullReason.overview).not.toContain("Next buy after");
+
+    // A cooldown `next` already in the past: no detail in the header or the overview.
+    const pastNext = renderWith({
+      ...cooldownSummary,
+      asOf: { ...cooldownSummary.asOf, time: "1796460000" },
+    });
+    expect(pastNext.header).toContain("Trench Digger · Resting between buys");
+    expect(pastNext.header).not.toContain("Next buy after");
+    expect(pastNext.overview).toContain("Resting between buys");
+    expect(pastNext.overview).not.toContain("Next buy after");
   });
 });

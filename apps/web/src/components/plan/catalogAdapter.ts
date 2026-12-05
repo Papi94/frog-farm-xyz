@@ -396,6 +396,63 @@ export function extractCooldownNextTime(latestReport?: ReportPayloadV2 | null): 
   return nextField.value;
 }
 
+/** Browser-verified latest report plus the vault and grant from its signed envelope. */
+export interface VerifiedLatestReport {
+  report: ReportPayloadV2 | null;
+  /** Grant ID bound in the verified report's signed envelope. */
+  grantId: string | null;
+  /** Vault bound in the verified report's signed envelope. */
+  vault: string | null;
+}
+
+export interface PausedActivityContext {
+  /** Verified latest report; read only for the cooldown "Next buy after" detail, never for classification. */
+  latest?: VerifiedLatestReport | null;
+  /** The plan's latest grant, plan.latest.grantId; the detail shows only when the report's grant equals it. */
+  planGrantId?: string | null;
+  /** The vault on screen; the detail shows only when the report's vault equals it. */
+  vault?: string | null;
+  /** Current unix seconds; the detail shows only while `next` is still ahead. Defaults to the wall clock. */
+  nowSeconds?: string | number | bigint | null;
+}
+
+function sameGrantId(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  try {
+    return BigInt(a) === BigInt(b);
+  } catch {
+    return false;
+  }
+}
+
+function sameVault(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+function resolveNowSeconds(nowSeconds: PausedActivityContext["nowSeconds"]): number {
+  if (nowSeconds !== null && nowSeconds !== undefined) {
+    const parsed = Number(nowSeconds);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * Returns the cooldown `next` unix time only when the verified report is bound to the plan's
+ * latest grant and the vault on screen, and `next` is still in the future.
+ */
+export function boundCooldownNextTime(context: PausedActivityContext | null | undefined): string | undefined {
+  const latest = context?.latest;
+  if (!latest?.report) return undefined;
+  if (!sameGrantId(latest.grantId, context?.planGrantId)) return undefined;
+  if (!sameVault(latest.vault, context?.vault)) return undefined;
+  const next = extractCooldownNextTime(latest.report);
+  if (!next) return undefined;
+  if (Number(next) <= resolveNowSeconds(context?.nowSeconds)) return undefined;
+  return next;
+}
+
 export interface PausedActivityDescription {
   /** Short badge label rendered from schemas/reports/catalog.json. */
   label: string;
@@ -410,30 +467,32 @@ export interface PausedActivityDescription {
 }
 
 /**
- * Classifies a `paused` plan activity strictly by its typed reasonCode, rendering every phrase from catalog.json.
- * - Cooldown -> calm info ("Resting between buys", plus "Next buy after HH:MM UTC" when verified report carries `next`).
+ * Classifies a `paused` plan activity strictly by the plan's own reason code, plan.latest.reasonCode,
+ * rendering every phrase from catalog.json. The verified report never decides the class; it only adds
+ * the cooldown "Next buy after HH:MM UTC" detail when it is bound to the plan's latest grant and vault
+ * and its `next` time is still ahead.
+ * - Cooldown -> calm info ("Resting between buys").
  * - News window codes -> calm info ("Waiting out a news event").
  * - Max buys reached ("max-buys-today") -> warning ("Buy limit reached").
  * - Unknown / missing / outage pause codes -> fail-safe warning ("Paused" / "Trading paused").
  */
 export function describePausedActivity(
   reasonCode: string | null | undefined,
-  latestReport?: ReportPayloadV2 | null,
+  context?: PausedActivityContext | null,
 ): PausedActivityDescription {
-  const code = reasonCode ?? (latestReport && "reasonCode" in latestReport ? latestReport.reasonCode : null);
-  if (code === "cooldown") {
+  if (reasonCode === "cooldown") {
     const label = renderPlanCatalogLine("plan-paused-cooldown");
-    const nextUnix = extractCooldownNextTime(latestReport);
+    const nextUnix = boundCooldownNextTime(context);
     const detail = nextUnix
       ? renderPlanCatalogLine("plan-paused-cooldown-next", [{ key: "next", kind: "time", value: nextUnix }])
       : undefined;
-    return { label, rightNowLabel: label, kind: "info", detail, routine: true };
+    return { label, rightNowLabel: label, kind: "info", ...(detail ? { detail } : {}), routine: true };
   }
-  if (isNewsPauseReasonCode(code)) {
+  if (isNewsPauseReasonCode(reasonCode)) {
     const label = renderPlanCatalogLine("plan-paused-news");
     return { label, rightNowLabel: label, kind: "info", routine: true };
   }
-  if (code === "max-buys-today") {
+  if (reasonCode === "max-buys-today") {
     const label = renderPlanCatalogLine("plan-paused-max-buys");
     return { label, rightNowLabel: label, kind: "warning", routine: false };
   }

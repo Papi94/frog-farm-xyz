@@ -146,7 +146,7 @@ function artworkForPlan(plan: SummaryPlan): ArtAsset {
     unverifiedHosted ? null : plan.farmhand,
     plan.kind,
     spriteState,
-    unverifiedHosted || plan.state === "parked" || plan.state === "finished",
+    unverifiedHosted || plan.state === "parked" || plan.state === "finished" || plan.activity === "paused",
   );
 }
 
