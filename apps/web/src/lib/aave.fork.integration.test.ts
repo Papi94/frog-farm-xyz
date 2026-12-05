@@ -128,7 +128,7 @@ describe.skipIf(!rpcUrl)("Aave demo owner path on a Base Sepolia fork", () => {
     expect(card.report.tier).toBe("checks-passed");
     expect(card.stateChanged).toBe(false);
     expect(card.risk.pairs.map((p) => [p.priceCheck, p.spreadBps])).toEqual([["on", 200], ["on", 200]]);
-    storeAdapterRequest(storage, 84532, vault, enable.wire);
+    storeAdapterRequest(storage, { chainId: 84532, vault, nowSeconds: enable.now }, enable.wire);
     await ownerSend(vault, card.transaction!.data);
     expect(await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "isAdapterEnabled", args: [ADAPTER] })).toBe(true);
 
@@ -147,7 +147,7 @@ describe.skipIf(!rpcUrl)("Aave demo owner path on a Base Sepolia fork", () => {
     const permit = await signed("permit.grant", grantPayload, vault, stateHash(state), 2n);
     const review = await reviewProposalFragment(permit.fragment, {
       client, chainId: 84532, vault, account: OWNER, now: permit.now,
-      agentAdapters: { requests: readStoredAdapterRequests(storage, 84532, vault) },
+      agentAdapters: { requests: readStoredAdapterRequests(storage, { chainId: 84532, vault, nowSeconds: permit.now }) },
     });
     if (review.risk === "Blocked") throw new Error(`grant review blocked: ${review.code}`);
     expect(review.risk).toBe("Dangerous");

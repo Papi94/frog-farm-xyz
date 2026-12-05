@@ -73,7 +73,7 @@ import {
 } from "@/lib/byo/bundle";
 import { readStoredAdapterRequests, storeVerifiedAdapterLink } from "@/lib/byo/adapterEvidenceStore";
 import { isAdapterProposalBytes, reviewAdapterProposal, type AdapterReviewResult } from "@/lib/byo/adapterProposal";
-import type { AgentAdapterContext, AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
+import { changedDefaults, reviewedLimits, type AgentAdapterContext, type AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
 import { parseIndexedAdapters } from "@/lib/enabledAdapters";
 import { useIndexerView } from "@/lib/indexer/client";
@@ -125,6 +125,8 @@ export type InboxReviewState =
       recheckNotice?: string;
       /** Set when the permission names an adapter the agent built and every gate passed. */
       agentAdapter?: AgentAdapterGrantReview;
+      /** For an agent-built adapter: the exact reviewed limits the pre-sign re-check rebuilds the grant from. */
+      signLimits?: GrantTightening;
     };
 
 export interface InboxViewProps {
@@ -979,18 +981,6 @@ export function InboxView({
  */
 const ADAPTERS_PARAMS = new URLSearchParams();
 
-/**
- * The Careful defaults that actually differ from the agent's request, so only those tiles read "Tightened". The
- * pre-sign re-check merges this onto the same defaults, so the built call does not change.
- */
-function changedDefaults(defaults: AgentAdapterGrantReview["defaults"], requested: GrantFields): GrantTightening | undefined {
-  const changed = Object.fromEntries(
-    (Object.keys(defaults) as (keyof typeof defaults)[])
-      .filter((key) => defaults[key] !== requested[key])
-      .map((key) => [key, defaults[key]]),
-  ) as GrantTightening;
-  return Object.keys(changed).length ? changed : undefined;
-}
 
 /** Turns an adapter review into the inbox state, with a fee estimate when the owner can sign. */
 async function adapterReviewState(
@@ -1130,7 +1120,9 @@ export function InboxScreen() {
       ...context,
       requests: [
         ...context.requests,
-        ...readStoredAdapterRequests(typeof window === "undefined" ? undefined : window.localStorage, config.id, vault),
+        ...readStoredAdapterRequests(typeof window === "undefined" ? undefined : window.localStorage, {
+          chainId: config.id, vault, nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
+        }),
       ],
     }),
     [config.id],
@@ -1282,7 +1274,9 @@ export function InboxScreen() {
           // Keep the request the browser just verified, so a later permission request for this adapter has its signed
           // routes and codehash even where no indexer feed carries it. It is re-verified again before it counts.
           if (result.status === "review" && typeof window !== "undefined") {
-            storeVerifiedAdapterLink(window.localStorage, config.id, result.verified.proposal.vault, bytes);
+            storeVerifiedAdapterLink(window.localStorage, {
+              chainId: config.id, vault: result.verified.proposal.vault, nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
+            }, bytes);
           }
           setReviewRecord({ key: reviewKey, state: await adapterReviewState(result, client, account, canSign, config) });
           return;
@@ -1393,6 +1387,8 @@ export function InboxScreen() {
           tightened: tighten ?? (result.agentAdapter && result.verified.payload.kind !== "permit.revoke"
             ? changedDefaults(result.agentAdapter.defaults, result.verified.payload.grant)
             : undefined),
+          // An agent-built adapter's pre-sign re-check uses the exact limits reviewed here, never defaults or the request.
+          signLimits: result.agentAdapter && result.grant ? reviewedLimits(result.grant) : undefined,
           estimatedFeeLabel: fee?.label,
           nowSeconds,
           agentAdapter: result.agentAdapter,
@@ -1556,7 +1552,7 @@ export function InboxScreen() {
         client, chainId: config.id, vault: review.verified.proposal.vault, account,
         agentAdapters: agentAdaptersFor(agentAdapters, review.verified.proposal.vault),
       },
-      review.tightened,
+      review.signLimits ?? review.tightened,
     );
     const drift = checkPreSignProposalDrift(
       {
@@ -1600,6 +1596,7 @@ export function InboxScreen() {
           effectiveGrant: drift.fresh.grant,
           assets: drift.fresh.assets ?? review.assets,
           agentAdapter: drift.fresh.agentAdapter,
+          signLimits: drift.fresh.agentAdapter && drift.fresh.grant ? reviewedLimits(drift.fresh.grant) : undefined,
           estimatedFeeLabel: refreshedFee?.label ?? review.estimatedFeeLabel,
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
