@@ -2003,14 +2003,17 @@ export function HireWorkspace({
                   const preset = COMFORT_DEFAULTS[tier];
                   const wvMeta = WEATHERVANE_TIER_META[tier];
                   const tdMeta = TRENCH_TIER_META[tier];
+                  const stableLabel = planView?.stableSymbol ?? draft.stableSymbol;
                   const displayWvTargetPct = selected ? currentWvTargetPct : wvMeta.targetPct;
                   const displayWvLossStopPct = selected ? currentWvLossStopPct : wvMeta.lossStopPct;
-                  const displayTdBuySize = selected
-                    ? currentTdBuySize
-                    : String(Math.max(1, Math.min(Number(preset.buySize), currentBudgetWhole)));
-                  const displayCustomPerTrade = selected
-                    ? draft.totalPerTradeUsd
-                    : Math.min(preset.totalPerTradeUsd, currentBudgetWhole);
+                  const displayTdBuySize = selected ? currentTdBuySize : preset.buySize;
+                  const displayCustomPerTrade = selected ? draft.totalPerTradeUsd : preset.totalPerTradeUsd;
+                  const displayHostedBudget = selected
+                    ? `Uses your ${currentTdBudgetFormatted}`
+                    : `${preset.totalBudgetUsd} ${stableLabel} budget`;
+                  const displayCustomBudget = selected
+                    ? `Uses your ${draft.totalBudgetUsd} ${draft.stableSymbol}`
+                    : `${preset.totalBudgetUsd} ${draft.stableSymbol} budget`;
                   return (
                     <button
                       key={tier}
@@ -2037,19 +2040,19 @@ export function HireWorkspace({
                           <>
                             <span className="badge">{displayWvTargetPct}% {assetListLabel} target</span>
                             <span className="badge">{displayWvLossStopPct}% loss stop</span>
-                            <span className="badge">Uses your {currentTdBudgetFormatted}</span>
+                            <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : draft.farmhand === "trench-digger" ? (
                           <>
-                            <span className="badge">{displayTdBuySize} {planView?.stableSymbol ?? draft.stableSymbol} per dip</span>
+                            <span className="badge">{displayTdBuySize} {stableLabel} per dip</span>
                             <span className="badge">{preset.maxTradesPerWindow} trades / {preset.windowHours}h</span>
-                            <span className="badge">Uses your {currentTdBudgetFormatted}</span>
+                            <span className="badge">{displayHostedBudget}</span>
                           </>
                         ) : (
                           <>
                             <span className="badge">{displayCustomPerTrade} {draft.stableSymbol} per trade</span>
                             <span className="badge">{selected ? draft.maxTradesPerWindow : preset.maxTradesPerWindow} trades / {selected ? draft.windowHours : preset.windowHours}h</span>
-                            <span className="badge">Uses your {draft.totalBudgetUsd} {draft.stableSymbol}</span>
+                            <span className="badge">{displayCustomBudget}</span>
                           </>
                         )}
                       </div>

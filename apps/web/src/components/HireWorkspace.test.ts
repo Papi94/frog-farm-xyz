@@ -929,7 +929,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(defaultCarefulGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(stripTags(defaultCarefulGroup)).not.toContain("Custom settings active:");
 
-    // N4: Editing Question 2 budget keeps the selected careful tier and updates every card's "Uses your ..." badge.
+    // Selected Comfort card shows "Uses your <edited budget>", while unselected cards show their exact C1 preset budgets and trade sizes.
     const tdBudgetDraft: HireSettingsDraft = {
       ...tdBase,
       totalBudgetUsd: 200,
@@ -947,7 +947,20 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     );
     const tdBudgetGroup = tdBudgetHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
     expect(tdBudgetGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(stripTags(tdBudgetGroup)).toContain("Uses your 200 tUSDC");
+    const tdBudgetButtons = tdBudgetGroup.match(/<button[\s\S]*?<\/button>/g) ?? [];
+    expect(tdBudgetButtons).toHaveLength(3);
+    const carefulCardText = stripTags(tdBudgetButtons[0]!);
+    const standardCardText = stripTags(tdBudgetButtons[1]!);
+    const busyCardText = stripTags(tdBudgetButtons[2]!);
+    // Selected Standard card reflects the user's edited 200 tUSDC budget.
+    expect(standardCardText).toContain("Uses your 200 tUSDC");
+    // Unselected Careful and Busy cards advertise their real C1 preset numbers, never claiming "Uses your 200 tUSDC".
+    expect(carefulCardText).toContain("25 tUSDC per dip");
+    expect(carefulCardText).toContain("200 tUSDC budget");
+    expect(carefulCardText).not.toContain("Uses your");
+    expect(busyCardText).toContain("100 tUSDC per dip");
+    expect(busyCardText).toContain("2000 tUSDC budget");
+    expect(busyCardText).not.toContain("Uses your");
     // Switching Comfort presets applies the complete C1 preset (budget, expiry, and dip size together).
     const afterCareful = applyHirePreset(tdBudgetDraft, "careful");
     expect(afterCareful.totalBudgetUsd).toBe(200);

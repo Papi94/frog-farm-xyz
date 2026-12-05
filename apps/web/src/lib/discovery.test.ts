@@ -199,3 +199,49 @@ it("reads advisory createdBlock hints from GET /v1/vaults/{vault} and ignores ma
   ).resolves.toBeUndefined();
   await expect(readIndexerVaultCreatedBlock({}, vault)).resolves.toBeUndefined();
 });
+
+it("skips the lazy hintBlock indexer lookup whenever factoryIsVault answers true or false", async () => {
+  const hintResolver = vi.fn(async () => 250n);
+
+  const yesClient = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: vi.fn().mockResolvedValue(true),
+    getBlockNumber: vi.fn(),
+    getLogs: vi.fn(),
+  } as unknown as PublicClient;
+  await expect(
+    verifyVaultOrigin(yesClient, { ...baseSepoliaConfig, factory, factoryDeployBlock: 100n }, vault, {
+      hintBlock: hintResolver,
+    }),
+  ).resolves.toMatchObject({ status: "verified", factory });
+  expect(hintResolver).not.toHaveBeenCalled();
+
+  const noClient = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: vi.fn().mockResolvedValue(false),
+    getBlockNumber: vi.fn(),
+    getLogs: vi.fn(),
+  } as unknown as PublicClient;
+  await expect(
+    verifyVaultOrigin(noClient, { ...baseSepoliaConfig, factory, factoryDeployBlock: 100n }, vault, {
+      hintBlock: hintResolver,
+    }),
+  ).resolves.toMatchObject({ status: "unverified" });
+  expect(hintResolver).not.toHaveBeenCalled();
+
+  // Only when isVault is unavailable (pre-hardening factory) does verifyVaultOrigin invoke the lazy hintBlock callback.
+  const fallbackClient = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: legacyFactory(),
+    getBlockNumber: vi.fn(),
+    getLogs: vi.fn().mockResolvedValue([
+      { address: factory, args: { vault, owner }, blockNumber: 250n, transactionHash: "0xabc" },
+    ]),
+  } as unknown as PublicClient;
+  await expect(
+    verifyVaultOrigin(fallbackClient, { ...baseSepoliaConfig, factory, factoryDeployBlock: 100n }, vault, {
+      hintBlock: hintResolver,
+    }),
+  ).resolves.toMatchObject({ status: "verified", factory, blockNumber: 250n });
+  expect(hintResolver).toHaveBeenCalledTimes(1);
+});

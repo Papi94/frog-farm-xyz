@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { HireWakeupScene } from "@/components/SignedFlowState";
 import { hederaTestnetConfig } from "@/config/chains";
 import type { ActivityPage, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
 import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
@@ -19,6 +20,7 @@ import {
   mergeActivityPages,
   planExecutionRefresh,
   resolveTradeSide,
+  resolveVaultNowSeconds,
   selectLatestVerifiedReport,
 } from "./vaultAdapters";
 import { VaultActivityFeed } from "./VaultActivityFeed";
@@ -120,6 +122,7 @@ describe("VaultDashboard money-first mount", () => {
         config: hederaTestnetConfig,
         vaultName: "Treasury Vault",
         nowSeconds: BigInt(summary.asOf.time),
+        origin: { status: "verified" },
         summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
         heartbeat: {
           status: "ready",
@@ -188,6 +191,7 @@ describe("VaultDashboard money-first mount", () => {
         config: hederaTestnetConfig,
         vaultName: "Trend Vault",
         nowSeconds: BigInt(summary.asOf.time),
+        origin: { status: "verified" },
         summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
         heartbeat: { status: "not-available", verifiedReports: [], verifiedLiveness: null },
         history: { status: "not-available", range: "7d" },
@@ -215,6 +219,7 @@ describe("VaultDashboard money-first mount", () => {
         config: hederaTestnetConfig,
         vaultName: "Starter Vault",
         nowSeconds: BigInt(summary.asOf.time),
+        origin: { status: "verified" },
         summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
         heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
         history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
@@ -299,17 +304,21 @@ describe("VaultDashboard money-first mount", () => {
     expect(errorText).toContain("HTTP 503");
     expect(errorText).toContain("Vault activity read failed");
 
-    // Stale indexer summary (10 minutes behind on-chain block timestamp)
+    // Disconnected visitor (no RPC nowSeconds) still gets stale-summary banner via wall-clock comparison
     const summary = loadSummary("trench-digger-take-profit");
-    const staleNow = BigInt(summary.asOf.time) + 600n;
-    expect(detectStaleSummary(summary, staleNow, summary.asOf.block).isIndexerStale).toBe(true);
+    const disconnectedNow = resolveVaultNowSeconds(undefined, (Number(summary.asOf.time) + 600) * 1000);
+    expect(disconnectedNow).toBe(BigInt(summary.asOf.time) + 600n);
+    expect(resolveVaultNowSeconds(BigInt(summary.asOf.time) + 30n, (Number(summary.asOf.time) + 600) * 1000)).toBe(
+      BigInt(summary.asOf.time) + 30n,
+    );
+    expect(detectStaleSummary(summary, disconnectedNow, summary.asOf.block).isIndexerStale).toBe(true);
 
     const staleText = stripTags(
       renderToStaticMarkup(
         createElement(VaultDashboard, {
           config: hederaTestnetConfig,
           vaultName: "My Vault",
-          nowSeconds: staleNow,
+          nowSeconds: disconnectedNow,
           summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
           heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
           history: {
@@ -794,47 +803,101 @@ describe("Live preview fixes L1, L2, L4, L5", () => {
       hireHref: `/permissions?vault=${summary.vault}`,
     };
 
-    const checkingText = stripTags(
-      renderToStaticMarkup(createElement(VaultDashboard, { ...baseProps, origin: { status: "checking" } })),
+    const checkingHtml = renderToStaticMarkup(
+      createElement(VaultDashboard, { ...baseProps, origin: { status: "checking" } }),
     );
+    const checkingText = stripTags(checkingHtml);
     expect(checkingText).toContain("Worth today");
     expect(checkingText).toContain("Checking origin…");
     expect(checkingText).not.toContain("Origin verified");
+    expect(checkingText).not.toContain("What can I do with my money right now?");
+    expect(checkingHtml).not.toContain("/withdraw?vault=");
+    expect(checkingHtml).not.toMatch(/<button[^>]*>[\s\S]*?Deposit[\s\S]*?<\/button>/);
 
-    const verifiedText = stripTags(
-      renderToStaticMarkup(createElement(VaultDashboard, { ...baseProps, origin: { status: "verified" } })),
+    const unspecifiedHtml = renderToStaticMarkup(createElement(VaultDashboard, { ...baseProps }));
+    const unspecifiedText = stripTags(unspecifiedHtml);
+    expect(unspecifiedText).not.toContain("What can I do with my money right now?");
+    expect(unspecifiedHtml).not.toContain("/withdraw?vault=");
+    expect(unspecifiedHtml).not.toMatch(/<button[^>]*>[\s\S]*?Deposit[\s\S]*?<\/button>/);
+
+    const verifiedHtml = renderToStaticMarkup(
+      createElement(VaultDashboard, { ...baseProps, origin: { status: "verified" } }),
     );
+    const verifiedText = stripTags(verifiedHtml);
     expect(verifiedText).toContain("Origin verified");
     expect(verifiedText).toContain("What can I do with my money right now?");
+    expect(verifiedHtml).toContain("/withdraw?vault=");
+    expect(verifiedHtml).toMatch(/<button[^>]*>[\s\S]*?Deposit[\s\S]*?<\/button>/);
 
-    const failedText = stripTags(
-      renderToStaticMarkup(
-        createElement(VaultDashboard, {
-          ...baseProps,
-          origin: { status: "error", message: "RPC timeout", onRetry: () => undefined },
-        }),
-      ),
+    const failedHtml = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        ...baseProps,
+        origin: { status: "error", message: "RPC timeout", onRetry: () => undefined },
+      }),
     );
+    const failedText = stripTags(failedHtml);
     expect(failedText).toContain("Origin check failed");
     expect(failedText).toContain("Owner actions stay off until origin verification succeeds.");
     expect(failedText).not.toContain("Origin verified");
+    expect(failedText).not.toContain("What can I do with my money right now?");
+    expect(failedHtml).not.toContain("/withdraw?vault=");
+    expect(failedHtml).not.toMatch(/<button[^>]*>[\s\S]*?Deposit[\s\S]*?<\/button>/);
 
-    const unverifiedText = stripTags(
-      renderToStaticMarkup(
-        createElement(VaultDashboard, {
-          ...baseProps,
-          origin: {
-            status: "unverified",
-            reason: "No VaultCreated event found.",
-            vault: summary.vault,
-          },
-        }),
-      ),
+    const unverifiedHtml = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        ...baseProps,
+        origin: {
+          status: "unverified",
+          reason: "No VaultCreated event found.",
+          vault: summary.vault,
+        },
+      }),
     );
+    const unverifiedText = stripTags(unverifiedHtml);
     expect(unverifiedText).toContain("Unverified vault");
     expect(unverifiedText).toContain("Not a Frog Farm vault from the configured factory.");
     expect(unverifiedText).not.toContain("Origin verified");
     expect(unverifiedText).not.toContain("What can I do with my money right now?");
+    expect(unverifiedHtml).not.toContain("/withdraw?vault=");
+    expect(unverifiedHtml).not.toMatch(/<button[^>]*>[\s\S]*?Deposit[\s\S]*?<\/button>/);
+
+    // EndStateCard actions stay OFF during checking/error and render ONLY when verified.
+    const sellOnlySummary = loadSummary("weathervane-sell-only");
+    const checkingEndStateText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          ...baseProps,
+          summary: { status: "ready", data: sellOnlySummary, indexedBlock: sellOnlySummary.asOf.block },
+          origin: { status: "checking" },
+        }),
+      ),
+    );
+    expect(checkingEndStateText).toContain("Buying is stopped");
+    expect(checkingEndStateText).not.toContain("Stop Weathervane");
+    expect(checkingEndStateText).not.toContain("Take my money out");
+
+    // HireWakeupScene uses neutral "Swapped" when execution side is unresolved.
+    const swapWakeupText = stripTags(
+      renderToStaticMarkup(
+        createElement(HireWakeupScene, {
+          config: hederaTestnetConfig,
+          farmhand: "trench-digger",
+          kind: "hosted",
+          onChainConfirmed: true,
+          settingsBound: true,
+          latestExecution: {
+            side: "swap",
+            amountInLabel: "100 tUSDC",
+            amountOutLabel: "0.002 tWBTC",
+            txHash: "0x1111111111111111111111111111111111111111111111111111111111111111",
+          },
+          primary: { label: "Open vault", href: "/vault" },
+        }),
+      ),
+    );
+    expect(swapWakeupText).toContain("Swapped 100 tUSDC for 0.002 tWBTC");
+    expect(swapWakeupText).not.toContain("Bought ");
+    expect(swapWakeupText).not.toContain("Sold ");
   });
 
   it("L2: offers a Check again retry button on temporary /history 404 and hides it when indexer is not configured", () => {

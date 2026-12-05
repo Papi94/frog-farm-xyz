@@ -145,8 +145,9 @@ export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, 
     initialData: scanned,
     queryFn: async ({ signal }) => {
       if (scanned) return scanned;
-      const hintBlock = await readIndexerVaultCreatedBlock(config, vault!, signal);
-      return verifyVaultOrigin(client!, config, vault!, hintBlock !== undefined ? { hintBlock } : undefined);
+      return verifyVaultOrigin(client!, config, vault!, {
+        hintBlock: () => readIndexerVaultCreatedBlock(config, vault!, signal),
+      });
     },
   });
 }

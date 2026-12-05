@@ -17,6 +17,7 @@ import { useTx, useWatchedVaults } from "@/lib/hooks";
 import { extractConfirmedVault, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
 import type { TxState } from "@/lib/tx";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
+import { VaultCreationDripCard } from "./FaucetCard";
 import { Icon } from "./icons";
 import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
 import { SpotArt } from "./SpotArt";
@@ -506,6 +507,8 @@ export function PlantFarmModal({
           </div>
 
           <div className="stack">
+            <VaultCreationDripCard />
+
             {!config.factory && (
               <Notice kind="warning">
                 <strong>Not deployed on {config.name} yet.</strong>{" "}
