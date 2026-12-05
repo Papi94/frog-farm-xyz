@@ -87,7 +87,7 @@ Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Is
 | 5 | `basket-target-total` | weathervane v1 | The basket targets sum to more than 90. | `/basket` |
 | 6 | `trim-not-above-target` | weathervane v1 | `trimAbovePct` ≤ `targetPct`. | `/basket/i/trimAbovePct` |
 | 7 | `band-outside-range` | balancer | `targetPct − bandPts < 1` or `targetPct + bandPts > 99`. | `/basket/i/targetPct` |
-| 8 | `execution-unavailable` | weathervane v1 | `execution` is `orders`, which needs vault v2. | `/execution` |
+| 8 | `execution-unavailable` | weathervane v1 | `execution` is `orders`, which the deployed vault does not support. | `/execution` |
 | 9 | `chain-mismatch` | all, permit | `chainId` differs from the permit's chain. | `/chainId` |
 | 10 | `buy-not-granted` | all, permit | No live grant `stable → asset`. | `/assets/i`, `/basket/i/asset`, or `/asset` |
 | 11 | `sell-not-granted` | balancer, weathervane (v1 and v2), trench-digger v2 with `exit.mode` `takeProfit`, permit | No live grant `asset → stable`. A Trench Digger that holds (v1, or v2 with `exit` absent or `hold`) never sells and needs none. | `/assets/i`, `/basket/i/asset`, or `/asset` |

@@ -12,7 +12,7 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `farm-map.webp` | 1200 × 800 · 183,300 B | Below-the-fold landing map illustration |
 | `farm-atlas.webp` | 1536 × 1024 · 160,382 B | Farm workspace background. HTML plot positions align with its four beds |
 | `frog-farm-logo-128.webp` | 128 × 128 | Header logo and the Base fallback Farmhand avatar |
-| `farmhand-hash.webp` | 640 × 640 | Hopper (Hedera testnet demo Farmhand): passport and catalogue portrait |
+| `farmhand-hash.webp` | 640 × 640 | Hopper (originally the Hedera testnet demo Farmhand, now an SDK example): passport and catalogue portrait |
 | `farmhand-hash-128.webp` | 128 × 128 | Hopper avatar |
 | `field-rest.webp` | 640 × 640, transparent | Empty and waiting states |
 | `permission-gate.webp` | 640 × 640, transparent | Permission and owner-boundary components |

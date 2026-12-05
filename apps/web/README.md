@@ -135,7 +135,7 @@ The browser checks reporter and operator signatures locally and reads the grant 
 
 ## Farmhand schema
 
-The Stock Trader v1 parameter schema is a minimal local copy at [`src/farmhands/stock-trader.v1.json`](src/farmhands/stock-trader.v1.json), because `schemas/` has no published Farmhand schemas on this branch yet. When `schemas/` provides the canonical file, point the import in [`src/farmhands/schema.ts`](src/farmhands/schema.ts) at it and delete the local copy. The form renderer supports a deliberately small JSON Schema subset (flat object; string with `enum`/`pattern`/length; integer and number with bounds; boolean) and rejects schemas that use anything else.
+The shipped Farmhands' parameter schemas are in [`schemas/farmhands/`](../../schemas/farmhands/). [`src/farmhands/stock-trader.v1.json`](src/farmhands/stock-trader.v1.json) is a local copy kept from the original orchestrator, whose Stock Trader was not shipped. The form renderer supports a deliberately small JSON Schema subset (flat object; string with `enum`/`pattern`/length; integer and number with bounds; boolean) and rejects schemas that use anything else.
 
 ## Tests
 

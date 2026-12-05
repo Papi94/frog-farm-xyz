@@ -327,12 +327,12 @@ Each commit written or co-written by an AI agent names the model in a `Co-Author
 
 DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of pull requests. It wrote no commits.
 
-The planning specs, strategy studies, reviews, the PR review prompt and the agent briefs are in [docs/planning](docs/planning/README.md), lightly redacted for publication.
+The planning specs, strategy studies, reviews and the PR review prompt are in [docs/planning](docs/planning/README.md), lightly redacted for publication.
 
 ### Runtime AI components
 
 - **Farmhands** decide by deterministic rules. No model starts, sizes or changes a trade.
-- **Decision model, optional and off by default.** Liquid's `liquid/d1.3-ultra-20261130` through OpenRouter's Decisions API can veto a Weathervane buy, never a sell. It is asked twice with the options in opposite orders, and it sees four typed facts, such as a trend-distance bucket, never prices, addresses or text ([`weathervane/model.go`](backend/farmhands/weathervane/model.go)). The Stock Trader orchestrator can use the same model or TypeSafe JEV as its provider.
+- **Decision model, optional and off by default.** Liquid's `liquid/d1.3-ultra-20261130` through OpenRouter's Decisions API can veto a Weathervane buy, never a sell. It is asked twice with the options in opposite orders, and it sees four typed facts, such as a trend-distance bucket, never prices, addresses or text ([`weathervane/model.go`](backend/farmhands/weathervane/model.go)). The original orchestrator in `backend/cmd/farmhand` can use the same model or TypeSafe JEV as its provider.
 - **Bring-your-own agents** are the owner's own models. The Hedera proof above used DeepSeek V4.1 Flash through OpenCode. The hosted skill those agents read was written by Claude.
 - **Test wallets.** In the end-to-end tests, a scripted MetaMask driver signed as the testnet owner, including the pairing transaction above. A real owner signs in their own wallet.
 - **Artwork.** The illustrations in `apps/web/public/art` were generated with ImageGen from written prompt briefs ([ASSETS.md](apps/web/public/art/ASSETS.md)).

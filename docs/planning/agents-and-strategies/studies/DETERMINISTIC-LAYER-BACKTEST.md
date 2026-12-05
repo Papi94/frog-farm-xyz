@@ -2,7 +2,7 @@
 
 > Planning document from the hackathon (Dec 2026), lightly redacted for publication.
 >
-> **Partly superseded: this backtest covers the first roster (Hopper, Weathervane 1.1). The shipped roster is Weathervane (`regime-switch-2.0.0`) and Trench Digger; Hopper became an SDK example.**
+> This backtest covers the first roster's rule layer: Hopper, Balancer and Weathervane 1.1. Their results mostly tracked the BTC price move, which is why hosted Farmhands stayed on testnet. The shipped roster is Weathervane (`regime-switch-2.0.0`) and Trench Digger. Hopper is now an SDK example.
 
 Generated 2026-12-04 07:08 UTC by `<tmp>/ff-backtest/backtest.py` (python3 -I, stdlib only). Every number below is in `results.json`.
 
@@ -29,7 +29,6 @@ Generated 2026-12-04 07:08 UTC by `<tmp>/ff-backtest/backtest.py` (python3 -I, s
 - max_drawdown_usd = largest peak-to-trough fall of the book result. churn_fees = 2 x cost x min(buy volume, sell volume). churn_burn = churn fees > 3% of all budget granted in the period. fees_turned_gain_into_loss = result < 0 but result + fees >= 0.
 - Periods start a fresh hire at the period start; signals may use earlier data (warm-up). Weathervane cannot trade until 32 completed days of history exist (first possible tick in late Dec 2024), so 2024Q4 is mostly warm-up for it.
 - Daily close = close of the 23:00 UTC candle; MA7/MA30/typ use completed days only (no look-ahead).
-- **Blue Chip is not backtested.** No NVDA price history was supplied, and its rules depend on the NYSE session calendar, halts, earnings dates and a Base Chainlink feed history. Substituting BTC or ETH would test a different strategy. Its listed backtest plan (walk the Chainlink Coinbase NVDA feed via getRoundData) remains open.
 
 Primary configuration: **BTC, Hedera adapter cost (oracle -0.5%), stepped oracle, permits renewed at expiry, parks resume after 7 days.** Other configurations are in the sensitivity tables and in results.json.
 
@@ -263,7 +262,7 @@ One permit, then idle until Dec 2026. Weathervane shows 0 trades because its 7-d
 | wv_40pct_model_never | hedera | +0.00 | 0 | 0.00 | - |
 | wv_40pct_model_never | mainnet | +0.00 | 0 | 0.00 | - |
 
-## ETH (robustness check with unchanged parameters; Hopper/Balancer WETH variants are planned for Base)
+## ETH (robustness check with unchanged parameters)
 
 | Strategy | Cost | Period | ETH move | Result | vs held | Trades | Fees | Max DD | Parks |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
