@@ -1,8 +1,8 @@
 ---
 slug: what-frog-farm-is
 title: What Frog Farm is
-eyebrow: Guide 1 of 8
-summary: A plain overview of your vault, Farmhands, signed permissions, and how a trade runs.
+eyebrow: Guide 1 of 9
+summary: A plain overview of your vault, your own agent or a Farmhand, on-chain permissions, and how a trade runs.
 readTime: 2 min read
 art: pageIntro
 ctaLabel: Open app
@@ -11,38 +11,41 @@ ctaHref: /
 
 ## The short version
 
-Frog Farm lets automated Farmhands trade inside limits enforced by your own smart contract.
+Frog Farm lets a trading agent work inside limits that your own smart contract enforces. You keep custody the whole time.
 
-- **Your vault** is a personal smart contract that only your wallet controls. Only you can withdraw funds.
-- **Farmhands** are automated traders. Once you hire a Farmhand, it can swap inside the limits you sign and cannot move money anywhere else.
-- **Permissions** are the signed rules your vault enforces on-chain: token pair, per-trade cap, total budget, trades per 6-hour window, and expiry.
-- **The price check** is a rule built into your vault that blocks trades filling too far below the Chainlink price.
+- **Your vault** is a personal smart contract that only your wallet controls. Only you can withdraw.
+- **Your own agent** comes first. Connect Claude Code, OpenCode, or any MCP client with the hosted Frog Farm skill.
+- **A Farmhand** is a ready-made agent that Frog Farm runs for you. Weathervane and Trench Digger are live on the testnets. You can hire one or start your own agent from a matching template.
+- **Permissions** are the on-chain limits you sign for an agent: token pair, route, per-trade cap, total budget, trades per window, and expiry. You can revoke them at any time.
+- **Protections** are price checks on every trade. The Chainlink price check runs inside your vault and is on by default for each token.
+- **Signed reports** explain what an agent checked and why. Your browser verifies each signature.
 
 :::callout warning | Honest about risk
-Farmhands can lose money. Your vault limits how much.
+Agents can lose money. Your vault limits how much.
 :::
 
-## Four steps to get started
+## Get started
 
 1. **Connect wallet.** Use your own browser wallet. Frog Farm never holds your keys.
-2. **Create vault.** Deploy your personal smart contract on **Base Sepolia** or **Hedera testnet**.
-3. **Deposit.** Move tokens from your wallet into your vault on the **Vault** screen.
-4. **Hire a Farmhand.** Choose a Farmhand, set caps and expiry, and sign on **Permissions**.
+2. **Get test funds.** On Hedera testnet, open **Test funds** and paste your address. On Base Sepolia, connect your wallet there and claim test tokens. See [Networks and test funds](/docs/networks).
+3. **Create vault.** Deploy your personal vault on **Hedera testnet** or **Base Sepolia**.
+4. **Deposit.** Move tokens from your wallet into your vault on the **Vault** screen.
+5. **Choose an agent.** Pair your own agent on **Agents**, or hire Weathervane or Trench Digger on **Ready-made agents**. Either way, you sign the limits.
 
-## How a trade moves from Farmhand to vault
+## How a trade moves from agent to vault
 
-Every trade runs through off-chain Farmhand checks first, then hits your on-chain vault limits before any tokens move.
+Every trade runs through the agent's own checks first. Then your vault checks its on-chain limits before any tokens move.
 
-Switch between **Weathervane** and **Trench Digger**, or test a News Gate pause and vault blocks below.
+The example below uses the two Farmhands. Your own agent goes through the same vault checks. Switch between **Weathervane** and **Trench Digger**, or test a News Gate pause and vault blocks.
 
 :::viz trade-journey
 :::
 
-## The Farmhands at a glance
+## The agents at a glance
 
 :::viz roster-brief
 :::
 
 ## Next step
 
-Read [Your vault](/docs/your-vault) to create and fund your vault before you hire a Farmhand.
+Read [Your vault](/docs/your-vault) to create and fund your vault before you connect an agent.

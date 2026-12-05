@@ -112,7 +112,7 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       x: 68,
       y: 128,
       summary:
-        "Checks your chosen dip triggers, default 5% in 24 hours, 15% below the 30-day high, or 7% below the 20-day average, with Coinbase prices cross-checked against Chainlink. Never sells.",
+        "Checks your chosen dip triggers, default 5% in 24 hours, 15% below the 30-day high, or 7% below the 20-day average, with Coinbase prices cross-checked against Chainlink. Holds what it buys unless you chose take profit.",
       passDetail: "Price dropped 5.4% in 24 hours and Coinbase agrees with Chainlink within 0.3%. Prepares a 100 USDC buy.",
     },
     {

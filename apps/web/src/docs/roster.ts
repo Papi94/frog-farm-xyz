@@ -44,6 +44,10 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
         lead: "Protected by the News Gate.",
         text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
       },
+      {
+        lead: "Optional final-day exit.",
+        text: "If you turn on Sell back to cash before the plan ends, it stops buying and sells back to cash in the last 24 hours of your plan.",
+      },
     ],
     riskNote:
       "Honest risk: It can lose money, it lags simply holding during strong rallies, choppy markets cause repeated small losses, and its past edge came from a few large trend moves that may not repeat.",
@@ -77,6 +81,10 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
       {
         lead: "Protected by the News Gate.",
         text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks.",
+      },
+      {
+        lead: "Hold or take profit.",
+        text: "By default it holds what it buys. Or choose Take profit: once its position is up by your target, it sells 25%, 50%, or all of it back to cash, then stops buying or keeps buying dips.",
       },
     ],
   },

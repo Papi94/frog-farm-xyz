@@ -32,7 +32,7 @@ export function RosterFullView() {
               <td>
                 <strong>Bring your own agent</strong>
               </td>
-              <td>Your own coding agent connected to our hosted skill</td>
+              <td>Your own agent connected to the hosted skill and the frogfarm-agent MCP server</td>
               <td>Per permissions</td>
               <td>{BYO_AVAILABILITY}</td>
             </tr>
@@ -68,10 +68,10 @@ export function RosterBriefView() {
         </li>
       ))}
       <li>
-        <strong>Bring your own agent</strong> is live on Hedera testnet and Base Sepolia and lets you connect your own
-        agent using a wallet you bring yourself. Read full details in{" "}
-        <Link href="/docs/the-agents" className="docs-link">
-          The Farmhands
+        <strong>Bring your own agent</strong> connects Claude Code, OpenCode, or any MCP client to your vault with
+        wallets you create yourself. Read full details in{" "}
+        <Link href="/docs/bring-your-own-agent" className="docs-link">
+          Bring your own agent
         </Link>
         .
       </li>
