@@ -11,8 +11,10 @@ ADAPTER=0x53f83578D4CB189659D8ec6192879Cc6A6f47736 OPERATOR=<operator> EXPIRY=<u
   forge script script/PrepareOwnerCalls.s.sol
 ```
 
-The fork tests apply exactly this calldata (built by `script/OwnerCalls.sol`) to a new factory vault, the deployed
-vault `0xdaef…dfac` and FrogVault from main, then run a supply and withdraw round trip as the operator.
+The fork test `test_fork_ownerCallsFile_exactBytes` checks every hex block below by hash, applies them to new
+factory vaults (3a and the 3b multicall), and runs a supply and withdraw round trip through the deployed adapter as
+each operator. The other fork tests use the same builder (`script/OwnerCalls.sol`) with a local adapter and a relative
+expiry, against a new factory vault, the deployed vault `0xdaef…dfac` and FrogVault from main.
 
 ## Fixed values
 
@@ -123,7 +125,8 @@ Grant ids are `nextGrantId()` before step 3 (supply) and that + 1 (withdraw). De
 
 ```
 execute(<supplyGrantId>,   10000000, 0, 0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000008bab6d1b75f19e9ed9fce8b9bd338844ff79ae27, <deadline>)
-execute(<withdrawGrantId>, <aUSDC amount ≤ 10000000>, 0, 0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000008bab6d1b75f19e9ed9fce8b9bd338844ff79ae27, <deadline>)
+execute(<withdrawGrantId>, <aUSDC amount ≤ 10000000 and ≤ the vault's aUSDC balance>, 0, 0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000008bab6d1b75f19e9ed9fce8b9bd338844ff79ae27, <deadline>)
 ```
 
-A minAmountOut of 0 is safe: the vault raises it to the Chainlink floor, 98% of the input.
+A 10 USDC supply may mint 9,999,999 aUSDC (Aave rounds the mint down), so read the vault's aUSDC balance and
+withdraw no more than that. A minAmountOut of 0 is safe: the vault raises it to the Chainlink floor, 98% of the input.

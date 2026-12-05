@@ -1,7 +1,7 @@
 # Aave V3 supply adapter (example agent-built adapter)
 
 An example of the "agent-built adapters" flow. An agent built this adapter from the
-[adapter template](../template/) rules so that a Frog Farm vault can lend its idle USDC on Aave V3 and take it
+[adapter template](../template/) rules (the template is added by PR #103; the link works once #103 merges) so that a Frog Farm vault can lend its idle USDC on Aave V3 and take it
 back. It is deployed and verified on Base Sepolia. The vault contract did not change: the adapter fits the existing
 `ISwapAdapter.swap` interface, and every vault check still applies.
 
@@ -55,9 +55,11 @@ the trade.
   most the gap between the oracle value and the floor (2% here) on volume up to the grant's budget. It can never
   withdraw from the vault.
 - **Aave risk.** Supplied USDC is lent out on Aave. If the reserve is fully borrowed, a withdrawal can revert until
-  liquidity returns. Aave governance can freeze or pause the reserve. Bad debt on Aave would make aUSDC worth less
-  than USDC, and the vault's floor, which prices aUSDC as USDC, would then refuse withdrawals rather than accept the
-  loss silently.
+  liquidity returns. Aave governance can freeze or pause the reserve. The vault does not detect a loss in aUSDC's
+  market value: it prices aUSDC with the USDC / USD feed, so if bad debt on Aave made aUSDC worth less than USDC, the
+  vault would still value it, hold it and supply into it at par. A withdrawal that Aave pays 1:1 passes the floor
+  whatever aUSDC's market value is. Only a withdrawal paid more than 2% below par, or a lack of Pool liquidity, makes
+  it revert.
 - **Same-feed pricing.** Pricing aUSDC with the USDC / USD feed assumes 1:1 redemption, which Aave maintains while
   the reserve is solvent. Interest makes the aUSDC balance grow; it is not a price change.
 - **Collateral flag.** Aave marks the first supply as collateral for the vault. The vault never borrows, so this has
@@ -102,25 +104,28 @@ forge test                                   # unit tests, offline
 BASE_SEPOLIA_FORK_TESTS=true forge test -vv  # plus the Base Sepolia fork tests
 ```
 
-Results on 2026-12-05 (Foundry 1.10.1), 25 passed, 0 failed:
+Results on 2026-12-05 (Foundry 1.10.1), 26 passed, 0 failed:
 
 - `test/AaveV3SupplyAdapter.t.sol`: 19 offline unit tests against a mock Pool and aToken with Aave V3.5 rounding.
   - Covers every template rule: pays the caller, exact pull with a looser approval, refund, stray dust, fee-on-transfer input, no admin surface or dangerous opcodes.
   - Route, direction, Pool and constructor checks.
   - The rounding fix at the Base Sepolia index.
-  - A 5,000-run fuzz of the round trip.
-- `test/AaveV3SupplyAdapter.fork.t.sol`: 6 tests against the real Aave Pool, aUSDC, faucet and Chainlink feed. Each applies the exact calldata from `OWNER-CALLS.md`, funds the vault from the faucet, and has the operator supply 10 USDC and withdraw it. They check that:
+  - A 5,000-run fuzz of the round trip (`[fuzz] runs = 5000` in `foundry.toml`).
+- `test/AaveV3SupplyAdapter.fork.t.sol`: 7 tests against the real Aave Pool, aUSDC, faucet and Chainlink feed. Owner calls come from `script/OwnerCalls.sol`, the same builder and values as `OWNER-CALLS.md`. Each test funds the vault from the faucet, and has the operator supply 10 USDC and withdraw it. They check that:
   - aUSDC lands in the vault, and the oracle floor is met;
   - the vault pays exactly 10 USDC, and never loses more aUSDC than `amountIn`;
   - no allowance or balance is left.
 
-  The six tests:
+  The seven tests:
+  - `test_fork_ownerCallsFile_exactBytes`: the exact bytes in `OWNER-CALLS.md`, with the deployed adapter and expiry `1796688000`, checked by hash. It applies them to two new factory vaults owned by the demo account and round-trips each through the deployed adapter: the separate calls with the BYO operator (3a), and `setAdapter` then the multicall with the house operator (3b);
+  - the deployed adapter's runtime code equals this source.
+
+  The other five use a locally deployed copy of the adapter and an expiry three days after the fork block, so their bytes differ from the file:
   - a new vault from the deployed factory, owned by the demo account, with the BYO operator;
   - the deployed vault `0xdaef…dfac` with the house operator;
   - `FrogVault` from `contracts/src` on main with `requireOracle`;
   - 12 odd withdrawal sizes against the live index;
-  - grant scoping (operator, route, cap);
-  - the deployed adapter: its runtime code equals this source, and the round trip passes through it.
+  - grant scoping (operator, route, cap).
 
 ## Rebuild, deploy and verify
 

@@ -21,8 +21,9 @@ interface IVaultViews {
 
 /// @notice AaveV3SupplyAdapter against the real Aave V3 Pool, aUSDC, faucet and Chainlink USDC / USD feed on Base
 /// Sepolia, driven through real FrogVaults: a new vault from the deployed factory (the code the demo vault will run),
-/// the existing deployed demo vault 0xdaef…dfac, and FrogVault from contracts/src on main. The owner calls are the
-/// exact calldata from script/OwnerCalls.sol. Owner and operator are pranked; nothing is broadcast.
+/// the existing deployed demo vault 0xdaef…dfac, and FrogVault from contracts/src on main. Owner calls come from
+/// script/OwnerCalls.sol; test_fork_ownerCallsFile_exactBytes applies the exact bytes in OWNER-CALLS.md through the
+/// deployed adapter. Owner and operator are pranked; nothing is broadcast.
 /// @dev Run with:
 ///   BASE_SEPOLIA_FORK_TESTS=true forge test --match-path test/AaveV3SupplyAdapter.fork.t.sol -vv
 /// Set BASE_SEPOLIA_RPC_URL to override the public RPC.
@@ -32,6 +33,8 @@ contract AaveV3SupplyAdapterForkTest is Test {
     /// 67_666_133.
     address internal constant DEPLOYED_ADAPTER = 0x53f83578D4CB189659D8ec6192879Cc6A6f47736;
     uint256 internal constant DEPLOYED_BLOCK = 67_666_200;
+    /// @dev The grant expiry in OWNER-CALLS.md, 2026-12-08 00:00 UTC.
+    uint64 internal constant OWNER_CALLS_EXPIRY = 1_796_688_000;
     address internal constant DEMO_OWNER = 0xE56F8aa50A51d126c059fD18A1Cb0b80d3BfFceF;
     address internal constant BYO_OPERATOR = 0xd24FdD231236A1DdDF7b8313215Fd611405c92f2;
     address internal constant HOUSE_OPERATOR = 0x8959eCE1CC5B6B330598141D82258E96c45Fd05b;
@@ -48,17 +51,25 @@ contract AaveV3SupplyAdapterForkTest is Test {
         adapter = new AaveV3SupplyAdapter(IAaveV3Pool(A.POOL), A.USDC, A.A_USDC);
     }
 
-    /// @dev Applies the prepared owner calls, in the order the owner signs them, and returns the two grant ids.
+    /// @dev Applies owner calls built by script/OwnerCalls.sol, in the order the owner signs them, for the adapter
+    /// under test and an expiry three days after the fork block, then funds the vault from the faucet. These are the
+    /// same builder and values as OWNER-CALLS.md but not its exact bytes, which name the deployed adapter and a fixed
+    /// expiry; test_fork_ownerCallsFile_exactBytes applies those.
     function _setUpVault(address vault, address owner, address operator) internal returns (uint256 supplyId) {
+        bytes[] memory calls = new bytes[](3);
+        calls[0] = A.setTokensCall();
+        calls[1] = A.setAdapterCall(address(adapter));
+        calls[2] = A.grantCall(operator, address(adapter), uint64(block.timestamp + 3 days));
+        return _applyOwnerCalls(vault, owner, calls);
+    }
+
+    function _applyOwnerCalls(address vault, address owner, bytes[] memory calls) internal returns (uint256 supplyId) {
         supplyId = IFrogVaultOwner(vault).nextGrantId();
-        vm.startPrank(owner);
-        (bool ok,) = vault.call(A.setTokensCall());
-        assertTrue(ok, "setTokens");
-        (ok,) = vault.call(A.setAdapterCall(address(adapter)));
-        assertTrue(ok, "setAdapter");
-        (ok,) = vault.call(A.grantCall(operator, address(adapter), uint64(block.timestamp + 3 days)));
-        assertTrue(ok, "grant");
-        vm.stopPrank();
+        for (uint256 i; i < calls.length; ++i) {
+            vm.prank(owner);
+            (bool ok,) = vault.call(calls[i]);
+            assertTrue(ok, "owner call reverted");
+        }
         // The open Aave faucet mints test USDC to anyone; this is the ready-to-run funding step.
         IAaveFaucet(A.FAUCET).mint(A.USDC, vault, A.BUDGET);
     }
@@ -112,16 +123,51 @@ contract AaveV3SupplyAdapterForkTest is Test {
         _roundTrip(vault, BYO_OPERATOR, id);
     }
 
-    /// @notice The adapter deployed on Base Sepolia is this source, and the demo path works through it.
-    function test_fork_deployedAdapter_matchesSourceAndRoundTrips() public {
+    /// @notice The adapter deployed on Base Sepolia is this source.
+    function test_fork_deployedAdapter_matchesSource() public {
         vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), DEPLOYED_BLOCK);
         AaveV3SupplyAdapter local = new AaveV3SupplyAdapter(IAaveV3Pool(A.POOL), A.USDC, A.A_USDC);
         assertEq(DEPLOYED_ADAPTER.code, address(local).code, "deployed runtime code differs from this source");
+    }
+
+    /// @notice The exact bytes in OWNER-CALLS.md, for the deployed adapter and expiry 1796688000, checked by hash and
+    /// applied to new factory vaults owned by the demo account: the separate calls with the BYO operator (3a), and
+    /// setAdapter then the multicall with the house operator (3b). Each vault then round-trips through the deployed
+    /// adapter.
+    function test_fork_ownerCallsFile_exactBytes() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), DEPLOYED_BLOCK);
         adapter = AaveV3SupplyAdapter(DEPLOYED_ADAPTER);
 
-        address vault = IFrogVaultFactory(A.VAULT_FACTORY).createVault(DEMO_OWNER);
-        uint256 id = _setUpVault(vault, DEMO_OWNER, BYO_OPERATOR);
-        _roundTrip(vault, BYO_OPERATOR, id);
+        bytes memory setTokens = A.setTokensCall();
+        bytes memory setAdapter = A.setAdapterCall(DEPLOYED_ADAPTER);
+        bytes memory grantByo = A.grantCall(BYO_OPERATOR, DEPLOYED_ADAPTER, OWNER_CALLS_EXPIRY);
+        bytes memory grantHouse = A.grantCall(HOUSE_OPERATOR, DEPLOYED_ADAPTER, OWNER_CALLS_EXPIRY);
+        bytes[] memory batch = new bytes[](2);
+        batch[0] = setTokens;
+        batch[1] = grantHouse;
+        bytes memory multicallHouse = abi.encodeCall(IFrogVaultOwner.multicall, (batch));
+        batch[1] = grantByo;
+        bytes memory multicallByo = abi.encodeCall(IFrogVaultOwner.multicall, (batch));
+
+        // keccak256 of each hex block in OWNER-CALLS.md, in file order.
+        assertEq(keccak256(setTokens), 0x93c7ccfffd42432a6928f84d69f6c19b5425004610f55f1a0f6a509580040c54, "1");
+        assertEq(keccak256(setAdapter), 0x9caa5aebcb5ebe0a4f5eaacee582ab1b9f88827b149709127f9cebd5067fe1c4, "2");
+        assertEq(keccak256(grantByo), 0xb06b8366b61bf1d2b6cec69a6e1efd6f59891f0006325c9770af37ec061c3e6e, "3a");
+        assertEq(keccak256(multicallByo), 0xdc176bbdb7cfe65b51dbbb001f505d52e7f6736843a64a437eafb11924d9042f, "1+3a");
+        assertEq(keccak256(grantHouse), 0xc4f40eb9687a96828223e126aafb1ea359219bd2c50d58c95390e3f7c417bfdb, "3b");
+        assertEq(keccak256(multicallHouse), 0x349b5510df474916e8b8f30c02533e881dd244da9606ea7185412a9d3ddca60a, "1+3b");
+
+        address byoVault = IFrogVaultFactory(A.VAULT_FACTORY).createVault(DEMO_OWNER);
+        bytes[] memory calls = new bytes[](3);
+        (calls[0], calls[1], calls[2]) = (setTokens, setAdapter, grantByo);
+        uint256 id = _applyOwnerCalls(byoVault, DEMO_OWNER, calls);
+        _roundTrip(byoVault, BYO_OPERATOR, id);
+
+        address houseVault = IFrogVaultFactory(A.VAULT_FACTORY).createVault(DEMO_OWNER);
+        calls = new bytes[](2);
+        (calls[0], calls[1]) = (setAdapter, multicallHouse);
+        id = _applyOwnerCalls(houseVault, DEMO_OWNER, calls);
+        _roundTrip(houseVault, HOUSE_OPERATOR, id);
     }
 
     /// @notice The same calls on the existing deployed demo vault and the house operator.
