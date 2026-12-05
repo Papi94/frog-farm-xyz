@@ -118,8 +118,9 @@ export function MoneyTiles({
   const ownerUrl = formatExplorerAddressUrl(explorerBaseUrl, summary.owner);
 
   const oldestPriceAt = money.pricing.oldestPriceAt;
+  // The total uses every token's price; the badge names the oldest one so it never reads as tWBTC's age.
   const worthSourceBadge = oldestPriceAt
-    ? `Chainlink · ${formatUtcTime(oldestPriceAt)}`
+    ? `Oldest price ${formatUtcTime(oldestPriceAt)}`
     : "Chainlink · partial";
 
   // One result for the whole vault: worth today against net deposited.

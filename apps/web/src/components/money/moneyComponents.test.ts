@@ -1159,7 +1159,7 @@ describe("MoneyActions & WalletPreview", () => {
 
     const tilesText = stripTags(renderToStaticMarkup(createElement(MoneyTiles, { summary: wvSummary })));
     const wvResultsText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: wvSummary })));
-    expect(tilesText).toContain("Chainlink · 18:36 UTC");
+    expect(tilesText).toContain("Oldest price 18:36 UTC");
     expect(wvResultsText).toContain("Chainlink · 18:36 UTC");
     expect(wvResultsText).not.toContain("Chainlink · 02:30 UTC");
 
