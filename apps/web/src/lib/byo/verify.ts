@@ -119,6 +119,8 @@ export async function verifyProposalEnvelope<K extends string, P>(
   acceptKind: (kind: string) => kind is K,
   parsePayload: (encoded: string, hash: Hex, kind: K) => { payload: P; payloadBytes: Uint8Array },
   affectedGrants: (payload: P) => readonly bigint[],
+  /** Extra rules for this kind on the unsigned envelope, run at the kind step before any signature work. */
+  kindRule?: (proposal: { operator: Address; proposer: Address }) => void,
 ) {
   const bundle = decodeProposalRequest(bytes);
   header(bundle, chainId);
@@ -130,6 +132,7 @@ export async function verifyProposalEnvelope<K extends string, P>(
   if ([base.vault, base.operator, base.proposer].includes(zeroAddress)) throw new ByoError("malformed");
   const kind = raw.kind;
   if (!acceptKind(kind)) throw new ByoError("unknown-kind");
+  kindRule?.(base);
   const proposal = { ...base, kind, ...hashes };
   signedRules(proposal, 72n * 3600n, proposal.nonce);
   const parsed = parsePayload(bundle.payloadBase64, proposal.payloadHash, kind);

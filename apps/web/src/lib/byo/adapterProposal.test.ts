@@ -108,6 +108,17 @@ describe("adapter.enable payload", () => {
     expect(code(() => parseAdapterEnablePayload(bytesOf(payloadJson(overrides)), CHAIN))).toBe("payload-invalid");
   });
 
+  it.each([
+    ["an Arabic letter mark", "trade\u061Cnow"],
+    ["a zero-width space", "trade\u200Bnow"],
+    ["a soft hyphen", "trade\u00ADnow"],
+    ["a line separator", "trade\u2028now"],
+    ["a byte order mark", "\uFEFFtrade"],
+    ["a tag character outside the BMP", "trade\u{E0001}now"],
+  ])("rejects a purpose with %s", (_, purpose) => {
+    expect(code(() => parseAdapterEnablePayload(bytesOf(payloadJson({ purpose })), CHAIN))).toBe("payload-invalid");
+  });
+
   it("accepts custom routes with test vectors", () => {
     const parsed = parseAdapterEnablePayload(bytesOf(payloadJson({ routeEncoding: "custom", routeVectors: ["0xabcd"] })), CHAIN);
     expect(parsed.routeVectors).toEqual(["0xabcd"]);
@@ -122,6 +133,14 @@ describe("adapter.enable request", () => {
     expect(verified.proposal.kind).toBe("adapter.enable");
     expect(verified.payload.adapter).toBe(ADAPTER);
     await expect(verifyAdapterProposalRequest(bytes, 296)).rejects.toMatchObject({ code: "chain-mismatch" });
+  });
+
+  it("is operator-only: a reporter-signed adapter.enable is refused before any signature work", async () => {
+    const bytes = await signedRequest(payloadJson());
+    const request = JSON.parse(new TextDecoder().decode(bytes)) as { proposal: { proposer: string }; signature: string };
+    request.proposal.proposer = "0x00000000000000000000000000000000000000aa";
+    // The signature is left stale on purpose: the kind rule must refuse first.
+    await expect(verifyAdapterProposalRequest(bytesOf(request), CHAIN)).rejects.toMatchObject({ code: "reporter-not-authorized" });
   });
 
   it("rejects a payload whose vault differs from the signed vault", async () => {

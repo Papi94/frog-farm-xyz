@@ -58,7 +58,7 @@ function httpsUrl(value: unknown): string {
 function purposeText(value: unknown): string {
   if (typeof value !== "string") throw new ByoError("payload-invalid");
   const length = [...value].length;
-  if (length < 1 || length > 140 || /[\u0000-\u001f\u007f-\u009f<>\u202a-\u202e\u2066-\u2069]/.test(value)) {
+  if (length < 1 || length > 140 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>]/u.test(value)) {
     throw new ByoError("payload-invalid");
   }
   return value;
@@ -137,6 +137,10 @@ export async function verifyAdapterProposalRequest(bytes: Uint8Array, chainId: n
       return { payload: parseAdapterEnablePayload(payloadBytes, chainId), payloadBytes };
     },
     () => [],
+    // adapter.enable is operator-only: a reporter can never ask for a new adapter.
+    ({ operator, proposer }) => {
+      if (!same(operator, proposer)) throw new ByoError("reporter-not-authorized");
+    },
   );
   if (!same(verified.payload.vault, verified.proposal.vault)) throw new ByoError("payload-invalid");
   return verified;
