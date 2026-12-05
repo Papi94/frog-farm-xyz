@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/agent"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/agent/agenttest"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
@@ -102,6 +104,12 @@ func TestBYOTemplatesSignAndFields(t *testing.T) {
 			var p map[string]json.RawMessage
 			if err := json.Unmarshal([]byte(m[1]), &p); err != nil {
 				t.Fatalf("%s: %v", where, err)
+			}
+			// A template's checkedAt is an example time; an agent fills in its own clock, which signing requires to
+			// be no later than issuedAt (the fixture clock here).
+			if _, ok := p["checkedAt"]; ok {
+				p["checkedAt"] = json.RawMessage(`"` + strconv.FormatUint(uint64(agenttest.BlockTime), 10) + `"`)
+				p["coalesce"] = json.RawMessage(`{"count":"1","sinceAt":"` + strconv.FormatUint(uint64(agenttest.BlockTime), 10) + `"}`)
 			}
 			compact, _ := json.Marshal(p)
 			if _, hold := p["reasonCode"]; hold {

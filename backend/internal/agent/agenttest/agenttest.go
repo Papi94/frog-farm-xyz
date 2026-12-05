@@ -92,6 +92,15 @@ type Chain struct {
 	// FloorZero makes priceFloor return an oracle-checked zero floor, and FloorReverts makes it revert with
 	// StalePrice, as with a stale feed.
 	FloorZero, FloorReverts bool
+	// Code is eth_getCode by account; an account missing from it has no code.
+	Code map[common.Address][]byte
+}
+
+// CodeAt returns an account's runtime code from Code.
+func (c *Chain) CodeAt(_ context.Context, a common.Address, _ *big.Int) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.Code[a]...), nil
 }
 
 // Unpinned is a token no manifest pins. Grant 3 buys it.

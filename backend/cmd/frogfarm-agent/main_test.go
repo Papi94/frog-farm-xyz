@@ -191,7 +191,7 @@ func TestToolsListMatches(t *testing.T) {
 		} `json:"tools"`
 	}
 	_ = json.Unmarshal(res[1], &list)
-	if len(list.Tools) != 11 {
+	if len(list.Tools) != 12 {
 		t.Fatalf("%d tools", len(list.Tools))
 	}
 	if h.dials != 0 {

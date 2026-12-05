@@ -177,7 +177,7 @@ func run() (err error) {
 		`{"schemaVersion":"1","status":"retry","code":"unavailable","retryAfterSeconds":30}`))
 	readSrv := newServer(http.TimeoutHandler(read, handlerTimeout, `{"error":"timeout"}`))
 
-	errc := make(chan error, 5)
+	errc := make(chan error, 6)
 	if walker != nil {
 		go func() {
 			if err := walker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -194,9 +194,17 @@ func run() (err error) {
 			errc <- err
 		}
 	}()
+	// Adapter codehash watch (agent-built adapters): the codehash of each enabled adapter at its enabling block, and
+	// a re-read of every watched adapter's code every few minutes, served as adapter-changed.
+	adapterWatcher := follow.NewAdapterWatcher(rc, st, follow.AdapterConfig{RedactError: red.Error}, logger)
+	go func() {
+		if err := adapterWatcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			errc <- err
+		}
+	}()
 	logger.Info("indexer started", "chainId", cfg.ChainID, "ingest", cfg.Ingest.Listen, "readApi", cfg.ReadAPI.Listen)
 	// BYO ingest (D2): the public bring-your-own-agent listener, off unless the config has byoIngest.
-	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, metrics, logger, errc)
+	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, eth, metrics, logger, errc)
 	if err != nil {
 		return err
 	}

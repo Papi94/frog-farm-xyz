@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/byo"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
@@ -35,6 +36,18 @@ const (
 // CodeNonceTooHigh refuses a nonce more than store.MaxNonceLead seconds above the indexer clock.
 const CodeNonceTooHigh = "nonce-too-high"
 
+// adapter.enable refusals after the code read: no runtime code at the adapter, or code whose keccak256 differs from
+// the payload's codehash.
+const (
+	CodeAdapterNoCode           = "adapter-no-code"
+	CodeAdapterCodehashMismatch = "adapter-codehash-mismatch"
+)
+
+// CodeReader reads an account's runtime code; *ethclient.Client implements it. A nil block is the latest.
+type CodeReader interface {
+	CodeAt(ctx context.Context, account common.Address, blockNumber *big.Int) ([]byte, error)
+}
+
 func (cfg *BYOConfig) proposalDefaults() {
 	if cfg.Proposals.OpenPerAgent == 0 {
 		cfg.Proposals.OpenPerAgent = DefaultProposalOpenPerAgent
@@ -57,8 +70,9 @@ func (cfg *BYOConfig) proposalDefaults() {
 }
 
 // proposal serves POST /v1/byo/proposals with the BYO check order (byo.go), refusing a stranger before its first
-// lookup in anything but the follower store, and never calling the chain. Before it runs, the source bucket, the
-// proposal route bucket (empty: rate-limited before any work), and the body size and type are checked (preflight).
+// lookup in anything but the follower store, and calling the chain only for an adapter.enable from a verified
+// proposer (step 7). Before it runs, the source bucket, the proposal route bucket (empty: rate-limited before any
+// work), and the body size and type are checked (preflight).
 // Then:
 //
 //  1. strict decoding (byo.DecodeProposalRequest) and the chain ID; the claimed fields with no signature work
@@ -73,7 +87,11 @@ func (cfg *BYOConfig) proposalDefaults() {
 //  5. the signatures, under the verify gate
 //     (byo.ProposalRequest.VerifySignatures: payloadHash, the proposer's signature, the embedded authorization);
 //  6. the global bucket and the per-signer bucket, keyed by the proposer;
-//  7. the kind's payload schema and rules (VerifiedProposal.CheckPayload);
+//  7. the kind's payload schema and rules (VerifiedProposal.CheckPayload); for adapter.enable also that the adapter is
+//     not one of the vault's indexed tokens (payload-invalid), then one eth_getCode at the latest block under the RPC
+//     gate: no code is adapter-no-code, and code whose keccak256 is not the payload's codehash is
+//     adapter-codehash-mismatch. This is the only chain call, and only a verified proposer within its buckets reaches
+//     it;
 //  8. under the store lock: step 4 again with every grant the proposal revokes or replaces being the operator's and
 //     not revoked, so a reporter rotation or revocation indexed meanwhile cannot be missed; then the duplicate,
 //     nonce, and quota rules, the storage high-water mark, and the durable append.
@@ -123,6 +141,14 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome
 	if err := v.CheckPayload(); err != nil {
 		return fromBYOError(err)
 	}
+	var adapterCode *common.Hash
+	if a := v.Parsed.Adapter; a != nil {
+		h, o, ok := b.checkAdapter(ctx, p.Vault, a)
+		if !ok {
+			return o
+		}
+		adapterCode = &h
+	}
 	touched := v.Parsed.ReplaceGrantIDs
 	if v.Parsed.Kind == byo.KindPermitRevoke {
 		touched = v.Parsed.GrantIDs
@@ -154,7 +180,38 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome
 		b.logger.Error("store commit failed for a proposal")
 		return retry(CodeUnavailable, unavailableRetry)
 	}
+	if adapterCode != nil {
+		b.core.st.ObserveAdapterCode(v.Parsed.Adapter.Adapter, *adapterCode, receivedAt)
+	}
 	return accepted(CodeAccepted)
+}
+
+// checkAdapter is step 7's adapter.enable check. It returns the code's hash.
+func (b *BYO) checkAdapter(ctx context.Context, vault common.Address, a *byo.AdapterEnable) (common.Hash, outcome, bool) {
+	if b.code == nil {
+		return common.Hash{}, rejected(byo.CodeUnknownKind), false
+	}
+	if b.core.st.IsVaultToken(vault, a.Adapter) {
+		return common.Hash{}, rejected(byo.CodePayloadInvalid), false
+	}
+	if !b.core.rpc.acquire(ctx) {
+		return common.Hash{}, retry(CodeRateLimited, verifyBusyWait), false
+	}
+	defer b.core.rpc.release()
+	cctx, cancel := context.WithTimeout(ctx, b.core.cfg.ChainTimeout)
+	defer cancel()
+	code, err := b.code.CodeAt(cctx, a.Adapter, nil)
+	switch {
+	case err != nil:
+		return common.Hash{}, retry(CodeUnavailable, unavailableRetry), false
+	case len(code) == 0:
+		return common.Hash{}, rejected(CodeAdapterNoCode), false
+	}
+	h := crypto.Keccak256Hash(code)
+	if h != a.Codehash {
+		return common.Hash{}, rejected(CodeAdapterCodehashMismatch), false
+	}
+	return h, outcome{}, true
 }
 
 // standing is steps 4 and 8: the proposer's standing from vault (nil when not indexed) and the operator's grants in

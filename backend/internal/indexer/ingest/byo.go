@@ -65,8 +65,11 @@ type BYOConfig struct {
 	// HouseOperators are the hosted Farmhand operators. Their reports and authorizations go to the loopback house
 	// ingest, so this listener refuses any request that names one as operator or reporter.
 	HouseOperators []common.Address
-	// ChainTimeout bounds the on-chain getGrant call.
+	// ChainTimeout bounds the on-chain getGrant call and the adapter code read.
 	ChainTimeout time.Duration
+	// Code reads an adapter's runtime code for adapter.enable proposals (byo_proposals.go). Nil refuses that kind
+	// with unknown-kind: the listener cannot check it.
+	Code CodeReader
 	// Proposals are the proposal quotas (byo_proposals.go). Zero fields take the Default* values.
 	Proposals store.ProposalLimits
 	// ProposalGrantGrace is how long after its grant expired an operator can still propose, for example a renewal.
@@ -131,6 +134,7 @@ func MinBYOSigners(signerPerMinute, signerBurst, globalPerMinute, globalBurst in
 // cannot flood the log.
 type BYO struct {
 	core          *Handler
+	code          CodeReader
 	proposals     store.ProposalLimits
 	proposalGrace time.Duration
 	quota         store.AgentQuota
@@ -211,6 +215,7 @@ func NewBYO(cfg BYOConfig, st *store.Store, grants GrantReader, logger *slog.Log
 	}
 	b := &BYO{
 		core:          core,
+		code:          cfg.Code,
 		proposals:     cfg.Proposals,
 		proposalGrace: cfg.ProposalGrantGrace,
 		quota:         cfg.Quota,

@@ -103,6 +103,13 @@ func (s *rpcServer) handle(ctx context.Context, req rpcReq) (any, *rpcErr) {
 	case "eth_getBalance":
 		b, _ := s.chain.BalanceAt(ctx, common.Address{}, nil)
 		return (*hexutil.Big)(b), nil
+	case "eth_getCode":
+		var a common.Address
+		if err := json.Unmarshal(req.Params[0], &a); err != nil {
+			return nil, &rpcErr{Code: -32602, Message: "bad params"}
+		}
+		code, _ := s.chain.CodeAt(ctx, a, nil)
+		return hexutil.Bytes(code), nil
 	case "eth_getTransactionCount":
 		return hexutil.Uint64(7), nil
 	case "eth_call":
