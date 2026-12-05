@@ -89,6 +89,8 @@ export function DepositAction({ scope, state }: { scope: VaultScope; state: Vaul
           ]}
           config={config}
           account={preview.account}
+          vault={preview.vault}
+          tokens={preview.asset.kind === "erc20" ? [{ ...preview.asset }] : undefined}
           to={preview.to}
           data={preview.data}
           value={preview.value}

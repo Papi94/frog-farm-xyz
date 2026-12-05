@@ -11,6 +11,7 @@ import { txFlowPhase, txHashOf, type NextStepLink } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import { describeRevert } from "@/lib/revert";
 import { wasSubmitted, type TxOutcome } from "@/lib/tx";
+import { DecodedCalls } from "./DecodedCalls";
 import { FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
 import { Modal, Notice, PoliteStatus, Receipt, TxStatus } from "./ui";
 
@@ -45,7 +46,8 @@ export function ownerDialogLockState(input: {
 }
 
 /**
- * Reviews one owner transaction: a receipt of every field, the raw calldata, an eth_call simulation from the owner, and
+ * Reviews one owner transaction: a receipt of every field, every call decoded from the exact calldata with the raw
+ * bytes one click down, an eth_call simulation from the owner, and
  * then the wallet signature. While in flight it swaps to a calm confirmation view, and after confirmation it displays a
  * clear next-step scene rather than dropping the owner back into the form.
  */
@@ -68,6 +70,8 @@ export function OwnerTxDialog({
   seal,
   signReady = true,
   showRawCalldata = true,
+  vault,
+  tokens,
   keepOpenWhileBusy = false,
   reviewSummary,
   artwork,
@@ -94,6 +98,10 @@ export function OwnerTxDialog({
   seal?: "granted" | "revoked";
   signReady?: boolean;
   showRawCalldata?: boolean;
+  /** The owner's vault, so decoded calls to it read "your vault". */
+  vault?: Address;
+  /** Token metadata for decoding amounts, such as the vault's on-chain token reads. */
+  tokens?: readonly { address: Address; symbol: string; decimals?: number }[];
   keepOpenWhileBusy?: boolean;
   reviewSummary?: ReactNode | ((locked: boolean) => ReactNode);
   artwork?: ArtAsset;
@@ -259,12 +267,7 @@ export function OwnerTxDialog({
             footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
           />
           {children}
-          {showRawCalldata && (
-            <details className="flow-envelope">
-              <summary>Raw calldata · {(data.length - 2) / 2} bytes</summary>
-              <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw transaction bytes">{data}</pre>
-            </details>
-          )}
+          <DecodedCalls config={config} vault={vault} tokens={tokens} to={to} value={value} data={data} showRaw={showRawCalldata} />
           <PoliteStatus>{!canSign ? "Signing is unavailable." : !simulation ? "Simulating the exact call."
             : simulation.ok ? "Simulation of the exact call succeeded." : `Simulation reverted: ${simulation.error}`}</PoliteStatus>
           {!canSign && <Notice kind="info">Signing is unavailable here: connect the owner wallet on {config.name}.</Notice>}

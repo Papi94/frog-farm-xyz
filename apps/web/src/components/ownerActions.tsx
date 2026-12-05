@@ -37,6 +37,7 @@ export function useAdapterToggle(scope: VaultScope) {
       ]}
       config={scope.config}
       account={scope.account}
+      vault={scope.vault}
       to={scope.vault}
       data={encodeSetAdapter(pending.adapter, pending.enabled)}
       canSign={scope.ownerActions}
@@ -113,6 +114,8 @@ export function useRevoke(
       ]}
       config={scope.config}
       account={scope.account}
+      vault={scope.vault}
+      tokens={state?.tokens}
       to={scope.vault}
       data={revokeData}
       canSign={scope.ownerActions}

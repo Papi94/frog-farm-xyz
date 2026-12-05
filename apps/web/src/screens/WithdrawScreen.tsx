@@ -255,6 +255,8 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           ]}
           config={scope.config}
           account={currentReview.account}
+          vault={currentReview.vault}
+          tokens={[currentReview.token]}
           to={currentReview.vault}
           data={encodeFunctionData({ abi: frogVaultAbi, functionName: "withdraw", args: [currentReview.token.address, currentReview.recipient, currentReview.amount] })}
           canSign={scope.ownerActions && currentReview.account === scope.account}
