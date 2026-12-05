@@ -212,7 +212,7 @@ export async function agentAdapterGrantSetup(
   // The codehash recorded when the adapter was enabled, else the one in the agent's newest signed request.
   const expected = watched?.codehash ?? evidence.codehash;
   const report = await runAdapterChecks({
-    client, chainId, adapter: grant.adapter, codehash: expected, baselineCodehash: watched?.codehash,
+    client, chainId, adapter: grant.adapter, codehash: expected,
     blockNumber: live.blockNumber, fetchImpl: agent.fetchImpl, signal: context.signal,
   });
   if (report.checks.find((check) => check.id === "code")?.status !== "pass") return blocked("agent-adapter-changed");
