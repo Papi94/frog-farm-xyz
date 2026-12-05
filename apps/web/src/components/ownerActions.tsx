@@ -6,7 +6,7 @@ import { useConfig } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
-import { adapterLabel } from "@/lib/adapters";
+import { adapterInfo } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { shortAddress } from "@/lib/format";
 import { nextStepAfter } from "@/lib/journey";
@@ -22,10 +22,11 @@ import type { VaultScope } from "./VaultGate";
 export function useAdapterToggle(scope: VaultScope) {
   const wagmiConfig = useConfig();
   const [pending, setPending] = useState<{ adapter: Address; enabled: boolean } | null>(null);
+  const label = pending ? adapterInfo(scope.config, pending.adapter)?.label ?? `adapter ${shortAddress(pending.adapter)}` : "";
   const dialog = pending && scope.vault && (
     <OwnerTxDialog
-      title={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
-      receiptTitle={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
+      title={`${pending.enabled ? "Enable" : "Disable"} ${label}`}
+      receiptTitle={`${pending.enabled ? "Enable" : "Disable"} ${label}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "setAdapter(address,bool)"],

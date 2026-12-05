@@ -15,7 +15,7 @@ import { object, strictJson } from "../reports/json";
 export type IndexerConfig = { id: number; indexerUrl?: string };
 export type VaultScope = { chainId: number; vault: Address };
 export type IndexerParser<T> = (value: unknown, scope: VaultScope) => T;
-type Endpoint = "summary" | "heartbeat" | "activity" | "history";
+type Endpoint = "summary" | "heartbeat" | "activity" | "history" | "adapters";
 
 export type IndexerSnapshot<T> = {
   status: "available";
