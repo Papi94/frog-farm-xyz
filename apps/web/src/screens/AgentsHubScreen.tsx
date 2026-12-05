@@ -203,7 +203,7 @@ export function AgentsHubView({
             <span className="barn-kicker">STARTER TEMPLATES</span>
             <h2 id="agents-templates-preview-title">OpenCode, Claude Code, and swappable strategies</h2>
             <p className="muted">
-              Every template starts in practice mode with shell variable placeholders and zero stored secrets.
+              Every host starter begins in practice mode with shell variable placeholders and zero stored secrets.
             </p>
           </div>
           <Link href={templatesHref} className="game-btn game-btn-gold game-btn-sm">

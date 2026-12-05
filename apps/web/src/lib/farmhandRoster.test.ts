@@ -159,11 +159,12 @@ describe("farmhandRoster copy and pure status derivation", () => {
     );
   });
 
-  it("honestly reports waiting to start on a testnet whose hosted runner is not live", () => {
-    const res = deriveFarmhandStatus({ config: { ...hedera, hostedRunnerLive: false }, state: makeState() });
-    expect(res.code).toBe("not-running");
-    expect(res.label).toBe("Waiting to start");
-    expect(res.pose).toBe("resting");
+  it("reports watching when no swaps exist and working as soon as a hosted testnet swap executes", () => {
+    const idle = deriveFarmhandStatus({ config: hedera, state: makeState() });
+    expect(idle.code).toBe("resting");
+    expect(idle.label).toBe("Watching");
+    expect(idle.sentence).not.toMatch(/runner is live/i);
+    expect(idle.pose).toBe("resting");
 
     const swap: ActivityItem = {
       kind: "Executed",
@@ -183,6 +184,13 @@ describe("farmhandRoster copy and pure status derivation", () => {
 
     const trench = STRATEGY_ROSTER.find((s) => s.id === "trench-digger")!;
     expect(`${trench.tagline} ${trench.howItDecides} ${trench.riskLine}`.toLowerCase()).not.toContain("never sells");
+  });
+
+  it("honestly reports waiting to start on a testnet whose hosted runner is not live", () => {
+    const res = deriveFarmhandStatus({ config: { ...hedera, hostedRunnerLive: false }, state: makeState() });
+    expect(res.code).toBe("not-running");
+    expect(res.label).toBe("Waiting to start");
+    expect(res.pose).toBe("resting");
   });
 
   it("never says waiting to start where the hosted runner is live", () => {

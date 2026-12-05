@@ -351,7 +351,7 @@ export function FarmhandsBody({
         </div>
 
         <div className="fh-selector-rail" role="group" aria-label="Farmhand roster">
-          {STRATEGY_ROSTER.map((entry) => {
+          {readyMadeRoster.map((entry) => {
             const active = entry.id === selected.id;
             const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id);
             return (

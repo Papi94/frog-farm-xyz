@@ -9,9 +9,12 @@ These are JSON Schema 2020-12 documents for the indexer's public read endpoints 
 | [summary.v1.schema.json](summary.v1.schema.json) | `/v1/vaults/{v}/summary`: money, the plan and its state machine, previous plans, overlap | B5 (B9 adds the optional `book.gasPaidByPlatform`) |
 | [history.v1.schema.json](history.v1.schema.json) | `/v1/vaults/{v}/history?range=24h\|7d\|30d\|all`: up to 240 points and the markers | B5 |
 | [proposals.v1.schema.json](proposals.v1.schema.json) | `/v1/vaults/{v}/proposals?status=pending\|all&limit=&cursor=`: BYO agent proposals, newest first, each with its status and the signed `proposal-request.v1` as received | D4 |
+| [read-error.v1.schema.json](read-error.v1.schema.json) | JSON errors from the read API, including HTTP 503 for `summary-busy` and `summary-too-large` | C5 |
 | [plan-state-vectors.json](plan-state-vectors.json) | Case list for the plan state machine and liveness. B3 fills `input` and `want`. | S0 lists, B3 fills |
 
 `/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.
+
+`/v1/status` publishes `houseOperators`, the complete configured set of hosted operators for the chain. Heartbeat verification checks each plan grant's on-chain operator against that set and retains the web app's configured house operator if the response omits it. Older indexers without the status list cannot verify hosted reports. Deploy the web and indexer together when introducing this status list and the required activity page scope.
 
 `book.gasPaidByPlatform` (B9) is optional, so payloads from an indexer before B9 still validate. It is an object with `symbol`, `decimals` (always 18: wei, or weibar on Hedera), `amountRaw`, and `reason`: exactly one of `amountRaw` and `reason` is null. Unknown gas is `amountRaw: null` with `gas-pending`, `gas-unavailable`, or `gas-shared-tx`, never `"0"` and never an estimate. On Hedera the amount is the mirror node's charged fee. See "Gas per trade" in [backend/cmd/indexer/README.md](../../backend/cmd/indexer/README.md).
 
@@ -23,6 +26,7 @@ Value conventions:
 - The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
 
 `activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these.
+Every activity page includes its `chainId` and `vault`, including empty and cursor-paginated pages.
 
 ## Plan identity: one rule everywhere
 

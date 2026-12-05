@@ -72,8 +72,7 @@ export interface ByoChainAvailability {
 
 /**
  * Single-source BYO availability derived directly from the pinned agent manifest:
- * - Hedera testnet (296): live pairing, trading, and signed reports.
- * - Base Sepolia (84532): live-limited pairing and simulation.
+ * - Hedera testnet (296) and Base Sepolia (84532): live pairing, trading, and signed reports.
  * - Mainnets and unlisted chains: not deployed yet.
  */
 export function byoChainAvailability(chainId: number, chainName?: string): ByoChainAvailability {
@@ -113,7 +112,7 @@ export function byoChainAvailability(chainId: number, chainName?: string): ByoCh
     ctaLabel: "Not deployed yet",
     badgeLabel: "Not deployed yet",
     badgeKind: "neutral",
-    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet to pair and trade, or Base Sepolia for pairing and simulation.`,
+    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet or Base Sepolia to pair and trade.`,
   };
 }
 

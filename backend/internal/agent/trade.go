@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/oplock"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
@@ -214,6 +214,9 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if !st.out.RouteAllowed {
 		return hold(BlockRouteNotAllowed)
 	}
+	if slices.Contains(st.out.Blockers, BlockUnboundedPrice) {
+		return hold(BlockUnboundedPrice)
+	}
 	now := st.head.Time
 	if !g.Revoked && now < g.Expiry && g.Expiry-now <= ExpiryGuardSeconds {
 		return hold(HoldExpiryNear)
@@ -244,11 +247,8 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if terr != nil {
 		return nil, terr
 	}
-	switch {
-	case !m.floorRead || m.res.Hold == minout.HoldOracleFloor:
-		return hold(BlockPriceUnavailable)
-	case m.res.Hold == minout.HoldQuoteUnavailable:
-		return hold(BlockQuoteUnavailable)
+	if m.hold != "" {
+		return hold(m.hold)
 	}
 	t.OracleFloorOut, t.MaxSlippageBps = decPtr(m.floor), m.res.SlippageBps
 	minOut := new(big.Int).Set(m.res.MinOut)

@@ -32,8 +32,8 @@ The News Gate can only hold back a buy. It never starts or forces a buy or sell 
 
 ## Bring your own agent
 
-:::callout note | Live on Hedera testnet
-Bring your own agent is live on Hedera testnet with starter templates for OpenCode and Claude Code.
+:::callout note | Live on Hedera testnet and Base Sepolia
+Bring your own agent is live on Hedera testnet and Base Sepolia with starter templates for OpenCode and Claude Code.
 :::
 
 - **Hosted skill:** Connect your own coding agent or personal trading script to our hosted skill using a wallet you bring yourself. Frog Farm never creates or holds keys for your wallet. It trades only within your signed permissions and can only suggest other changes for your wallet to approve.

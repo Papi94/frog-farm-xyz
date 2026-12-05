@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { isAddress, type Address } from "viem";
 import { schemaIssues, type SchemaNode } from "@/farmhands/settings/schemaRules";
 import reportRecord from "../../../../../schemas/reports/envelopes/report-record.v1.schema.json";
-import { readIndexerChainStatus } from "../reports/indexer";
+import { IndexerStatusUnavailableError, readIndexerChainStatus } from "../reports/indexer";
 import { object, strictJson } from "../reports/json";
 
 export type IndexerConfig = { id: number; indexerUrl?: string };
@@ -13,7 +13,7 @@ export type VaultScope = { chainId: number; vault: Address };
 export type IndexerParser<T> = (value: unknown, scope: VaultScope) => T;
 type Endpoint = "summary" | "heartbeat" | "activity" | "history";
 
-export type IndexerSnapshot<T> = { status: "available"; data: T; etag?: string; requestKey: string; indexedBlock: number }
+export type IndexerSnapshot<T> = { status: "available"; data: T; etag?: string; requestKey: string; indexedBlock: number; houseOperators?: readonly Address[] }
   | { status: "not-configured" | "not-available" | "unknown-vault"; message: string };
 
 export const NOT_AVAILABLE = "This indexer view is not available yet.";
@@ -64,8 +64,12 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   if (!isAddress(vault, { strict: false })) throw new Error("Choose a valid vault address.");
   const base = new URL(config.indexerUrl);
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT)]);
-  const status = await readIndexerChainStatus(base, config.id, deadline);
-  const indexedBlock = status.indexedBlock;
+  const status = await readIndexerChainStatus(base, config.id, deadline).catch((error: unknown) => {
+    if (error instanceof IndexerStatusUnavailableError) return undefined;
+    throw error;
+  });
+  if (!status) return { status: "not-available", message: NOT_AVAILABLE };
+  const { indexedBlock, houseOperators } = status;
   if (typeof indexedBlock !== "number" || !Number.isSafeInteger(indexedBlock) || indexedBlock < 0) throw new Error("The indexer returned an invalid indexed block.");
   const url = new URL(base);
   url.pathname = `${base.pathname.replace(/\/$/, "")}/v1/vaults/${vault.toLowerCase()}/${endpoint}`;
@@ -87,7 +91,8 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   }
   if (response.status === 304) {
     if (!cached || !sentETag) throw new Error("The indexer returned 304 without a matching cached response.");
-    return cached;
+    if (cached.indexedBlock === indexedBlock && cached.houseOperators?.join(",") === houseOperators?.join(",")) return cached;
+    return { ...cached, indexedBlock, houseOperators };
   }
   if (response.status === 404) {
     const body = await readBody(response, 512).catch(() => undefined);
@@ -103,7 +108,7 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   const body = await readBody(response, MAX_RESPONSE_BYTES);
   const data = parse(body, { chainId: config.id, vault });
   const etag = response.headers.get("etag") ?? undefined;
-  return { status: "available", data, requestKey, indexedBlock,
+  return { status: "available", data, requestKey, indexedBlock, houseOperators,
     etag: etag && /^(?:W\/)?"[\x21\x23-\x7e]{1,128}"$/.test(etag) ? etag : undefined };
 }
 
@@ -143,5 +148,6 @@ export function useIndexerView<T>(config: IndexerConfig, vault: Address | undefi
   });
   return { ...query, data: query.isError || query.data?.status !== "available" ? undefined : query.data.data,
     indexedBlock: query.data?.status === "available" ? query.data.indexedBlock : undefined,
+    houseOperators: query.data?.status === "available" ? query.data.houseOperators : undefined,
     availability: query.data?.status, unavailableMessage: query.data && query.data.status !== "available" ? query.data.message : undefined };
 }

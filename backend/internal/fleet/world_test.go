@@ -410,7 +410,10 @@ func (w *world) hire(v common.Address, doc string, grants ...grant) common.Hash 
 	}
 	for _, tk := range []common.Address{tUSDC, tWBTC, tWETH} {
 		info := w.tokens[tk]
-		data, _ := vault.ABI.Events["TokenSet"].Inputs.NonIndexed().Pack(true, false, info.feed, uint16(100), uint32(90000))
+		w.mu.Lock()
+		off := w.priceOff[tk]
+		w.mu.Unlock()
+		data, _ := vault.ABI.Events["TokenSet"].Inputs.NonIndexed().Pack(true, off, info.feed, uint16(100), uint32(90000))
 		add([]common.Hash{vault.ABI.Events["TokenSet"].ID, common.BytesToHash(tk.Bytes())}, data)
 	}
 	// The multicall's setAdapter(adapter, true): the owner-only event a settings-only update binds with.

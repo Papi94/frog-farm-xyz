@@ -23,6 +23,18 @@ it("sends the scoped ETag and reuses the parsed result on 304", async () => {
   expect(fetch.mock.calls[3][1].headers).toMatchObject({ "If-None-Match": '"abc123"' });
 });
 
+it("takes the full house operator set from the latest status even when heartbeat returns 304", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...status, houseOperators: [vault] })).mockResolvedValueOnce(tagged())
+    .mockResolvedValueOnce(Response.json({ ...status, houseOperators: [vault, otherVault] }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await readHeartbeat(config, vault, signal);
+  expect(first).toMatchObject({ status: "available", houseOperators: [vault] });
+  await expect(readHeartbeat(config, vault, signal, first)).resolves.toMatchObject({
+    status: "available", houseOperators: [vault, otherVault], data: sampleHeartbeat,
+  });
+});
+
 it("rejects a 304 for an unrelated vault and never sends that vault's cached ETag", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(tagged())
     .mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(new Response(null, { status: 304 }));
@@ -76,4 +88,12 @@ it("retries temporary 404 not-available and unknown-vault snapshots while visibl
   expect(indexerRefetchInterval(true, config.indexerUrl, available)).toBe(false);
   expect(indexerRefetchInterval(false, config.indexerUrl, notAvailable, () => 60_000)).toBe(false);
   expect(indexerRefetchInterval(true, undefined, notConfigured, () => 60_000)).toBe(false);
+});
+
+it.each([404, 200])("does not read a vault when /v1/status returns an unavailable HTML response (%i)", async (status) => {
+  const fetch = vi.fn().mockResolvedValue(new Response("<html>Unavailable</html>", { status, headers: { "content-type": "text/html" } }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(readHeartbeat(config, vault, signal)).resolves.toEqual({ status: "not-available", message: "This indexer view is not available yet." });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0][0].pathname).toBe("/v1/status");
 });

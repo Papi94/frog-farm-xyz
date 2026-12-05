@@ -157,8 +157,8 @@ export function buildBasketFromIntent(
     for (const side of intent.sides) {
       const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
       const adjust = override?.[side];
-      const price = prices.get(input.address.toLowerCase());
-      if (!price || price.answer <= 0n) throw new Error(`A fresh ${input.symbol} price is required to size the grant.`);
+      const inputPrice = prices.get(input.address.toLowerCase());
+      if (!inputPrice || inputPrice.answer <= 0n) throw new Error(`A fresh ${input.symbol} price is required to size the grant.`);
       let maxAmountPerTrade: bigint;
       let totalBudget: bigint;
       let capUsd: bigint;
@@ -169,11 +169,11 @@ export function buildBasketFromIntent(
         const stablePrice = prices.get(stable.address.toLowerCase());
         if (buyBudget === undefined || !stablePrice) throw new Error(`A priced ${asset.symbol} buy grant is required to size its exit.`);
         const limits = sellGrantLimits(buyBudget, {
-          assetE8: chainlinkPriceE8(price.answer, price.decimals), stableE8: chainlinkPriceE8(stablePrice.answer, stablePrice.decimals),
+          assetE8: chainlinkPriceE8(inputPrice.answer, inputPrice.decimals), stableE8: chainlinkPriceE8(stablePrice.answer, stablePrice.decimals),
           assetDecimals: asset.decimals, stableDecimals: stable.decimals,
         });
         ({ maxAmountPerTrade, totalBudget } = limits);
-        capUsd = ceilDivide(maxAmountPerTrade * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(asset.decimals + price.decimals));
+        capUsd = ceilDivide(maxAmountPerTrade * inputPrice.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(input.decimals + inputPrice.decimals));
       } else if (side === "buy" && (adjust?.capTokens !== undefined || adjust?.budgetTokens !== undefined)) {
         if (!adjust?.capTokens || !adjust.budgetTokens || adjust.capUsd !== undefined || adjust.budgetUsd !== undefined || intent.capUsd !== undefined) {
           throw new Error(`Use one whole-token cap and budget for ${asset.symbol}.`);
@@ -185,7 +185,7 @@ export function buildBasketFromIntent(
         maxAmountPerTrade = BigInt(adjust.capTokens) * scale;
         totalBudget = BigInt(adjust.budgetTokens) * scale;
         buyBudget = totalBudget;
-        capUsd = ceilDivide(maxAmountPerTrade * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(stable.decimals + price.decimals));
+        capUsd = ceilDivide(maxAmountPerTrade * inputPrice.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(input.decimals + inputPrice.decimals));
       } else {
         if (adjust?.capTokens !== undefined || adjust?.budgetTokens !== undefined) throw new Error("Whole stable-token limits only apply to buys.");
         const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);
@@ -194,8 +194,8 @@ export function buildBasketFromIntent(
         if (adjust?.capUsd !== undefined && preferredCap > ceiling) throw new Error(`The ${asset.symbol} cap exceeds the settings limit.`);
         if (adjust?.capUsd !== undefined && preferredCap > budget) throw new Error(`The ${asset.symbol} cap exceeds its budget.`);
         capUsd = [preferredCap, ceiling, budget].reduce((a, b) => a < b ? a : b);
-        maxAmountPerTrade = rawFromUsd(capUsd, input, price);
-        totalBudget = rawFromUsd(budget, input, price);
+        maxAmountPerTrade = rawFromUsd(capUsd, input, inputPrice);
+        totalBudget = rawFromUsd(budget, input, inputPrice);
         if (side === "buy") buyBudget = totalBudget;
       }
       const route = v3Fee !== undefined ? encodeSingleHop(input.address, v3Fee, output.address) : encodeTokenPair(input.address, output.address);

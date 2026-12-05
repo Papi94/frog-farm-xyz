@@ -70,6 +70,13 @@ const ctx: PreviewContext = {
 };
 
 describe("format helpers", () => {
+  it("formats bigint durations without losing seconds", () => {
+    expect(formatDuration(90_061n)).toBe("25h 1m 1s");
+    expect(formatDuration(86_400_000_000_000_061n)).toBe("1000000000000d 1m 1s");
+    expect(formatDuration(0n)).toBe("0s");
+    expect(formatDuration(61.5)).toBe("1m 1.5s");
+  });
+
   it("formats amounts, bps, durations, and timestamps", () => {
     expect(formatRawAmount(100_000_000n, 6, "USDC")).toBe("100000000 (100 USDC)");
     expect(formatRawAmount(150_000_000n, 8, "NVDAc")).toBe("150000000 (1.5 NVDAc)");
@@ -184,8 +191,21 @@ describe("setup preview", () => {
     expect(text).toContain("    maxSpreadBps: 300 bps (3.00%)\n");
     expect(text).not.toContain("maxSpreadBps: 300 bps (3.00%)\n      !");
     expect(text).toContain("    oracle floor (one max trade, now): none (price check off for a token in this grant)");
-    expect(text).toContain("    default Farmhand: eligible. Price check off for NVDAc; using your slippage limit of 0.5%.");
-    expect(text).not.toContain("will refuse this grant");
+    // On Base (a mainnet) the grant's adapter is a plain one, so nothing on-chain would bound the price.
+    expect(text).toContain("    default Farmhand: will refuse this grant\n      ! Blocked on mainnet: the price check is off");
+    // Through an oracle-optional guarded adapter, the same grant is eligible with the slippage line.
+    const adapter = risky.grants[0].adapter;
+    const guarded = previewToText(buildSetupPreview(risky, { ...ctx, floors: [{ oracleChecked: false, floor: 0n }],
+      guardedAdapters: [{ address: adapter, oracleRequired: false }] }));
+    expect(guarded).toContain("    default Farmhand: eligible. Price check off for NVDAc; using your slippage limit of 0.5%.\n");
+    expect(guarded).not.toContain("will refuse this grant");
+    // Through a production-profile guard it is refused on any chain.
+    const production = previewToText(buildSetupPreview(risky, { ...ctx, floors: [{ oracleChecked: false, floor: 0n }],
+      guardedAdapters: [{ address: adapter, oracleRequired: true }] }));
+    expect(production).toContain("    default Farmhand: will refuse this grant\n      ! This route's guarded adapter requires the Chainlink price check");
+    // On a testnet the plain adapter is eligible, with the plain warning.
+    const testnet = previewToText(buildSetupPreview(risky, { ...ctx, chainId: 296, floors: [{ oracleChecked: false, floor: 0n }] }));
+    expect(testnet).toContain("    default Farmhand: eligible. Price check off for NVDAc; using your slippage limit of 0.5%. Testnet only:");
   });
 
   it("marks unknown adapters, feeds, and routes", () => {
@@ -276,5 +296,33 @@ describe("grant status and default Farmhand eligibility", () => {
       reasons: [],
       notes: ["Price check off for NVDAc; using your slippage limit of 1.2%."],
     });
+  });
+
+  it("applies the price-bound rule to a price-check-off grant when its route is given", () => {
+    const off = { allowed: true, oracleCheckDisabled: true, maxSpreadBps: 100 };
+    const ok = { ...off, oracleCheckDisabled: false };
+    const adapter = "0x00000000000000000000000000000000000ada01";
+    const tokens = [{ label: "USDC", config: ok }, { label: "NVDAc", config: off }];
+    const slippage = "Price check off for NVDAc; using your slippage limit of 0.5%.";
+    // Mainnet, plain adapter: not eligible, unbounded-price.
+    expect(defaultFarmhandEligibility(tokens, undefined, { chainId: 8453, adapter, guardedAdapters: [] })).toMatchObject({
+      eligible: false, checkOff: "unbounded-price", reasons: [expect.stringMatching(/^Blocked on mainnet/)],
+    });
+    // Testnet, plain adapter: eligible with the plain warning.
+    expect(defaultFarmhandEligibility(tokens, undefined, { chainId: 296, adapter, guardedAdapters: [] })).toMatchObject({
+      eligible: true, checkOff: "unbounded-price", notes: [slippage, expect.stringMatching(/^Testnet only/)],
+    });
+    // Production-profile guard: not eligible on any chain.
+    for (const chainId of [8453, 296]) {
+      expect(defaultFarmhandEligibility(tokens, undefined, { chainId, adapter, guardedAdapters: [{ address: adapter, oracleRequired: true }] }))
+        .toMatchObject({ eligible: false, checkOff: "oracle-check-required",
+          reasons: ["This route's guarded adapter requires the Chainlink price check; turn the check on for this token."] });
+    }
+    // Oracle-optional guard: eligible with the slippage line only.
+    expect(defaultFarmhandEligibility(tokens, undefined, { chainId: 8453, adapter, guardedAdapters: [{ address: adapter, oracleRequired: false }] }))
+      .toEqual({ eligible: true, reasons: [], notes: [slippage], checkOff: "guard-twap" });
+    // Checks on: the route does not matter.
+    expect(defaultFarmhandEligibility([{ label: "USDC", config: ok }], undefined, { chainId: 8453, adapter, guardedAdapters: [] }))
+      .toEqual({ eligible: true, reasons: [], notes: [] });
   });
 });

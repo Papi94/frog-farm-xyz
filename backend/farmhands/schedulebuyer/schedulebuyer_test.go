@@ -57,3 +57,25 @@ func TestScheduleBuyer(t *testing.T) {
 		t.Fatal("the schedule buyer must not be on the default roster")
 	}
 }
+
+// With the asset's price check off, a feed that is absent or unusable is not a price: the reference check is skipped
+// with cross-check-skipped, never run against a stale or zero price. With the check on, the engine holds first.
+func TestPriceCheckOffUnusableFeed(t *testing.T) {
+	for name, edit := range map[string]func(s *sdk.Snapshot){
+		"no feed":        func(s *sdk.Snapshot) { s.Asset.Token.Oracle = nil },
+		"unusable round": func(s *sdk.Snapshot) { s.Asset.Token.Oracle.Usable = false; s.Asset.Token.Oracle.PriceE8 = 1 },
+		"zero price":     func(s *sdk.Snapshot) { s.Asset.Token.Oracle.PriceE8 = 0 },
+	} {
+		o := sdktest.Evaluate(t, Spec(), settings, base().Edit(func(s *sdk.Snapshot) {
+			s.Asset.Token.OracleCheckDisabled = true
+			edit(s)
+		}).Build())
+		if o.Action != sdk.ActionBuy || o.Reasons[len(o.Reasons)-1].Code != sdk.CodeCrossCheckSkipped {
+			t.Fatalf("%s: %s %+v %+v", name, o.Action, o.Reasons, o.Hold)
+		}
+	}
+	o := sdktest.Evaluate(t, Spec(), settings, base().Edit(func(s *sdk.Snapshot) { s.Asset.Token.Oracle.Usable = false }).Build())
+	if o.Hold == nil || o.Hold.Code != sdk.CodePriceStale {
+		t.Fatalf("check on, unusable feed: %+v", o.Hold)
+	}
+}

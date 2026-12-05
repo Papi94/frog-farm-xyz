@@ -57,8 +57,10 @@ interface IPeripheryFactory {
 /// who accept that risk, allows trading without Chainlink.
 ///
 /// `route` is a packed v3 path: tokenIn | fee (uint24) | token | ... | tokenOut, the same encoding as
-/// UniswapV3Adapter. Output goes only to the caller. The adapter verifies it received `amountIn`, returns any input
-/// the router did not consume to the caller, and keeps no approvals.
+/// UniswapV3Adapter. Output goes only to the caller. The adapter verifies it received `amountIn`, checks the caller's
+/// actual `tokenOut` balance increase against the raised minimum (the router checks only its gross output, which a
+/// fee-on-transfer `tokenOut` reduces before it arrives), returns any input the router did not consume to the caller,
+/// and keeps no approvals.
 contract GuardedUniswapV3Adapter is ISwapAdapter {
     using SafeERC20 for IERC20;
 
@@ -81,10 +83,11 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
     uint32 public constant MIN_TWAP_WINDOW = 120;
     uint32 public constant MAX_TWAP_WINDOW = 3_600;
 
-    /// @notice Largest supported token and Chainlink feed decimals. Outside them the price math could overflow, so
-    /// swaps revert with UnsupportedTokenDecimals or UnsupportedFeedDecimals instead of returning a wrong answer.
-    uint8 public constant MAX_TOKEN_DECIMALS = 36;
-    uint8 public constant MAX_FEED_DECIMALS = 18;
+    /// @notice Largest supported token and Chainlink feed decimals, PriceFloor's bounds. Outside them the price math
+    /// could overflow, so swaps revert with PriceFloor's UnsupportedTokenDecimals or UnsupportedFeedDecimals instead of
+    /// returning a wrong answer.
+    uint8 public constant MAX_TOKEN_DECIMALS = PriceFloor.MAX_TOKEN_DECIMALS;
+    uint8 public constant MAX_FEED_DECIMALS = PriceFloor.MAX_FEED_DECIMALS;
     /// @dev The spot/Chainlink comparison quotes 10^(tokenIn decimals + REF_EXTRA_DECIMALS) of tokenIn, so rounding
     /// stays far below one basis point.
     uint256 private constant REF_EXTRA_DECIMALS = 18;
@@ -139,9 +142,8 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
     error PoolOracleDeviation(uint256 spotAmountOut, uint256 oracleAmountOut, uint256 deviationBps, uint256 maxBps);
     error OracleCheckRequired(address token);
     error OracleOptOutNotAllowed();
-    error UnsupportedTokenDecimals(address token, uint8 decimals);
-    error UnsupportedFeedDecimals(address feed, uint8 decimals);
     error InputNotReceived(uint256 received, uint256 amountIn);
+    error InsufficientOutput(uint256 amountOut, uint256 minAmountOut);
 
     constructor(ISwapRouter02 router_, address factory_, bytes32 poolInitCodeHash_, bool oracleRequired_) {
         if (address(router_) == address(0) || factory_ == address(0) || poolInitCodeHash_ == bytes32(0)) {
@@ -288,13 +290,18 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
         uint256 received = IERC20(tokenIn).balanceOf(address(this)) - balanceBefore;
         if (received != amountIn) revert InputNotReceived(received, amountIn);
 
+        // SwapRouter02 checks its gross output; a fee-on-transfer tokenOut delivers less. Check what arrived.
+        uint256 outBefore = IERC20(tokenOut).balanceOf(recipient);
         IERC20(tokenIn).forceApprove(address(router), amountIn);
+        // The router's own figure is its gross output; the vault gets the measured amount below.
         amountOut = router.exactInput(
             ISwapRouter02.ExactInputParams({
                 path: route, recipient: recipient, amountIn: amountIn, amountOutMinimum: minAmountOut
             })
         );
         IERC20(tokenIn).forceApprove(address(router), 0);
+        amountOut = IERC20(tokenOut).balanceOf(recipient) - outBefore;
+        if (amountOut < minAmountOut) revert InsufficientOutput(amountOut, minAmountOut);
 
         // A v3 swap that reaches a price limit consumes less than amountIn; return the rest to the caller (the vault),
         // which charges only what it actually spent.
@@ -422,7 +429,7 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
 
     function _tokenDecimals(address token) internal view returns (uint8 decimals) {
         decimals = IERC20Metadata(token).decimals();
-        if (decimals > MAX_TOKEN_DECIMALS) revert UnsupportedTokenDecimals(token, decimals);
+        PriceFloor.checkTokenDecimals(token, decimals);
     }
 
     /// @dev True unless the vault has the oracle check disabled for either token, the same opt-out PriceFloor honours.
@@ -451,10 +458,9 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
         PriceFloor.checkSequencer(v.sequencerUptimeFeed());
         FrogVault.TokenConfig memory cIn = v.getToken(tokenIn);
         FrogVault.TokenConfig memory cOut = v.getToken(tokenOut);
+        // readPrice rejects feed decimals above MAX_FEED_DECIMALS.
         (uint256 priceIn, uint8 feedDecimalsIn) = PriceFloor.readPrice(cIn.feed, cIn.maxStaleness);
         (uint256 priceOut, uint8 feedDecimalsOut) = PriceFloor.readPrice(cOut.feed, cOut.maxStaleness);
-        if (feedDecimalsIn > MAX_FEED_DECIMALS) revert UnsupportedFeedDecimals(cIn.feed, feedDecimalsIn);
-        if (feedDecimalsOut > MAX_FEED_DECIMALS) revert UnsupportedFeedDecimals(cOut.feed, feedDecimalsOut);
         uint256 exponent = REF_EXTRA_DECIMALS + _tokenDecimals(tokenOut) + feedDecimalsOut - feedDecimalsIn;
         return PoolGuardMath.mulDivChecked(priceIn, 10 ** exponent, priceOut);
     }

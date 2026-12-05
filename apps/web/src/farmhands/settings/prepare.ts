@@ -8,14 +8,20 @@ import { withRouteDeadline } from "@/lib/routeAvailability";
 import type { VaultCall } from "@/lib/vaultCalls";
 import { HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
 import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, readLiveHireGrantIds, type HireCheck } from "./chainFacts";
-import { hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, type FarmhandSettings } from "./validation";
+import {
+  ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, oracleRequiredGuards, unboundedPriceSeverity, unboundedPriceText,
+} from "@/lib/priceCheck";
+import {
+  hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, unboundedPriceAssetPaths, oracleRequiredAssetPaths, type FarmhandSettings,
+  type SettingsPermitContext,
+} from "./validation";
 import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type SettingsTransaction } from "./transaction";
 
 export type HireScope = { config: ChainConfig; vault: Address; account?: Address; ownerActions: boolean };
 export type HirePreparationCheck = HireCheck | {
   code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable"
     | "token-not-allowed" | "oracle-check-disabled" | "spread-above-default" | "staleness-above-default" | "feed-stale"
-    | "feed-answer-invalid" | "adapter-disabled" | "replace-unavailable";
+    | "feed-answer-invalid" | "adapter-disabled" | "replace-unavailable" | "unbounded-price" | "oracle-check-required";
   severity: HireCheck["severity"];
   path?: string;
   text: string;
@@ -45,6 +51,24 @@ export type HireReview = {
 type Request = ({ mode: "hire"; operator?: Address; replaceGrantIds?: readonly bigint[] } &
     ({ settings: unknown; options: BasketPermitOptions } | { draft: HireSettingsDraft; advanced?: HostedHireAdvanced }))
   | { mode: "settings-only"; settings: unknown; operator?: Address };
+
+/**
+ * Price-bound checks for a permit context's price-check-off grants, by adapter:
+ * - a production-profile guarded adapter refuses the swap: oracle-check-required, blocking on every chain;
+ * - a plain adapter has no on-chain price bound: unbounded-price, blocking on mainnet and a plain warning on testnets;
+ * - an oracle-optional guarded adapter bounds the price on-chain: nothing reported.
+ * Empty without permit tokens.
+ */
+export function unboundedPriceChecks(config: ChainConfig, settings: FarmhandSettings, permit: SettingsPermitContext): HirePreparationCheck[] {
+  const severity = unboundedPriceSeverity(config.id) === "error" ? "blocking" : "warning";
+  const required = oracleRequiredAssetPaths(settings, permit, oracleRequiredGuards(config));
+  return [
+    ...required.map((path): HirePreparationCheck => ({ code: "oracle-check-required", severity: "blocking", path, text: ORACLE_CHECK_REQUIRED_TEXT })),
+    ...unboundedPriceAssetPaths(settings, { ...permit, guardedAdapters: oracleOptionalGuards(config) })
+      .filter((path) => !required.includes(path))
+      .map((path): HirePreparationCheck => ({ code: "unbounded-price", severity, path, text: unboundedPriceText(config.id) })),
+  ];
+}
 
 export async function prepareHireReview(scope: HireScope, request: Request): Promise<HireReview> {
   const { config, vault, account, ownerActions } = scope;
@@ -97,11 +121,15 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
         ? { in: stable.address, out: assets[i].address } : { in: assets[i].address, out: stable.address }));
       const current = await readActiveHirePermit(client, { vault, operator, chainId: config.id, stableDecimals: stable.decimals, pairs, updateAdapter });
       if (!current) return stop([{ code: "rpc-unavailable", severity: "blocking", text: "Could not check the active Farmhand permits." }]);
-      const bound = readFarmhandSettings(settings, current);
-      if (!bound.ok) return stop(bound.issues.map(({ code, path, message }) => {
+      const bound = readFarmhandSettings(settings, { ...current, guardedAdapters: oracleOptionalGuards(config) });
+      const required = oracleRequiredAssetPaths(settings, current, oracleRequiredGuards(config));
+      if (!bound.ok) return stop(bound.issues.map(({ code, path, message }): HirePreparationCheck => {
+        if (code === "unbounded-price" && required.includes(path)) {
+          return { code: "oracle-check-required", path, severity: "blocking", text: ORACLE_CHECK_REQUIRED_TEXT };
+        }
         switch (code) {
           case "token-not-allowed": case "oracle-check-disabled": case "spread-above-default": case "staleness-above-default":
-          case "feed-stale": case "feed-answer-invalid": case "adapter-disabled":
+          case "feed-stale": case "feed-answer-invalid": case "adapter-disabled": case "unbounded-price":
             return { code, path, severity: "blocking", text: message };
           default:
             return { code: "settings-invalid", path, severity: "blocking", text: message };
@@ -110,6 +138,11 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       if (!current.updateAdapterEnabled) return stop([{
         code: "adapter-disabled", severity: "blocking", text: "A settings-only update requires the configured swap adapter to be enabled.",
       }]);
+      // On testnets a price-check-off grant through a plain adapter is allowed, with a plain warning; a production
+      // guard blocks on every chain.
+      const priceChecks = unboundedPriceChecks(config, settings, current);
+      if (priceChecks.some(({ severity }) => severity === "blocking")) return stop(priceChecks);
+      checks.push(...priceChecks);
       transaction = buildSettingsOnlyTransaction(vault, updateAdapter, settings);
     } else {
       if ("options" in request && settings.farmhand === "weathervane" && settings.schemaVersion === "1" && settings.comfort !== request.options.comfort.toLowerCase()) {
@@ -121,8 +154,26 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       if (!liveGrantIds) return stop([{ code: "replace-unavailable", severity: "blocking", text: "Could not check every active permission. Try again or stop the active plan first." }]);
       const input = "draft" in request ? { draft: request.draft, advanced: request.advanced } : { settings, options: request.options };
       plan = buildSignedHirePlan({ ...input, mode: "hire", registry, snapshot, liveGrantIds, replaceGrantIds: request.replaceGrantIds });
+      // The hire writes its own token settings, so the price bound is judged on those and on the plan's grants with
+      // their adapters. The default hire turns every check on; a token it leaves off must go through an
+      // oracle-optional guarded adapter on mainnet, and never through a production-profile one.
+      const unbounded = unboundedPriceChecks(config, plan.settings, {
+        chainId: config.id, now: Number(snapshot.nowSeconds), stableDecimals: stable.decimals,
+        guardedAdapters: oracleOptionalGuards(config),
+        grants: plan.grants.map(({ params }, i) => ({
+          grantId: (plan!.firstGrantId + BigInt(i)).toString(), in: params.tokenIn, out: params.tokenOut, adapter: params.adapter,
+          maxAmountPerTrade: params.maxAmountPerTrade.toString(), totalBudget: params.totalBudget.toString(),
+          expiry: Number(params.expiry), revoked: false, maxExecutionsPerWindow: params.maxExecutionsPerWindow,
+          windowSeconds: params.windowSeconds,
+        })),
+        tokens: plan.tokenSettings.map(({ token, config: c }) => ({
+          address: token, allowed: c.allowed, oracleCheckDisabled: c.oracleCheckDisabled, feed: c.feed,
+          maxSpreadBps: c.maxSpreadBps, maxStaleness: c.maxStaleness,
+        })),
+      });
+      if (unbounded.some(({ severity }) => severity === "blocking")) return stop([...plan.checks, ...unbounded]);
       transaction = plan.transaction;
-      checks.push(...plan.checks);
+      checks.push(...plan.checks, ...unbounded);
       routeChecks = checkHireRoutes(client, config, registry, snapshot, transaction.calls, plan.grants);
     }
   } catch (error) {

@@ -6,10 +6,14 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "chainId",
+    "vault",
     "items",
     "nextCursor"
   ],
   "properties": {
+    "chainId": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+    "vault": { "$ref": "#/$defs/address" },
     "items": {
       "description": "Newest first. Items group by tx; holds coalesce by (grant, reasonCode, state) runs.",
       "type": "array",

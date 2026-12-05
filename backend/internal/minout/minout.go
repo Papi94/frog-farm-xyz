@@ -23,6 +23,9 @@ const (
 	HoldQuoteUnavailable = "quote-unavailable"
 	// HoldOracleFloor: the price check is on and the vault returned no usable floor. It is the policy's existing check.
 	HoldOracleFloor = "oracle-floor"
+	// HoldSlippageUnknown: the owner's slippage limit could not be established, so no minimum is set rather than one
+	// that might be looser than the owner's.
+	HoldSlippageUnknown = "slippage-unknown"
 )
 
 // Bases name what set the minimum.
@@ -132,3 +135,37 @@ func LessSlippage(q *big.Int, bps int64) *big.Int {
 
 // ErrNoQuoter marks a swap whose route has no configured way to read a quote.
 var ErrNoQuoter = errors.New("no venue quoter for this route")
+
+// Price bounds: what keeps a swap's price fair on-chain, whatever the operator's client does.
+const (
+	// BoundVaultFloor: both tokens have the vault's price check on, so the vault enforces its Chainlink floor.
+	BoundVaultFloor = "vault-floor"
+	// BoundGuardTWAP: a token's check is off, and the grant's adapter is a guarded adapter, which enforces the
+	// owner's slippage limit against its TWAP quote on-chain.
+	BoundGuardTWAP = "guard-twap"
+	// BoundNone: a token's check is off and the adapter is a plain one. The vault only requires a non-zero minimum,
+	// so the price bound is the operator's own client-side quote limit. It is UnboundedPrice.
+	BoundNone = "unbounded"
+	// UnboundedPrice is the code for BoundNone: blocked in hire and proposal validation on mainnets, and a plain
+	// warning on testnets.
+	UnboundedPrice = "unbounded-price"
+)
+
+// PriceBound names the on-chain price bound of a grant whose tokens' price checks are on or not, through an adapter
+// that is or is not a guarded adapter.
+func PriceBound(oracleChecked, guardedAdapter bool) string {
+	switch {
+	case oracleChecked:
+		return BoundVaultFloor
+	case guardedAdapter:
+		return BoundGuardTWAP
+	}
+	return BoundNone
+}
+
+// testnets are the chains where an unbounded price is a warning rather than a block: Hedera testnet, Base Sepolia,
+// and a local anvil chain. Every other chain counts as a mainnet, so an unknown chain fails closed.
+var testnets = map[uint64]bool{296: true, 84532: true, 31337: true}
+
+// Mainnet reports whether chainID is treated as a mainnet: any chain but the known testnets.
+func Mainnet(chainID uint64) bool { return !testnets[chainID] }

@@ -248,6 +248,14 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(wvHtml).toContain(`/agents/templates?vault=${VAULT}#trend-follower`);
     expect(wvHtml).toContain(`/vault?vault=${VAULT}&amp;tab=protections`);
 
+    // Selector rail AND compare grid under "Choose a ready-made agent" exclude the BYO custom profile
+    const railMatch = wvHtml.match(/class="fh-selector-rail"[^>]*>([\s\S]*?)<\/div>\s*<span class="sr-only"/);
+    expect(railMatch).not.toBeNull();
+    expect(railMatch![1]).toContain("Weathervane");
+    expect(railMatch![1]).toContain("Trench Digger");
+    expect(railMatch![1]).toContain("Blue Chip");
+    expect(railMatch![1]).not.toContain("Bring your own agent");
+
     // Compare ready-made agents grid excludes the BYO custom profile
     const compareMatch = wvHtml.match(/class="fh-compare-grid">([\s\S]*?)<\/div>\s*<\/section>/);
     expect(compareMatch).not.toBeNull();
@@ -296,7 +304,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(hubHedera).toContain("Example news-dip starter");
     expect(hubHedera).not.toContain("Copy as template");
 
-    // Base Sepolia (84532): live in manifest
+    // Base Sepolia (84532): live in manifest across Hub AND ByoPanel (never hardcoded Hedera testnet)
     const hubSepolia = stripTags(
       renderToStaticMarkup(
         createElement(AgentsHubView, {
@@ -308,6 +316,20 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     expect(hubSepolia).toContain("Connect your agent");
     expect(hubSepolia).toContain("Live on Base Sepolia");
+    expect(hubSepolia).toContain("Every host starter begins in practice mode");
+    expect(hubSepolia).not.toContain("Every template starts in practice mode");
+
+    const byoPanelSepolia = stripTags(
+      renderToStaticMarkup(createElement(ByoPanel, { vault: VAULT, chainId: baseSepolia.id })),
+    );
+    expect(byoPanelSepolia).toContain("Live on Base Sepolia");
+    expect(byoPanelSepolia).not.toContain("Ready on Hedera testnet");
+    expect(byoPanelSepolia).not.toContain("Live on Hedera");
+
+    const tplSepolia = stripTags(
+      renderToStaticMarkup(createElement(AgentTemplatesView, { config: baseSepolia, vault: VAULT })),
+    );
+    expect(tplSepolia).toContain("Every host starter begins in practice mode");
 
     // Base mainnet (8453): Not deployed yet across Hub, Templates, HomeHeroStage, Farmhands, and ByoPanel
     const hubMainnet = stripTags(
@@ -360,7 +382,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     expect(subnavHedera).toContain(`href="/agents/pair?vault=${VAULT}"`);
 
-    // PairAgentView renders not-deployed gate on Base mainnet
+    // PairAgentView renders not-deployed gate on Base mainnet for BOTH empty and non-empty reviews
     const pairMainnetHtml = renderToStaticMarkup(
       createElement(PairAgentView, {
         config: baseMainnet,
@@ -382,6 +404,31 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     expect(pairMainnetHtml).toContain('data-byo-state="not-deployed"');
     expect(stripTags(pairMainnetHtml)).toContain("Not deployed yet on Base.");
+    expect(stripTags(pairMainnetHtml)).toContain("Switch to Hedera testnet or Base Sepolia to pair and trade.");
+    expect(stripTags(pairMainnetHtml)).not.toContain("Base Sepolia for pairing and simulation");
+
+    const pairMainnetNonEmptyHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: baseMainnet,
+        canSign: true,
+        fragmentInput: "#pasted-fragment",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "blocked", code: "chain-mismatch", targetChainId: 296 },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "0.01",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    expect(pairMainnetNonEmptyHtml).toContain('data-byo-state="not-deployed"');
+    expect(stripTags(pairMainnetNonEmptyHtml)).toContain("Not deployed yet on Base.");
+    expect(pairMainnetNonEmptyHtml).not.toContain("Sign with owner wallet");
 
     // HireWorkspace custom farmhand badge uses farmhandAvailabilityStatus (never hardcoded "Your own agent")
     const customProfile = STRATEGY_ROSTER.find((item) => item.id === "custom")!;
@@ -404,6 +451,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(routesSrc.toLowerCase()).not.toContain("copy as templates");
     const agentsDoc = readFileSync(path.join(REPO_ROOT, "apps/web/content/docs/the-agents.md"), "utf8");
     expect(agentsDoc).toContain("Every host starter begins in practice mode");
+    expect(agentsDoc).toContain("Live on Hedera testnet and Base Sepolia");
   });
 
   it("only reports clipboard copy success when writeText exists and resolves", async () => {

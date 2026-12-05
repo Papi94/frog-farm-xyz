@@ -27,6 +27,11 @@ export type GrantTightening = Partial<Pick<GrantFields,
 type Transaction = { chainId: number; account: Address; to: Address; data: Hex; value: 0n };
 type Ready = {
   risk: Risk;
+  /**
+   * What bounds the price on-chain. "unbounded" (a price-check-off token through a plain adapter, testnets only;
+   * mainnets block it) always reviews as Dangerous: show UNBOUNDED_PRICE_TESTNET_TEXT plainly.
+   */
+  priceBound?: "vault-floor" | "guard-twap" | "unbounded";
   transaction: Transaction;
   /** Limits used to build transaction.data, including any owner tightening. */
   grant?: GrantFields;
@@ -120,13 +125,14 @@ async function grantReview(
     context.client.readContract({ abi: frogVaultAbi, address: context.vault, functionName: "isRouteAllowed",
       args: [grantId, hash], blockNumber: live.blockNumber }),
   )));
-  const risk = classifyGrant(grant, state.grants, live.timestamp, input, routeChecks.every(Boolean));
+  const risk = setup.priceBound === "unbounded" ? "Dangerous"
+    : classifyGrant(grant, state.grants, live.timestamp, input, routeChecks.every(Boolean));
   const calls: Hex[] = [];
   if (replaceGrantIds.length) calls.push(encodeRevoke(replaceGrantIds));
   if (setup.tokens.length) calls.push(encodeSetTokens(setup.tokens));
   if (setup.enableAdapter) calls.push(encodeSetAdapter(adapter.address as Address, true));
   calls.push(encodeGrant([{ ...grant, operator }]));
-  return simulated(context, { risk, grant, assets: { input, output, adapter } }, encodeMulticall(calls));
+  return simulated(context, { risk, priceBound: setup.priceBound, grant, assets: { input, output, adapter } }, encodeMulticall(calls));
 }
 
 // getGrant is the source of the active IDs. Recent activity or a paged UI list can miss an older grant.

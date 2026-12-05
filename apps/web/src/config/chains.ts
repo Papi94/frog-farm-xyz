@@ -2,7 +2,7 @@ import { getAddress, type Address, type Chain } from "viem";
 import { base, baseSepolia, hedera, hederaTestnet } from "viem/chains";
 import type { RouteEncoding, V4PoolKey } from "@/lib/route";
 import deployments from "./deployments.json";
-import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } from "./env";
+import { optionalAddress, optionalBlock, optionalDripUrl, optionalIndexerUrl, optionalTurnstileSiteKey, rawEnv, urlOr } from "./env";
 
 /**
  * Chain-specific settings for the web app. Testnet defaults come from the checked-in deployment records.
@@ -11,8 +11,13 @@ import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } fro
 
 /** Recommended default spread per token (design.md: 100 bps). Default Farmhands refuse wider spreads. */
 export const DEFAULT_SPREAD_BPS = 100;
-/** Contract cap for one token's spread (FrogVault.MAX_TOKEN_SPREAD_BPS). */
-export const MAX_TOKEN_SPREAD_BPS = 2_500;
+/**
+ * Contract cap for one token's spread (FrogVault.MAX_TOKEN_SPREAD_BPS). The mainnet-hardened vault caps it at 500 bps,
+ * so a pair's spread is at most 10%; the older testnet vaults accept up to 2,500, and the app holds them to 500 too.
+ */
+export const MAX_TOKEN_SPREAD_BPS = 500;
+/** Contract cap for a token's maximum feed age (FrogVault.MAX_STALENESS, mainnet-hardened vaults): two days. */
+export const MAX_FEED_AGE_SECONDS = 2 * 24 * 60 * 60;
 /** Default maximum feed age: the 24h heartbeat of the configured feeds plus one hour. */
 export const DEFAULT_MAX_FEED_AGE_SECONDS = 25 * 60 * 60;
 
@@ -76,6 +81,9 @@ export interface AdapterInfo {
   demoOnly?: boolean;
 }
 
+/** A GuardedUniswapV3Adapter and its immutable oracleRequired() profile (PR #74). */
+export type GuardedAdapter = { address: Address; oracleRequired: boolean };
+
 export interface ChainConfig {
   chain: Chain;
   id: number;
@@ -104,6 +112,16 @@ export interface ChainConfig {
   /** Chainlink L2 sequencer uptime feed the factory passes to vaults, or null where none applies. */
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
+  /**
+   * GuardedUniswapV3Adapter deployments (PR #74), each with its immutable oracleRequired() profile. A guard enforces the
+   * owner's per-vault slippage limit against a TWAP quote on-chain. In the oracle-optional profile (oracleRequired
+   * false) a grant through it keeps an on-chain price bound with the vault's price check off. In the production
+   * profile (oracleRequired true, always on mainnet) it reverts OracleCheckRequired while a token's check is off, so a
+   * check-off grant through it is oracle-check-required. Add each adapter once deployed, with the profile read from
+   * the contract; until then every adapter counts as plain, and a price-check-off grant is unbounded-price (blocked on
+   * mainnet, a warning on testnets).
+   */
+  guardedAdapters: readonly GuardedAdapter[];
   tokens: TokenInfo[];
   /** Feeds available for custom tokens on this chain. */
   feeds: PriceFeed[];
@@ -126,6 +144,14 @@ export interface ChainConfig {
    * public deployment record in deployments.json or an environment override. Mainnet configs never set it.
    */
   faucet?: Address;
+  /**
+   * Optional testnet drip API (sends gas + demo tokens with no wallet signature, gated by Cloudflare Turnstile).
+   * Stays off until `NEXT_PUBLIC_DRIP_URL_<chainId>` is configured. Mainnet configs never set it.
+   */
+  drip?: {
+    url: string;
+    turnstileSiteKey?: string;
+  };
   /** Native fee token, for display. */
   nativeSymbol: string;
 }
@@ -137,6 +163,22 @@ const DEFAULT_FACTORY_SCAN_LIMITS = { originChunks: 400, discoveryChunks: 2_000,
 function deployedFaucet(deployment: object): Address | undefined {
   const { faucet } = deployment as { faucet?: string };
   return faucet ? getAddress(faucet) : undefined;
+}
+
+const HEDERA_TESTNET_DRIP_URL = "https://drip-hedera.frogfarm.xyz";
+const HEDERA_TESTNET_TURNSTILE_SITE_KEY = "0x4AAAAAAGgHKDL-IhJcRN-d";
+
+/** Optional drip API configuration for a testnet chain. */
+function optionalDripConfig(
+  chainId: 296 | 84532,
+  defaults?: { url: string; turnstileSiteKey?: string },
+): ChainConfig["drip"] {
+  const url = optionalDripUrl(chainId, rawEnv.dripUrls[chainId], defaults?.url);
+  if (!url) return undefined;
+  return {
+    url,
+    turnstileSiteKey: optionalTurnstileSiteKey(chainId, rawEnv.dripTurnstileSiteKeys[chainId], defaults?.turnstileSiteKey),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -175,6 +217,7 @@ const baseV3Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRE
 const baseV4Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS", rawEnv.baseUniswapV4Adapter);
 
 export const baseConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: base,
   id: base.id,
   name: "Base",
@@ -325,6 +368,7 @@ function sepoliaDemoPool(deployment: { uniswapV3Pool: string; uniswapV3PoolFee: 
 }
 
 export const baseSepoliaConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: baseSepolia,
   id: baseSepolia.id,
   name: "Base Sepolia",
@@ -364,6 +408,7 @@ export const baseSepoliaConfig: ChainConfig = {
     getAddress(baseSepoliaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS", rawEnv.baseSepoliaFaucet) ??
     deployedFaucet(baseSepoliaDeployment),
+  drip: optionalDripConfig(84532),
   nativeSymbol: "ETH",
 };
 
@@ -387,6 +432,7 @@ const HEDERA_USDC_USD_FEED: PriceFeed = {
 };
 
 export const hederaTestnetConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: hederaTestnet,
   id: hederaTestnet.id,
   name: "Hedera testnet",
@@ -421,11 +467,16 @@ export const hederaTestnetConfig: ChainConfig = {
     getAddress(hederaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS", rawEnv.hederaTestnetFaucet) ??
     deployedFaucet(hederaDeployment),
+  drip: optionalDripConfig(296, {
+    url: HEDERA_TESTNET_DRIP_URL,
+    turnstileSiteKey: HEDERA_TESTNET_TURNSTILE_SITE_KEY,
+  }),
   nativeSymbol: "HBAR",
   feeds: [HEDERA_BTC_USD_FEED, HEDERA_USDC_USD_FEED],
 };
 
 export const hederaConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: hedera,
   id: hedera.id,
   name: "Hedera mainnet",

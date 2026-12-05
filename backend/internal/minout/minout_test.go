@@ -182,3 +182,19 @@ func TestVenueV4(t *testing.T) {
 		t.Fatal("path changed")
 	}
 }
+
+func TestVenueOracleRequired(t *testing.T) {
+	c := &fakeChain{answers: map[string][]any{"oracleRequired": {true}}}
+	v := &Venue{Caller: c}
+	if req, err := v.OracleRequired(context.Background(), adapter); !req || err != nil {
+		t.Fatalf("%v %v", req, err)
+	}
+	c.answers["oracleRequired"] = []any{false}
+	if req, err := v.OracleRequired(context.Background(), adapter); req || err != nil {
+		t.Fatalf("%v %v", req, err)
+	}
+	delete(c.answers, "oracleRequired")
+	if req, err := v.OracleRequired(context.Background(), adapter); !req || err == nil {
+		t.Fatal("an unreadable profile must count as required")
+	}
+}

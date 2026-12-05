@@ -79,7 +79,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
       <PageHeading
         eyebrow="Starter templates"
         title="Template agents"
-        description="Ready-to-copy setups for OpenCode and Claude Code from examples/byo-agents, plus swappable trading strategies. Every starter begins in practice mode with shell variable placeholders and zero stored secrets."
+        description="Ready-to-copy setups for OpenCode and Claude Code from examples/byo-agents, plus swappable trading strategies. Every host starter begins in practice mode with shell variable placeholders and zero stored secrets."
         actions={
           <div className="actions">
             {byo.canPair ? (

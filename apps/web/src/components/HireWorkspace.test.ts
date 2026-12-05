@@ -4,14 +4,18 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import type { Address, Hex, TransactionReceipt } from "viem";
+import { decodeFunctionData, encodeFunctionResult, numberToHex, type Address, type Hex, type TransactionReceipt } from "viem";
 import { describe, expect, it, vi } from "vitest";
-import { hederaTestnetConfig, type ChainConfig } from "@/config/chains";
+import { aggregatorV3Abi, frogVaultAbi } from "@/abi";
+import { baseConfig, hederaTestnetConfig, type ChainConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
-import type { HireReview, HireScope } from "@/farmhands/settings/prepare";
+import { prepareHireReview, unboundedPriceChecks, type HireReview, type HireScope } from "@/farmhands/settings/prepare";
 import { captureHireSigningApproval, requireHireSigningReview } from "@/farmhands/settings/signing";
-import { TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
+import { readFarmhandSettings, TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
+import unboundedMainnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet.json";
+import unboundedTestnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-testnet.json";
+import unboundedGuardedFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet-guarded.json";
 import type { VaultState } from "@/lib/chainReads";
 import { formatTokenAmount } from "@/lib/format";
 import {
@@ -20,10 +24,12 @@ import {
   buildHireContractHeadline,
   buildSignedHirePlan,
   createInitialHireDraft,
+  deriveBasketAssetChecks,
   TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
   type HireSettingsDraft,
   type SignedHirePlan,
 } from "@/lib/hireSettings";
+import { ORACLE_CHECK_REQUIRED_TEXT } from "@/lib/priceCheck";
 import { hireReadClient } from "@/farmhands/settings/chainFacts";
 import { resolveDefaultHireFarmhand } from "@/screens/PermissionsScreen";
 import { buildSetupPreview } from "@/lib/preview";
@@ -31,6 +37,7 @@ import { executeTx, type TxState } from "@/lib/tx";
 import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
 import { routesByHash } from "@/lib/wizard";
 import {
+  buildConfirmedFromUnconfirmed,
   buildCustomBuiltReview,
   buildHostedBuiltReview,
   executeHireSign,
@@ -38,11 +45,17 @@ import {
 } from "@/screens/hireSignFlow";
 import {
   applyBasketCoinToggle,
+  basketAssetBadge,
+  BasketPriceGuidance,
   extractSignedPlanView,
   formatDisplayTokenAmount,
+  hireCheckStatusBadge,
+  hireReviewChecksBadge,
   HireWorkspace,
   isMetaMaskCancelError,
+  nextRadioIndex,
   parseSlippagePercentInput,
+  selectHireComfort,
   type HireReviewSnapshot,
   type HireWorkspaceProps,
 } from "./HireWorkspace";
@@ -844,11 +857,11 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     // Exercise the actual coin-picker toggle path (applyBasketCoinToggle) for Weathervane single-select:
     // clicking a second market coin replaces the first instead of appending a second row, keeping the
     // story and exact agreement valid and signed through buildSignedHirePlan.
-    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth, multiStable.decimals);
+    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth);
     expect(wvPickedSecond.basket).toHaveLength(1);
     expect(wvPickedSecond.basket[0].symbol).toBe("tWETH");
     // Clicking the already-selected coin keeps it selected rather than leaving an empty basket.
-    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth, multiStable.decimals);
+    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth);
     expect(wvClickedSame.basket).toHaveLength(1);
     expect(wvClickedSame.basket[0].symbol).toBe("tWETH");
 
@@ -873,6 +886,17 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(seedTray.match(/role="radio"/g)).toHaveLength(2);
     expect(seedTray.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(seedTray.match(/aria-checked="false"/g)).toHaveLength(1);
+    // Roving tabindex: only the active radio is a Tab stop (0); unselected radios are -1.
+    expect(seedTray.match(/tabindex="0"/gi)).toHaveLength(1);
+    expect(seedTray.match(/tabindex="-1"/gi)).toHaveLength(1);
+    expect(nextRadioIndex(0, 2, "ArrowRight")).toBe(1);
+    expect(nextRadioIndex(1, 2, "ArrowRight")).toBe(0);
+    expect(nextRadioIndex(0, 2, "ArrowLeft")).toBe(1);
+    expect(nextRadioIndex(1, 2, "ArrowUp")).toBe(0);
+    expect(nextRadioIndex(0, 2, "ArrowDown")).toBe(1);
+    expect(nextRadioIndex(1, 2, "Home")).toBe(0);
+    expect(nextRadioIndex(0, 2, "End")).toBe(1);
+    expect(nextRadioIndex(0, 2, "Enter")).toBeNull();
     expect(stripTags(wvSwitchedHtml)).toContain("Stay in tWETH during uptrends");
     expect(stripTags(wvSwitchedHtml)).toContain("EXACT AGREEMENT");
 
@@ -882,7 +906,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       stable: multiStable,
       initialAssets: [tWbtc],
     });
-    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth, multiStable.decimals);
+    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth);
     expect(tdAddedSecond.basket.map((row) => row.symbol)).toEqual(["tWBTC", "tWETH"]);
   });
 
@@ -906,7 +930,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(defaultCarefulGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(stripTags(defaultCarefulGroup)).not.toContain("Custom settings active:");
 
-    // N4: Editing Question 2 budget keeps the selected careful tier and updates every card's "Uses your ..." badge.
+    // Selected Comfort card shows "Uses your <edited budget>", while unselected cards show their exact C1 preset budgets and trade sizes.
     const tdBudgetDraft: HireSettingsDraft = {
       ...tdBase,
       totalBudgetUsd: 200,
@@ -924,15 +948,28 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     );
     const tdBudgetGroup = tdBudgetHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
     expect(tdBudgetGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(stripTags(tdBudgetGroup)).toContain("Uses your 200 tUSDC");
-    // Picking Careful or Busy after choosing 200 tUSDC must NEVER overwrite the 200 tUSDC budget or 30-day term.
+    const tdBudgetButtons = tdBudgetGroup.match(/<button[\s\S]*?<\/button>/g) ?? [];
+    expect(tdBudgetButtons).toHaveLength(3);
+    const carefulCardText = stripTags(tdBudgetButtons[0]!);
+    const standardCardText = stripTags(tdBudgetButtons[1]!);
+    const busyCardText = stripTags(tdBudgetButtons[2]!);
+    // Selected Standard card reflects the user's edited 200 tUSDC budget.
+    expect(standardCardText).toContain("Uses your 200 tUSDC");
+    // Unselected Careful and Busy cards advertise their real C1 preset numbers, never claiming "Uses your 200 tUSDC".
+    expect(carefulCardText).toContain("25 tUSDC per dip");
+    expect(carefulCardText).toContain("200 tUSDC budget");
+    expect(carefulCardText).not.toContain("Uses your");
+    expect(busyCardText).toContain("100 tUSDC per dip");
+    expect(busyCardText).toContain("2000 tUSDC budget");
+    expect(busyCardText).not.toContain("Uses your");
+    // Switching Comfort presets applies the complete C1 preset (budget, expiry, and dip size together).
     const afterCareful = applyHirePreset(tdBudgetDraft, "careful");
     expect(afterCareful.totalBudgetUsd).toBe(200);
-    expect(afterCareful.expiryDays).toBe(30);
+    expect(afterCareful.expiryDays).toBe(14);
     expect(afterCareful.buySize).toBe("25");
     const afterBusy = applyHirePreset(tdBudgetDraft, "busy");
-    expect(afterBusy.totalBudgetUsd).toBe(200);
-    expect(afterBusy.expiryDays).toBe(30);
+    expect(afterBusy.totalBudgetUsd).toBe(2000);
+    expect(afterBusy.expiryDays).toBe(60);
     expect(afterBusy.buySize).toBe("100");
 
     // Edit Trench Digger dip size manually: Standard must unselect and show Custom settings active.
@@ -1044,7 +1081,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       exit: TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
     };
     const headline = buildHireContractHeadline(tdTpDraft);
-    expect(headline).toContain("selling 50% at +10%");
+    expect(headline).toContain("Take profit at +10% by selling 50%");
     expect(headline.toLowerCase()).not.toContain("never selling");
 
     // N7: Choosing 200 tUSDC with 55 tUSDC in vault renders inline "Deposit 145 tUSDC first" prefill link.
@@ -1546,5 +1583,634 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(stripTags(guardedHtml)).toContain(
       "1.25% · custom · swaps through the guarded adapter use its vault slippage limit of 0.25% on-chain instead",
     );
+  });
+
+  it("enforces mainnet blocking (Sign disabled), testnet warning (Sign enabled), guarded-neutral, and oracle-check-required end to end", () => {
+    const adapterAddress = registry.adapter!.address;
+    const vaultWithPriceCheckOff: VaultState = {
+      ...makeVaultState(),
+      tokens: makeVaultState().tokens.map((t) =>
+        t.address.toLowerCase() === wbtc.address.toLowerCase()
+          ? { ...t, config: { ...t.config, oracleCheckDisabled: true } }
+          : t,
+      ),
+    };
+    const draft = createInitialHireDraft({ farmhand: "trench-digger", stable, initialAssets: [wbtc] });
+    const plan = buildSignedHirePlan({
+      mode: "hire",
+      draft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const preview = buildReviewFromPlan(plan).preview;
+    const scope: HireScope = {
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      account: OWNER,
+      ownerActions: true,
+    };
+
+    // 1. Real deriveBasketAssetChecks + basketAssetBadge + BasketPriceGuidance across all 4 check-off modes
+    const mainnetPlainConfig: ChainConfig = {
+      ...hederaTestnetConfig,
+      id: baseConfig.id,
+      testnet: false,
+      guardedAdapters: [],
+    };
+    const mainnetChecks = deriveBasketAssetChecks({
+      config: mainnetPlainConfig,
+      state: vaultWithPriceCheckOff,
+      basket: draft.basket,
+      maxSlippageBps: 75,
+    });
+    expect(mainnetChecks[0]).toMatchObject({
+      priceCheck: "off",
+      priceBound: "unbounded",
+      unboundedPrice: "error",
+    });
+    expect(basketAssetBadge(mainnetChecks[0], false)).toEqual({
+      label: "No on-chain price bound",
+      kind: "danger",
+    });
+    const mainnetGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: mainnetChecks, testnet: false }),
+    );
+    expect(mainnetGuidance).toContain("notice-danger");
+    expect(stripTags(mainnetGuidance)).toContain(`No on-chain price bound for ${wbtc.symbol}.`);
+    expect(stripTags(mainnetGuidance)).toContain("Blocked on mainnet");
+
+    const testnetChecks = deriveBasketAssetChecks({
+      config: { ...hederaTestnetConfig, guardedAdapters: [] },
+      state: vaultWithPriceCheckOff,
+      basket: draft.basket,
+      maxSlippageBps: 75,
+    });
+    expect(testnetChecks[0]).toMatchObject({
+      priceCheck: "off",
+      priceBound: "unbounded",
+      unboundedPrice: "warning",
+    });
+    expect(basketAssetBadge(testnetChecks[0], true)).toEqual({
+      label: "No on-chain price bound",
+      kind: "warning",
+    });
+    const testnetGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: testnetChecks, testnet: true }),
+    );
+    expect(testnetGuidance).toContain("notice-warning");
+    expect(stripTags(testnetGuidance)).toContain("Testnet only");
+
+    // Oracle-optional guarded adapter (oracleRequired: false) stays neutral without unbounded warning
+    const optionalGuardConfig: ChainConfig = {
+      ...mainnetPlainConfig,
+      adapters: [
+        {
+          ...registry.adapter!,
+          address: adapterAddress,
+          label: "GuardedUniswapV3Adapter",
+          kind: "uniswap-v3",
+        },
+      ],
+      guardedAdapters: [{ address: adapterAddress, oracleRequired: false }],
+    };
+    const guardedAssetChecks = deriveBasketAssetChecks({
+      config: optionalGuardConfig,
+      state: vaultWithPriceCheckOff,
+      basket: draft.basket,
+      maxSlippageBps: 75,
+    });
+    expect(guardedAssetChecks[0]).toMatchObject({
+      priceCheck: "off",
+      priceBound: "guard-twap",
+    });
+    expect(guardedAssetChecks[0].unboundedPrice).toBeUndefined();
+    expect(guardedAssetChecks[0].oracleCheckRequired).toBeUndefined();
+    expect(basketAssetBadge(guardedAssetChecks[0], false)).toEqual({
+      label: "Price check off",
+      kind: "neutral",
+    });
+    const guardedGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: guardedAssetChecks, testnet: false }),
+    );
+    expect(guardedGuidance).not.toContain("notice-danger");
+    expect(guardedGuidance).not.toContain("notice-warning");
+    expect(stripTags(guardedGuidance)).toContain(`Price check off for ${wbtc.symbol}`);
+
+    // Production guarded adapter (oracleRequired: true) renders danger oracleCheckRequired badge + detail
+    const productionGuardConfig: ChainConfig = {
+      ...hederaTestnetConfig,
+      guardedAdapters: [{ address: adapterAddress, oracleRequired: true }],
+    };
+    const oracleRequiredAssetChecks = deriveBasketAssetChecks({
+      config: productionGuardConfig,
+      state: vaultWithPriceCheckOff,
+      basket: draft.basket,
+      maxSlippageBps: 75,
+    });
+    expect(oracleRequiredAssetChecks[0]).toMatchObject({
+      priceCheck: "off",
+      oracleCheckRequired: true,
+    });
+    expect(basketAssetBadge(oracleRequiredAssetChecks[0], true)).toEqual({
+      label: "Price check required",
+      kind: "danger",
+    });
+    const oracleRequiredGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: oracleRequiredAssetChecks, testnet: true }),
+    );
+    expect(oracleRequiredGuidance).toContain("notice-danger");
+    expect(stripTags(oracleRequiredGuidance)).toContain(ORACLE_CHECK_REQUIRED_TEXT);
+
+    // 2. Real unboundedPriceChecks + live prepareHireReview wiring + workspace Sign button + requireHireSigningReview
+    const parsedMainnet = readFarmhandSettings(unboundedMainnetFixture.settings, {
+      chainId: unboundedMainnetFixture.permit.chainId,
+      stableDecimals: unboundedMainnetFixture.permit.stableDecimals,
+    });
+    expect(parsedMainnet.ok).toBe(true);
+    if (!parsedMainnet.ok) throw new Error("expected valid mainnet fixture settings");
+
+    const blockingChecks = unboundedPriceChecks(
+      baseConfig,
+      parsedMainnet.settings,
+      unboundedMainnetFixture.permit,
+    );
+    expect(blockingChecks).toHaveLength(1);
+    expect(blockingChecks[0]).toMatchObject({ code: "unbounded-price", severity: "blocking" });
+    expect(hireReviewChecksBadge(blockingChecks)).toEqual({ label: "Blocked", kind: "danger" });
+    expect(hireCheckStatusBadge(blockingChecks[0])).toEqual({
+      label: "No on-chain price bound",
+      kind: "danger",
+    });
+
+    // Mainnet blocking check disables Sign in HireWorkspace and throws in requireHireSigningReview
+    const mainnetHireReview: HireReview = {
+      chainId: hederaTestnetConfig.id,
+      account: OWNER,
+      mode: "hire",
+      settings: plan.settings,
+      permit: plan,
+      plan,
+      transaction: plan.transaction,
+      simulation: "not-run",
+      checks: blockingChecks,
+      canSign: blockingChecks.every((c) => c.severity !== "blocking"),
+    };
+    expect(mainnetHireReview.canSign).toBe(false);
+    const mainnetBuilt = buildHostedBuiltReview({
+      key: "mainnet-unbounded",
+      hireReview: mainnetHireReview,
+      ownerActions: true,
+      preview,
+    });
+    const mainnetWorkspaceHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(draft, { review: mainnetBuilt, acknowledged: true })),
+    );
+    expect(mainnetWorkspaceHtml).toContain('data-check-code="unbounded-price"');
+    expect(mainnetWorkspaceHtml).toContain('data-check-severity="blocking"');
+    expect(stripTags(mainnetWorkspaceHtml)).toContain("Blocked on mainnet");
+    expect(mainnetWorkspaceHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+    );
+    expect(() =>
+      requireHireSigningReview(scope, captureHireSigningApproval(mainnetHireReview), mainnetHireReview),
+    ).toThrow();
+
+    // Testnet real fixture produces warning only and KEEPS Sign enabled in HireWorkspace + requireHireSigningReview
+    const parsedTestnet = readFarmhandSettings(unboundedTestnetFixture.settings, {
+      chainId: unboundedTestnetFixture.permit.chainId,
+      stableDecimals: unboundedTestnetFixture.permit.stableDecimals,
+    });
+    expect(parsedTestnet.ok).toBe(true);
+    if (!parsedTestnet.ok) throw new Error("expected valid testnet fixture settings");
+
+    const testnetUnbounded = unboundedPriceChecks(
+      hederaTestnetConfig,
+      parsedTestnet.settings,
+      unboundedTestnetFixture.permit,
+    );
+    expect(testnetUnbounded).toHaveLength(1);
+    expect(testnetUnbounded[0]).toMatchObject({ code: "unbounded-price", severity: "warning" });
+    const warningChecks = [
+      ...testnetUnbounded,
+      {
+        code: "simulation-passed" as const,
+        severity: "ok" as const,
+        text: "The exact transaction simulated successfully.",
+      },
+    ];
+    expect(hireReviewChecksBadge(warningChecks)).toEqual({ label: "Warning", kind: "warning" });
+    expect(hireCheckStatusBadge(warningChecks[0])).toEqual({ label: "Warning", kind: "warning" });
+
+    const testnetHireReview: HireReview = {
+      chainId: hederaTestnetConfig.id,
+      account: OWNER,
+      mode: "hire",
+      settings: plan.settings,
+      permit: plan,
+      plan,
+      transaction: plan.transaction,
+      simulation: "passed",
+      checks: warningChecks,
+      canSign: warningChecks.every((c) => c.severity !== "blocking"),
+    };
+    expect(testnetHireReview.canSign).toBe(true);
+    const testnetBuilt = buildHostedBuiltReview({
+      key: "testnet-unbounded",
+      hireReview: testnetHireReview,
+      ownerActions: true,
+      preview,
+    });
+    const testnetWorkspaceHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(draft, { review: testnetBuilt, acknowledged: true })),
+    );
+    expect(testnetWorkspaceHtml).toContain('data-check-code="unbounded-price"');
+    expect(testnetWorkspaceHtml).toContain('data-check-severity="warning"');
+    expect(testnetWorkspaceHtml).toContain("badge-warning");
+    expect(stripTags(testnetWorkspaceHtml)).toContain("Testnet only");
+    expect(testnetWorkspaceHtml).toMatch(
+      /<button type="button" class="game-btn game-btn-gold">[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+    );
+    expect(() =>
+      requireHireSigningReview(scope, captureHireSigningApproval(testnetHireReview), testnetHireReview),
+    ).not.toThrow();
+
+    // 3. Real guarded mainnet fixture: oracleRequired: false -> zero checks (neutral); oracleRequired: true -> blocking oracle-check-required + Sign disabled
+    const parsedGuarded = readFarmhandSettings(unboundedGuardedFixture.settings, {
+      chainId: unboundedGuardedFixture.permit.chainId,
+      stableDecimals: unboundedGuardedFixture.permit.stableDecimals,
+    });
+    expect(parsedGuarded.ok).toBe(true);
+    if (!parsedGuarded.ok) throw new Error("expected valid guarded fixture settings");
+    const fixtureGuardAddr = unboundedGuardedFixture.permit.guardedAdapters[0] as Address;
+
+    const guardedNeutralChecks = unboundedPriceChecks(
+      { ...baseConfig, guardedAdapters: [{ address: fixtureGuardAddr, oracleRequired: false }] },
+      parsedGuarded.settings,
+      unboundedGuardedFixture.permit,
+    );
+    expect(guardedNeutralChecks).toEqual([]);
+
+    const oracleRequiredChecks = unboundedPriceChecks(
+      { ...baseConfig, guardedAdapters: [{ address: fixtureGuardAddr, oracleRequired: true }] },
+      parsedGuarded.settings,
+      unboundedGuardedFixture.permit,
+    );
+    expect(oracleRequiredChecks).toHaveLength(1);
+    expect(oracleRequiredChecks[0]).toEqual({
+      code: "oracle-check-required",
+      severity: "blocking",
+      path: "/assets/0",
+      text: ORACLE_CHECK_REQUIRED_TEXT,
+    });
+    expect(hireReviewChecksBadge(oracleRequiredChecks)).toEqual({ label: "Blocked", kind: "danger" });
+    expect(hireCheckStatusBadge(oracleRequiredChecks[0])).toEqual({
+      label: "Price check required",
+      kind: "danger",
+    });
+    const oracleRequiredReview: HireReview = {
+      chainId: hederaTestnetConfig.id,
+      account: OWNER,
+      mode: "hire",
+      settings: plan.settings,
+      permit: plan,
+      plan,
+      transaction: plan.transaction,
+      simulation: "not-run",
+      checks: oracleRequiredChecks,
+      canSign: false,
+    };
+    const oracleRequiredBuilt = buildHostedBuiltReview({
+      key: "oracle-required",
+      hireReview: oracleRequiredReview,
+      ownerActions: true,
+      preview,
+    });
+    const oracleRequiredHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(draft, { review: oracleRequiredBuilt, acknowledged: true })),
+    );
+    expect(oracleRequiredHtml).toContain('data-check-code="oracle-check-required"');
+    expect(oracleRequiredHtml).toContain('data-check-severity="blocking"');
+    expect(stripTags(oracleRequiredHtml)).toContain("Price check required");
+    expect(oracleRequiredHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+    );
+  });
+
+  it("populates review.checks via live prepareHireReview and disables Sign on mainnet unbounded/production-guard while keeping testnet Sign enabled", async () => {
+    const adapter = registry.adapter!.address;
+    const draft = createInitialHireDraft({ farmhand: "trench-digger", stable, initialAssets: [wbtc] });
+    const plan = buildSignedHirePlan({
+      mode: "hire",
+      draft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const preview = buildReviewFromPlan(plan).preview;
+
+    const runLiveReview = async (
+      liveConfig: ChainConfig,
+      fixture: typeof unboundedMainnetFixture | typeof unboundedTestnetFixture,
+      grantAdapter: Address,
+    ): Promise<HireReview> => {
+      const now = BigInt(fixture.permit.now);
+      const nextGrantId = BigInt(fixture.permit.grants.length + 1);
+      const feedByAddr = new Map(
+        fixture.permit.tokens.map((t) => [t.feed.toLowerCase(), t]),
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: URL | string, init: RequestInit) => {
+          const { id, method, params } = JSON.parse(String(init.body)) as {
+            id: number;
+            method: string;
+            params: unknown[];
+          };
+          const respond = (result: unknown) =>
+            new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
+              headers: { "content-type": "application/json" },
+            });
+          if (method === "eth_getBlockByNumber") {
+            return respond({ number: "0x64", timestamp: numberToHex(now), transactions: [] });
+          }
+          const call = params[0] as { to: Address; data: Hex };
+          if (call.to.toLowerCase() === VAULT.toLowerCase()) {
+            const decoded = decodeFunctionData({ abi: frogVaultAbi, data: call.data });
+            if (decoded.functionName === "nextGrantId") {
+              return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: nextGrantId }));
+            }
+            if (decoded.functionName === "getGrant") {
+              const grant = fixture.permit.grants.find(({ grantId }) => BigInt(grantId) === decoded.args[0])!;
+              return respond(
+                encodeFunctionResult({
+                  abi: frogVaultAbi,
+                  functionName: "getGrant",
+                  result: {
+                    operator,
+                    adapter: grantAdapter,
+                    tokenIn: grant.in as Address,
+                    tokenOut: grant.out as Address,
+                    maxAmountPerTrade: BigInt(grant.maxAmountPerTrade),
+                    totalBudget: BigInt(grant.totalBudget),
+                    spent: 0n,
+                    expiry: BigInt(grant.expiry),
+                    revoked: grant.revoked,
+                    maxExecutionsPerWindow: grant.maxExecutionsPerWindow,
+                    windowSeconds: grant.windowSeconds,
+                    windowStart: 0n,
+                    executionsInWindow: 0,
+                  },
+                }),
+              );
+            }
+            if (decoded.functionName === "getToken") {
+              const token = fixture.permit.tokens.find(({ address }) => address.toLowerCase() === decoded.args[0].toLowerCase())!;
+              return respond(
+                encodeFunctionResult({
+                  abi: frogVaultAbi,
+                  functionName: "getToken",
+                  result: {
+                    allowed: token.allowed,
+                    oracleCheckDisabled: token.oracleCheckDisabled,
+                    feed: token.feed as Address,
+                    maxSpreadBps: token.maxSpreadBps,
+                    maxStaleness: token.maxStaleness,
+                  },
+                }),
+              );
+            }
+            if (decoded.functionName === "isAdapterEnabled") {
+              return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "isAdapterEnabled", result: true }));
+            }
+            if (decoded.functionName === "multicall") {
+              return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "multicall", result: [] }));
+            }
+          }
+          const token = feedByAddr.get(call.to.toLowerCase());
+          if (token) {
+            return respond(
+              encodeFunctionResult({
+                abi: aggregatorV3Abi,
+                functionName: "latestRoundData",
+                result: [1n, BigInt(token.feedAnswer), BigInt(token.feedUpdatedAt), BigInt(token.feedUpdatedAt), 1n],
+              }),
+            );
+          }
+          throw new Error(`Unexpected RPC call: ${method} to ${call.to}`);
+        }),
+      );
+      try {
+        return await prepareHireReview(
+          { config: liveConfig, vault: VAULT, account: OWNER, ownerActions: true },
+          { mode: "settings-only", settings: fixture.settings },
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    // Mainnet plain adapter with tracked unbounded-price-mainnet.json -> prepareHireReview blocks + Sign disabled in HireWorkspace
+    const mainnetPlainConfig: ChainConfig = {
+      ...hederaTestnetConfig,
+      id: baseConfig.id,
+      testnet: false,
+      adapters: [{ ...registry.adapter!, address: adapter, label: "UniswapV3Adapter", kind: "uniswap-v3" }],
+      guardedAdapters: [],
+      tokens: hederaTestnetConfig.tokens.map((t) =>
+        t.address.toLowerCase() === stable.address.toLowerCase()
+          ? { ...t, address: unboundedMainnetFixture.settings.stable as Address }
+          : t.address.toLowerCase() === wbtc.address.toLowerCase()
+            ? { ...t, address: unboundedMainnetFixture.settings.assets[0] as Address }
+            : t,
+      ),
+      stockTrader: {
+        ...hederaTestnetConfig.stockTrader!,
+        stableToken: unboundedMainnetFixture.settings.stable as Address,
+      },
+    };
+    const liveMainnetReview = await runLiveReview(mainnetPlainConfig, unboundedMainnetFixture, adapter);
+    expect(liveMainnetReview.canSign).toBe(false);
+    expect(liveMainnetReview.checks).toEqual([
+      expect.objectContaining({ code: "unbounded-price", severity: "blocking", path: "/assets/0" }),
+    ]);
+    const liveMainnetHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(draft, {
+          review: buildHostedBuiltReview({
+            key: "live-mainnet-unbounded",
+            hireReview: liveMainnetReview,
+            ownerActions: true,
+            preview,
+          }),
+          acknowledged: true,
+        }),
+      ),
+    );
+    expect(liveMainnetHtml).toContain('data-check-code="unbounded-price"');
+    expect(liveMainnetHtml).toContain('data-check-severity="blocking"');
+    expect(liveMainnetHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+    );
+
+    // Production guard (oracleRequired: true) -> prepareHireReview emits blocking oracle-check-required + Sign disabled
+    const liveProdGuardReview = await runLiveReview(
+      { ...mainnetPlainConfig, guardedAdapters: [{ address: adapter, oracleRequired: true }] },
+      unboundedMainnetFixture,
+      adapter,
+    );
+    expect(liveProdGuardReview.canSign).toBe(false);
+    expect(liveProdGuardReview.checks).toEqual([
+      expect.objectContaining({ code: "oracle-check-required", severity: "blocking", path: "/assets/0" }),
+    ]);
+    const liveProdGuardHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(draft, {
+          review: buildHostedBuiltReview({
+            key: "live-prod-guard",
+            hireReview: liveProdGuardReview,
+            ownerActions: true,
+            preview,
+          }),
+          acknowledged: true,
+        }),
+      ),
+    );
+    expect(liveProdGuardHtml).toContain('data-check-code="oracle-check-required"');
+    expect(liveProdGuardHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+    );
+
+    // Testnet plain adapter with tracked unbounded-price-testnet.json -> prepareHireReview emits warning + Sign ENABLED
+    const testnetPlainConfig: ChainConfig = {
+      ...hederaTestnetConfig,
+      guardedAdapters: [],
+      tokens: hederaTestnetConfig.tokens.map((t) =>
+        t.address.toLowerCase() === stable.address.toLowerCase()
+          ? { ...t, address: unboundedTestnetFixture.settings.stable as Address }
+          : t.address.toLowerCase() === wbtc.address.toLowerCase()
+            ? { ...t, address: unboundedTestnetFixture.settings.assets[0] as Address }
+            : t,
+      ),
+      stockTrader: {
+        ...hederaTestnetConfig.stockTrader!,
+        stableToken: unboundedTestnetFixture.settings.stable as Address,
+      },
+    };
+    const liveTestnetReview = await runLiveReview(testnetPlainConfig, unboundedTestnetFixture, adapter);
+    expect(liveTestnetReview.canSign).toBe(true);
+    expect(liveTestnetReview.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "unbounded-price", severity: "warning", path: "/assets/0" }),
+        expect.objectContaining({ code: "simulation-passed", severity: "ok" }),
+      ]),
+    );
+    const liveTestnetHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(draft, {
+          review: buildHostedBuiltReview({
+            key: "live-testnet-unbounded",
+            hireReview: liveTestnetReview,
+            ownerActions: true,
+            preview,
+          }),
+          acknowledged: true,
+        }),
+      ),
+    );
+    expect(liveTestnetHtml).toContain('data-check-code="unbounded-price"');
+    expect(liveTestnetHtml).toContain('data-check-severity="warning"');
+    expect(liveTestnetHtml).toMatch(
+      /<button type="button" class="game-btn game-btn-gold">[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+    );
+  });
+
+  it("preserves the user's chosen plan length when switching How careful? cards and keeps the signed expiry intact", () => {
+    for (const farmhand of ["weathervane", "trench-digger"] as const) {
+      let draft: HireSettingsDraft = {
+        ...createInitialHireDraft({ farmhand, stable, initialAssets: [wbtc] }),
+        expiryDays: 60,
+      };
+      const apply = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
+        draft = updater(draft);
+      };
+      for (const tier of ["standard", "careful", "busy"] as const) {
+        selectHireComfort(apply, tier);
+        expect(draft.comfort).toBe(tier);
+        expect(draft.expiryDays).toBe(60);
+        const plan = buildSignedHirePlan({
+          mode: "hire",
+          draft,
+          registry,
+          snapshot: makeSnapshot(),
+          liveGrantIds: [],
+        });
+        expect(plan.grants[0].params.expiry).toBe(NOW_SECONDS + 60n * 86_400n);
+      }
+    }
+  });
+
+  it("sets hireConfirmedAtMs on unconfirmed-then-confirmed hosted hires for C3 first-check polling, and leaves BYO undefined", () => {
+    const hash = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;
+    const settingsHash = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Hex;
+    const landedGrant = {
+      id: 7n,
+      operator: hederaTestnetConfig.farmhandOperator!,
+      adapter: registry.adapter!.address,
+      tokenIn: stable.address,
+      tokenOut: wbtc.address,
+      maxAmountPerTrade: 50_000_000n,
+      totalBudget: 500_000_000n,
+      spent: 0n,
+      expiry: NOW_SECONDS + 30n * 86_400n,
+      revoked: false,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
+      windowStart: 0n,
+      executionsInWindow: 0,
+      remaining: 4n,
+      windowResetsAt: 0n,
+    };
+
+    const hostedConfirmed = buildConfirmedFromUnconfirmed({
+      completion: {
+        kind: "unconfirmed",
+        hash,
+        expectedFirstId: 7n,
+        operatorName: "Trench Digger",
+        isKnownFarmhand: true,
+        error: "Timed out waiting for receipt",
+      },
+      landed: [landedGrant],
+      farmhand: "trench-digger",
+      settingsSchemaId: "trench-digger.v2",
+      settingsHash,
+      assetCount: 1,
+      nowMs: 1_796_380_123_000,
+    });
+    expect(hostedConfirmed.kind).toBe("confirmed");
+    expect(hostedConfirmed.hireConfirmedAtMs).toBe(1_796_380_123_000);
+    expect(hostedConfirmed.farmhandSlug).toBe("trench-digger");
+
+    const customConfirmed = buildConfirmedFromUnconfirmed({
+      completion: {
+        kind: "unconfirmed",
+        hash,
+        expectedFirstId: 7n,
+        operatorName: "Your operator",
+        isKnownFarmhand: false,
+        error: "Timed out waiting for receipt",
+      },
+      landed: [landedGrant],
+      farmhand: "custom",
+      assetCount: 1,
+      nowMs: 1_796_380_123_000,
+    });
+    expect(customConfirmed.kind).toBe("confirmed");
+    expect(customConfirmed.hireConfirmedAtMs).toBeUndefined();
+    expect(customConfirmed.farmhandSlug).toBeUndefined();
   });
 });

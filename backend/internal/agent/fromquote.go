@@ -86,16 +86,16 @@ func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Gran
 	if st.route == nil || st.out.RouteHash == nil {
 		return nil, &ToolError{Code: CodeRouteNotPinned, Field: "/fromQuote"}
 	}
+	if st.out.PriceBound == minout.BoundNone && minout.Mainnet(a.o.Chain.ChainID) {
+		return nil, &ToolError{Code: BlockUnboundedPrice, Field: "/fromQuote"}
+	}
 	_, outPinned := a.o.Chain.Token(g.TokenOut)
 	m, terr := a.minOut(ctx, id, g, st.adapter, outPinned, st.route, amountIn)
 	if terr != nil {
 		return nil, terr
 	}
-	switch {
-	case !m.floorRead || m.res.Hold == minout.HoldOracleFloor:
-		return nil, &ToolError{Code: BlockPriceUnavailable, Field: "/fromQuote"}
-	case m.res.Hold == minout.HoldQuoteUnavailable:
-		return nil, &ToolError{Code: BlockQuoteUnavailable, Field: "/fromQuote"}
+	if m.hold != "" {
+		return nil, &ToolError{Code: m.hold, Field: "/fromQuote"}
 	}
 	minOut := new(big.Int).Set(m.res.MinOut)
 	deadline := st.head.Time + DefaultDeadlineSeconds
