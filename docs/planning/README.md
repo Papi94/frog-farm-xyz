@@ -49,7 +49,6 @@ These are the specs, studies, reviews, prompts and agent briefs that Frog Farm w
 - [NEWCOMER-STORY-REVIEW.md](reviews-and-qa/NEWCOMER-STORY-REVIEW.md): does a stranger understand the product and believe it?
 - [VERIFICATION.md](reviews-and-qa/VERIFICATION.md): Sourcify verification of all deployed testnet contracts.
 - [PRIZE-AUDIT.md](reviews-and-qa/PRIZE-AUDIT.md): the submission checked against the Hedera and Uniswap prize requirements.
-- [SUPPLY-CHAIN-AUDIT.md](reviews-and-qa/SUPPLY-CHAIN-AUDIT.md): JS, Go, Solidity toolchain and repo-posture supply-chain audit, with independent verification.
 - [VAULT-V2-ADVERSARIAL-AUDIT.md](reviews-and-qa/VAULT-V2-ADVERSARIAL-AUDIT.md): adversarial fork-test audit of the range-order vault (not merged).
 - [WEATHERVANE-V2-VERIFICATION.md](reviews-and-qa/WEATHERVANE-V2-VERIFICATION.md): independent re-run and verification of the Weathervane v2 study.
 - [pr-reviews/](reviews-and-qa/pr-reviews/): four representative independent PR reviews made with the prompt below, including two rounds on one PR.
