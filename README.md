@@ -286,7 +286,7 @@ git submodule update --init --recursive
 
 All first-party code, contracts, schemas, docs and artwork in this repository were committed during the event; the Git history starts with the first commit below. The third-party code below is not ours and is used as published. The first commit was made on 4 December 2026 at 00:32 Asia/Bangkok, 32 minutes after hacking began.
 
-<!-- TODO(owner): confirm what existed before hacking began. Found so far: local setup notes outside the repository and a starter .gitignore, which went into the first commit. -->
+**Before the hackathon** (in the owner's words): Before the hackathon I only had an idea, I picked the name Frog Farm and bought the domain. Nothing was set up on it and no code, designs or notes existed.
 
 Reused third-party code and services, none of it modified:
 
@@ -327,7 +327,7 @@ Each commit written or co-written by an AI agent names the model in a `Co-Author
 
 DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of pull requests. It wrote no commits.
 
-<!-- TODO(owner): add the redacted planning specs, prompts and agent briefs under docs/planning/ and link the folder here. -->
+The planning specs, strategy studies, reviews, the PR review prompt and the agent briefs are in [docs/planning](docs/planning/README.md), lightly redacted for publication.
 
 ### Runtime AI components
 
@@ -337,7 +337,19 @@ DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of
 - **Test wallets.** In the end-to-end tests, a scripted MetaMask driver signed as the testnet owner, including the pairing transaction above. A real owner signs in their own wallet.
 - **Artwork.** The illustrations in `apps/web/public/art` were generated with ImageGen from written prompt briefs ([ASSETS.md](apps/web/public/art/ASSETS.md)).
 
-<!-- TODO(owner): add a "### The owner's contributions" heading and write this section yourself, for example the product idea and direction, the design decisions you made and the options you rejected, the art direction, manual testing with your own wallet, reviews and approvals, the demo video and your voiceover. It is left blank on purpose so that nothing in it is written by an AI. -->
+### The owner's contributions
+
+Dictated by the owner and transcribed with light cleanup, nothing added.
+
+I started with the idea of building a marketplace where ai agents could safely trade on behalf of users and do pretty much any action on-chain, and my goal was to build the guardrails around that.
+
+At 12 am my time, which was 12 pm eastern when the hackathon started, I dictated the idea to chatgpt and went back and forth with it a bunch of times until I had a plan. Then I did mock-ups of how I wanted the web app to look, started the repo with codex and started staging all the code and assets. I got the first version of the site done but I wasn't happy with it, so I kept refining it and eventually redesigned the whole thing to look like a game, inspired by the defi food farms from around 2020. That was a really nostalgic time for me in crypto and I miss when we didn't take ourselves so seriously, which is a big part of why I built this.
+
+As I built it I struggled to find deterministic strategies that made sense and that people would actually want an agent trading for them. After building some and backtesting the ones I could roll out, I decided to keep the built-in farmhands on testnet as an option for people to try. Then I focused on making bring your own agent a first-party feature. A lot of my work went into the pairing flow, how you go from a coding tool to an agent registered on your vault in Frog Farm, and making that really seamless. I also spent a lot of time on the indexer and the design of how it all fits together.
+
+After the initial structure was built, I built an ai machine to orchestrate agents. I used claude code as my orchestrator, and it delegated work to my other agents. I used deepseek for code reviews. I wrote a review standard for deepseek to follow, used it to keep iterating on the app, and kept refining it as I put focus hours into fixing bugs and making the app better. The ideation, the design, the architecture and how it all fits together came out of many hours of iterating and coordinating with my orchestration stack. I used multiple ai tools, antigravity, claude code, codex and opencode, and played each one to its strengths to build a somewhat polished experience.
+
+I directed the work and reviewed it with my coding agents. I built the workflows for the agents to go through, and I spent a lot of focus hours iterating with them, testing the app, and refining the flows, the feel and the design. I also outlined how I wanted the demo video to go and did the voiceover myself, and I used ai to help build the visuals and keep the video short while still showing all the features I wanted.
 
 ## Development
 
