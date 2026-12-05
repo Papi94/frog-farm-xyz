@@ -175,7 +175,7 @@ export function AgentsHubScreen() {
     : 0;
 
   return (
-    <NoVaultGuard mode="notice">
+    <NoVaultGuard before={<AgentsSubnav active="hub" vault={vault} chainId={config.id} chainName={config.name} />}>
       <AgentsHubView
         config={config}
         vault={vault}

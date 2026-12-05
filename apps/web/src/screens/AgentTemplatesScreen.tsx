@@ -69,6 +69,11 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
             <a href={HOSTED_SKILL_SOURCE_URL} className="game-btn game-btn-wood" target="_blank" rel="noreferrer">
               <Icon name="book" /> View source on GitHub
             </a>
+            {vault && byo.canPair && (
+              <Link href={vaultHref("/agents/pair", vault)} className="game-btn game-btn-wood" data-templates-pair-link>
+                <Icon name="permit" /> Open the pairing page
+              </Link>
+            )}
           </div>
         }
       />
@@ -161,7 +166,7 @@ export function AgentTemplatesScreen() {
   const { config } = useFarm();
   const { vault } = useSelectedVault();
   return (
-    <NoVaultGuard mode="notice">
+    <NoVaultGuard before={<AgentsSubnav active="templates" vault={vault} chainId={config.id} chainName={config.name} />}>
       <AgentTemplatesView config={config} vault={vault} />
     </NoVaultGuard>
   );

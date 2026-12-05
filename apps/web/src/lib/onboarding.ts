@@ -107,3 +107,30 @@ export function onboardingSteps(): readonly { step: "1" | "2" | "3"; title: stri
     text: onboardCopy(`step-${step}-text`),
   }));
 }
+
+export type VaultPresence = "unknown" | "none" | "some";
+
+/**
+ * The one has-vault predicate. "none" only when a connected wallet's full, non-partial factory scan found no vault
+ * and no vault is linked or selected. A linked or selected vault counts as "some". Anything else, including a scan
+ * that is loading, failed or partial, is "unknown", and callers must then show the page as for an owner: never hide
+ * Sign in or a hire button on a guess.
+ */
+export function vaultPresence(input: {
+  account?: string;
+  factoryDeployed: boolean;
+  scanComplete: boolean;
+  scanPartial: boolean;
+  vaultCount: number;
+  linkedVault?: boolean;
+}): VaultPresence {
+  if (!input.account) return "unknown";
+  if (input.vaultCount > 0 || input.linkedVault) return "some";
+  if (input.factoryDeployed && input.scanComplete && !input.scanPartial) return "none";
+  return "unknown";
+}
+
+/** True when a connected wallet's native balance is known to be zero on a network where vaults can be created. */
+export function deployNeedsGas(input: { account?: string; factoryDeployed: boolean; nativeBalance?: bigint }): boolean {
+  return Boolean(input.account) && input.factoryDeployed && input.nativeBalance === 0n;
+}

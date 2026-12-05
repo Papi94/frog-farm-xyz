@@ -27,6 +27,7 @@ import {
 } from "@/lib/depositForm";
 import { errorMessage } from "@/lib/errors";
 import { formatBps, formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { nextStepAfter } from "@/lib/journey";
 import { chainlinkOffLine } from "@/lib/protections";
 import { amountText } from "@/lib/tokens";
@@ -280,7 +281,7 @@ export function DepositForm({
     selectedToken && watchNotice?.token.toLowerCase() === selectedToken.address.toLowerCase()
       ? watchNotice.text
       : undefined;
-  const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand });
+  const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand, canPair: byoChainAvailability(config.id, config.name).canPair });
   const ownerActions = Boolean(account && onChain && verified && isOwner);
   const tokenDepositable = Boolean(selectedToken?.allowed);
   const allowPlan =

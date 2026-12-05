@@ -1831,7 +1831,7 @@ export function PairAgentScreen() {
   return (
     <div className="ff-agents-page">
       <AgentsSubnav active="pair" vault={navVault} chainId={config.id} chainName={config.name} />
-      <NoVaultGuard>
+      <NoVaultGuard linked={extractedFragment.startsWith("#") && extractedFragment.length > 1}>
         {review.kind === "ready" && review.replacingGrantIds.length > 0 ? (
           <PairAgentWithActivePlan
             key={extractedFragment}

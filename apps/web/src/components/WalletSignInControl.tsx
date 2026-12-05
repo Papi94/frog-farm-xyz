@@ -4,7 +4,8 @@ import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import type { WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
-import { useFarm, useFarmVaults } from "./FarmContext";
+import { useFarm } from "./FarmContext";
+import { useVaultPresence } from "./NoVaultGuard";
 import { Icon } from "./icons";
 import { useWalletSessionContext } from "./WalletSessionContext";
 import {
@@ -138,7 +139,7 @@ export function WalletSignInControlView({
  */
 export function WalletSignInControl() {
   const { config, account } = useFarm();
-  const { list } = useFarmVaults();
+  const presence = useVaultPresence();
   const { state, openModal } = useWalletSessionContext();
 
   return (
@@ -147,7 +148,7 @@ export function WalletSignInControl() {
       account={account}
       state={state}
       onOpenModal={openModal}
-      hasVault={list.length > 0}
+      hasVault={presence !== "none"}
     />
   );
 }

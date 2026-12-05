@@ -1,17 +1,18 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { vaultPillAction } from "@/components/AppShell";
-import { CreateVaultFirst, shouldGuardNoVault } from "@/components/NoVaultGuard";
+import { CreateVaultFirst } from "@/components/NoVaultGuard";
+import { ZeroGasNotice, ZERO_GAS_RECHECK_MS } from "@/components/ZeroGasNotice";
 import { OnboardingActions } from "@/components/OnboardingActions";
 import { TestFundsModalView } from "@/components/TestFundsModal";
 import { WalletSignInTriggerView } from "@/components/WalletSignInControl";
 import { getChainConfig } from "@/config/chains";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
-import { onboardingStage, onboardingStep, onboardingSteps } from "@/lib/onboarding";
+import { deployNeedsGas, onboardingStage, onboardingStep, onboardingSteps, vaultPresence } from "@/lib/onboarding";
 import { evaluateTestnetWalletFunds } from "@/lib/walletFunds";
-import { deployNeedsGas } from "@/screens/DeployScreen";
 import { createToHireLabel, FarmhandsBody } from "@/screens/FarmhandsScreen";
 
 const hedera = getChainConfig(296)!;
@@ -78,15 +79,38 @@ describe("onboarding: one next step per state", () => {
 });
 
 describe("onboarding: guards and hand-offs", () => {
-  it("guards the agent pages only when a connected wallet is known to have no vault", () => {
+  it("uses one has-vault predicate: none only after a full scan finds nothing, and a link or selection counts as a vault", () => {
     const known = { account: OWNER, factoryDeployed: true, scanComplete: true, scanPartial: false, vaultCount: 0 };
-    expect(shouldGuardNoVault(known)).toBe(true);
-    expect(shouldGuardNoVault({ ...known, account: undefined })).toBe(false);
-    expect(shouldGuardNoVault({ ...known, scanComplete: false })).toBe(false);
-    expect(shouldGuardNoVault({ ...known, scanPartial: true })).toBe(false);
-    expect(shouldGuardNoVault({ ...known, factoryDeployed: false })).toBe(false);
-    expect(shouldGuardNoVault({ ...known, vaultCount: 1 })).toBe(false);
+    expect(vaultPresence(known)).toBe("none");
+    expect(vaultPresence({ ...known, account: undefined })).toBe("unknown");
+    expect(vaultPresence({ ...known, scanComplete: false })).toBe("unknown");
+    expect(vaultPresence({ ...known, scanPartial: true })).toBe("unknown");
+    expect(vaultPresence({ ...known, factoryDeployed: false })).toBe("unknown");
+    expect(vaultPresence({ ...known, vaultCount: 1 })).toBe("some");
+    expect(vaultPresence({ ...known, linkedVault: true })).toBe("some");
+    expect(vaultPresence({ ...known, scanComplete: false, linkedVault: true })).toBe("some");
+  });
 
+  it("keeps the guard, Sign in and the Farmhands hire button in agreement while the scan is loading, failed or partial", () => {
+    const base = { account: OWNER, factoryDeployed: true, vaultCount: 0 };
+    const scans = {
+      loading: { scanComplete: false, scanPartial: false },
+      failed: { scanComplete: false, scanPartial: false },
+      partial: { scanComplete: true, scanPartial: true },
+      complete: { scanComplete: true, scanPartial: false },
+    } as const;
+    for (const [name, scan] of Object.entries(scans)) {
+      const presence = vaultPresence({ ...base, ...scan });
+      const guardActive = presence === "none";
+      const signIn = renderToStaticMarkup(
+        createElement(WalletSignInTriggerView, { config: hedera, account: OWNER, state: { status: "signed-out" }, onOpenModal: noop, hasVault: presence !== "none" }),
+      );
+      expect(signIn === "", `${name}: Sign in hidden only when the guard shows`).toBe(guardActive);
+      expect(guardActive, name).toBe(name === "complete");
+    }
+  });
+
+  it("renders the Create a vault first notice with one gold button", () => {
     const html = renderToStaticMarkup(createElement(CreateVaultFirst));
     expect(strip(html)).toContain("Create a vault first");
     expect(strip(html)).toContain("An agent trades from your vault, so you need one before pairing.");
@@ -126,8 +150,22 @@ describe("onboarding: guards and hand-offs", () => {
     ).toContain("Signed in");
   });
 
-  it("warns before creating a vault with zero gas, and only then", () => {
+  it("blocks every create path with zero gas, and re-enables once gas arrives", () => {
     expect(deployNeedsGas({ account: OWNER, factoryDeployed: true, nativeBalance: 0n })).toBe(true);
+    // The balance is polled while it is zero, so the button re-enables shortly after test gas lands.
+    expect(ZERO_GAS_RECHECK_MS).toBeLessThanOrEqual(15_000);
+    expect(deployNeedsGas({ account: OWNER, factoryDeployed: true, nativeBalance: 10n ** 18n })).toBe(false);
+    const notice = renderToStaticMarkup(createElement(ZeroGasNotice, { config: hedera }));
+    expect(strip(notice)).toContain("You need HBAR for the network fee before you can create a vault.");
+    expect(notice).toMatch(/href="\/faucet\/?"/);
+    // Both create surfaces read the same hook and refuse to start the wallet call while it is true.
+    const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+    for (const file of ["components/GameModals.tsx", "screens/DeployScreen.tsx"]) {
+      const src = read(file);
+      expect(src, file).toContain("useCreateVaultNeedsGas(config, account)");
+      expect(src, file).toMatch(/if \(!config\.factory \|\| !account \|\| !canSign \|\| zeroGas/);
+    }
+    expect(read("components/GameModals.tsx")).toContain("disabled={tx.busy || zeroGas}");
     expect(deployNeedsGas({ account: OWNER, factoryDeployed: true, nativeBalance: 1n })).toBe(false);
     expect(deployNeedsGas({ account: OWNER, factoryDeployed: true, nativeBalance: undefined })).toBe(false);
     expect(deployNeedsGas({ factoryDeployed: true, nativeBalance: 0n })).toBe(false);
@@ -136,7 +174,7 @@ describe("onboarding: guards and hand-offs", () => {
   it("makes Hire the gold button on Farmhands, and sends a wallet with no vault to create one", () => {
     const trench = STRATEGY_ROSTER.find((entry) => entry.id === "trench-digger")!;
     expect(createToHireLabel(trench)).toBe("Create a vault to hire Trench Digger");
-    const render = (list: { vault: Address }[], vault?: Address) =>
+    const render = (list: { vault: Address }[], vault?: Address, knownNoVault = false) =>
       renderToStaticMarkup(
         createElement(FarmhandsBody, {
           config: hedera,
@@ -151,12 +189,15 @@ describe("onboarding: guards and hand-offs", () => {
           activityFetching: false,
           onRetryState: noop,
           onRetryActivity: noop,
+          knownNoVault,
         }),
       );
     // The page header's own-agent link is secondary; the selected Farmhand's hire button is the gold one.
     const header = (html: string) => html.slice(html.indexOf("Farmhands</h1>"), html.indexOf("fh-choose-heading"));
     const showcase = (html: string) => html.slice(html.indexOf("fh-showcase-card"), html.indexOf("</article>", html.indexOf("fh-showcase-card")));
-    const none = render([]);
+    // An unknown scan never swaps the hire button for "Create a vault".
+    expect(render([])).toContain("Hire Trench Digger");
+    const none = render([], undefined, true);
     expect(header(none)).not.toContain("game-btn-gold");
     expect(showcase(none)).toMatch(/<a class="game-btn game-btn-gold" data-hire-needs-vault="true" href="\/deploy\/?">.*Create a vault to hire Trench Digger<\/a>/);
     expect(showcase(none).match(/game-btn-gold/g)).toHaveLength(1);

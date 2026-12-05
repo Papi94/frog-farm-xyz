@@ -920,7 +920,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
             )}
 
             <div className="meadow-inspector-actions">
-              <OnboardingActions step={nextStep} className="meadow-inspector-actions" />
+              <OnboardingActions step={nextStep} className="actions" />
               {!viewsVault && (
                 <Link className="text-link" href={vault}>
                   {onboardCopy("view-vault")}

@@ -8,6 +8,7 @@ import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { ByoPanel } from "@/components/byo/ByoPanel";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { useVaultPresence } from "@/components/NoVaultGuard";
 import { useFarm, useFarmVaults, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
@@ -127,6 +128,7 @@ export function FarmhandsScreen() {
   const { config, selectVault } = useFarm();
   const { list } = useFarmVaults();
   const { vault } = useSelectedVault();
+  const knownNoVault = useVaultPresence(vault) === "none";
   const router = useRouter();
   const params = useSearchParams();
   const requested = params.get("farmhand");
@@ -192,6 +194,7 @@ export function FarmhandsScreen() {
       activityFetching={activityQuery.isFetching}
       onRetryState={() => void stateQuery.refetch()}
       onRetryActivity={() => void activityQuery.refetch()}
+      knownNoVault={knownNoVault}
     />
   );
 }
@@ -282,6 +285,7 @@ export function FarmhandsBody({
   activityFetching,
   onRetryState,
   onRetryActivity,
+  knownNoVault = false,
 }: {
   config: ChainConfig;
   list: ReadonlyArray<{ vault: Address }>;
@@ -297,6 +301,8 @@ export function FarmhandsBody({
   activityFetching: boolean;
   onRetryState: () => void;
   onRetryActivity: () => void;
+  /** From the shared has-vault predicate: true only when the wallet is known to have no vault. */
+  knownNoVault?: boolean;
 }) {
   const registry = getHireRegistry(config);
   const availabilityOf = (profile: StrategyProfile) => {
@@ -310,8 +316,8 @@ export function FarmhandsBody({
   const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
   const templatesHref = vaultHref("/agents/templates", vault);
   const selectedTemplateLink = templateExampleLink(selected.id, vault);
-  // No vault to hire into: the wallet has none, or none is selected and none are known.
-  const noVault = !vault && list.length === 0;
+  // No vault to hire into, from the shared predicate. A loading, failed or partial scan never hides the hire button.
+  const noVault = knownNoVault && !vault;
   const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent).sort(
     (a, b) => Number(b.id === FIRST_SUGGESTED_FARMHAND) - Number(a.id === FIRST_SUGGESTED_FARMHAND),
   );

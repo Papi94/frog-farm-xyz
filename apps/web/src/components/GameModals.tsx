@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useCreateVaultNeedsGas, ZeroGasNotice } from "./ZeroGasNotice";
 import { useState, useSyncExternalStore } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, useConnect, useConnection, useConnectors, usePublicClient, useSwitchChain, type Connector } from "wagmi";
@@ -255,7 +256,7 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
           <span className="game-rule-mark" aria-hidden="true"><Icon name="shield" /></span>
           <div>
             <strong>Price check · an extra layer</strong>
-            <p>Your limits always apply. On top of them, your vault refuses a fill more than your allowed spread below the Chainlink price. The default is 2.00% for the pair.</p>
+            <p>Your limits always apply. On top of them, where the check is on, your vault refuses a fill more than your allowed spread below the Chainlink price. The default is 2.00% for the pair.</p>
           </div>
         </li>
         <li>
@@ -338,11 +339,13 @@ export function PlantFarmModal({
 
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
   const exactCall = config.factory && account ? createVaultRequest(config.factory, account) : undefined;
+  // The same zero-gas gate as /deploy, so the vault pill, the test-funds hand-off and Home never open a doomed prompt.
+  const zeroGas = useCreateVaultNeedsGas(config, account);
   const phase = txFlowPhase(tx.state);
   const hash = txHashOf(tx.state);
 
   const plant = async () => {
-    if (!config.factory || !account || !canSign || createdHere) return;
+    if (!config.factory || !account || !canSign || zeroGas || createdHere) return;
     setCreatedField(undefined);
     const factory = config.factory;
     const outcome = await tx.run(config.id, () =>
@@ -451,7 +454,8 @@ export function PlantFarmModal({
                 type="button"
                 className="game-btn game-btn-gold"
                 onClick={plant}
-                disabled={tx.busy}
+                disabled={tx.busy || zeroGas}
+                data-create-vault-blocked={zeroGas || undefined}
               >
                 <Icon name="sprout" /> Create vault on {config.name}
               </button>
@@ -520,6 +524,7 @@ export function PlantFarmModal({
           </div>
 
           <div className="stack">
+            {zeroGas && !createdHere && <ZeroGasNotice config={config} onNavigate={onClose} />}
             {!config.factory && (
               <Notice kind="warning">
                 <strong>Not deployed on {config.name} yet.</strong>{" "}

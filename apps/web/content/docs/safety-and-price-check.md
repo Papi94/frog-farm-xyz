@@ -21,7 +21,7 @@ Only your owner wallet can change a protection, on the **Protections** tab of yo
 
 ## The price check
 
-Your limits are the protection that always applies. The price check is a second layer against bad fills. It uses a Chainlink price, or on some pools the pool's own recent average. An oracle can be stale or wrong, and an average can lag. Your limits bound the worst case either way.
+Your limits are the protection that always applies. The price check is a second layer against bad fills. It uses the Chainlink price for each token. An oracle can be stale or wrong. Your limits bound the worst case either way.
 
 The price check is a rule built into your vault smart contract. It is not a person, a backend service, or an agent.
 

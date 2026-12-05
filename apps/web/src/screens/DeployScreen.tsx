@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
@@ -14,6 +13,7 @@ import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
 import { FlowDoneScene } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
+import { useCreateVaultNeedsGas, ZeroGasNotice } from "@/components/ZeroGasNotice";
 import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading } from "@/components/ui";
 import { chainConfigs } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
@@ -23,14 +23,7 @@ import { createVaultRequest } from "@/lib/createVault";
 import { shortAddress } from "@/lib/format";
 import { extractConfirmedVault, nextStepAfter } from "@/lib/journey";
 import type { TxOutcome } from "@/lib/tx";
-import { useNativeGasBalance, useWatchedVaults } from "@/lib/hooks";
-import { renderPlanCatalogLine } from "@/lib/reports/catalog";
-import { isTestFundsAvailable } from "@/lib/walletFunds";
-
-/** True when a connected wallet's native balance is known to be zero on a network where vaults can be created. */
-export function deployNeedsGas(input: { account?: string; factoryDeployed: boolean; nativeBalance?: bigint }): boolean {
-  return Boolean(input.account) && input.factoryDeployed && input.nativeBalance === 0n;
-}
+import { useWatchedVaults } from "@/lib/hooks";
 
 export function DeployScreen() {
   const { config, account, canSign, pickChain, selectVault } = useFarm();
@@ -55,11 +48,10 @@ export function DeployScreen() {
 
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
   // Creating a vault costs a network fee, so say so before the wallet opens rather than after it fails.
-  const gas = useNativeGasBalance(config, account, { enabled: Boolean(config.factory), pollWhileZero: 15_000 });
-  const zeroGas = deployNeedsGas({ account, factoryDeployed: Boolean(config.factory), nativeBalance: gas.data });
+  const zeroGas = useCreateVaultNeedsGas(config, account);
 
   const create = () => {
-    if (!config.factory || !account || !canSign || createdHere || unconfirmedHere) return;
+    if (!config.factory || !account || !canSign || zeroGas || createdHere || unconfirmedHere) return;
     setCreatedField(undefined);
     setReview({ chain: config.id, request: createVaultRequest(config.factory, account) });
   };
@@ -143,18 +135,7 @@ export function DeployScreen() {
               </Notice>
             )}
 
-            {zeroGas && (
-              <Notice kind="warning">
-                <span data-deploy-no-gas>{renderPlanCatalogLine("plan-onboard-no-gas", [{ key: "gas", kind: "symbol", value: config.chain.nativeCurrency.symbol }])}</span>
-                {isTestFundsAvailable(config) && (
-                  <div className="actions" style={{ marginTop: 8 }}>
-                    <Link className="game-btn game-btn-wood game-btn-sm" href="/faucet/">
-                      <Icon name="sprout" /> {renderPlanCatalogLine("plan-onboard-get-test-funds")}
-                    </Link>
-                  </div>
-                )}
-              </Notice>
-            )}
+            {zeroGas && <ZeroGasNotice config={config} />}
             <div className="flow-form-submit">
               <p>
                 <Icon name="eye" /> Review the exact factory call before signing.
