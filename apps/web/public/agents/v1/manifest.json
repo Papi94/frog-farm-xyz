@@ -3,15 +3,15 @@
     "distribution": "source",
     "name": "frogfarm-agent",
     "sha256": {
-      "darwin-amd64": "ff940239646a66a15ba3447a4a9ccca49ffdbfde19c694ace0684c5552101eea",
-      "darwin-arm64": "0be93144cb4f8ee9d665def7c7a3da3076f4993cb834f89653f0512d3d1e8506",
-      "linux-amd64": "7a5af5e66c7d6c0f41120a9455718e1af6cb28665ae7e0f8ba78d65d1e49de6f",
-      "linux-arm64": "aad78dc0382b733d29b142df6355ef28f685b3ae0b68e2f4a47bded01ac87788"
+      "darwin-amd64": "ef7ce257211ac2bdc217bfdff008a9e25665082ef4cf6b1c59a910a20a5b5216",
+      "darwin-arm64": "923a0d193c2b445b0b710a2334aab8162e0f71620a7c1f8d247ce59e9de6db55",
+      "linux-amd64": "8dd5829535626e8f03d9ebc724215be042bbadc7ec9b252274a5b061456792c0",
+      "linux-arm64": "34a8e7b5ec00d52e78ae15c7dc887994356772175e706e80b129a3b9b204fedb"
     },
     "source": {
       "archive": null,
       "build": "GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
-      "commit": "6f54f5a4bc185f62dc0864ff1bd180152463186f",
+      "commit": "adfef5950362a436a3d10222aa1e334ea237c465",
       "goToolchain": "go1.27.4",
       "moduleDir": "backend",
       "package": "./cmd/frogfarm-agent",
@@ -231,10 +231,16 @@
     ]
   },
   "kind": "frogfarm-agent-manifest",
-  "releaseKey": null,
+  "releaseKey": {
+    "algorithm": "ssh-ed25519",
+    "fingerprint": "SHA256:YASAMx3dGjRUAvLzgatl/biIef35xokJ1k5nQMQwXcQ",
+    "identity": "frogfarm-agent-release-testnet",
+    "namespace": "frogfarm-agent-manifest",
+    "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMPdsEjUlUpg74MVkRIGt72R7NAIlXITa5j/t46ZNguc"
+  },
   "releaseVersion": "0.1.0",
   "schemaVersion": "1",
-  "signatureStatus": "UNSIGNED",
+  "signatureStatus": "signed",
   "skill": {
     "basePath": "/agents/v1/0.1.0",
     "files": {
