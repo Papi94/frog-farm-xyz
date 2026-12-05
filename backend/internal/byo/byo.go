@@ -41,6 +41,9 @@ const (
 	KindPermitGrant  = "permit.grant"
 	KindPermitChange = "permit.change"
 	KindPermitRevoke = "permit.revoke"
+	// KindAdapterEnable asks the owner to enable an adapter the agent built (BYO scope 7). The browser builds
+	// setAdapter(adapter, true) only after its own checks pass.
+	KindAdapterEnable = "adapter.enable"
 )
 
 // Limits.
@@ -70,7 +73,7 @@ var (
 // ValidKind reports whether kind is a proposal kind built tonight.
 func ValidKind(kind string) bool {
 	switch kind {
-	case KindPermitGrant, KindPermitChange, KindPermitRevoke:
+	case KindPermitGrant, KindPermitChange, KindPermitRevoke, KindAdapterEnable:
 		return true
 	}
 	return false

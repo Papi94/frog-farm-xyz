@@ -490,6 +490,11 @@ export function summarizeIndexedProposal(
   item: ProposalsPageProposal,
   chainId: number,
 ): IndexedProposalPreview {
+  if (item.kind === "adapter.enable") {
+    // The adapter review card runs its own checks; this list preview names the kind only.
+    const label = "Add a new way to trade";
+    return { headline: label, kindLabel: label, reason: null, payloadValid: false };
+  }
   const kindLabel = formatProposalKindLabel(item.kind);
   try {
     const decoded = decodePayloadBytes(item.request.payloadBase64);
