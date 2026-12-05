@@ -1,9 +1,10 @@
 # Chains
 
 The signed `manifest.json` is the source of truth; this page explains it. If anything here differs from the
-verified manifest, the manifest wins and you tell the user. Every contract the manifest pins on Hedera testnet and
-Base Sepolia has a successful creation transaction in Frog Farm's deploy records, listed beside it as `deployTx` and
-`record`.
+verified manifest, the manifest wins and you tell the user. In `manifest.json`, the factory, adapters and tokens
+pinned on Hedera testnet and Base Sepolia each carry their creation transaction from Frog Farm's deploy records as
+`deployTx`, and the record file as `record`. The Base Sepolia pool carries only `record`. Chainlink feeds are not
+Frog Farm deployments and carry neither. The tables below leave these fields out.
 
 | Chain | ID | Status | Use it for |
 |---|---|---|---|
@@ -26,7 +27,9 @@ Base Sepolia has a successful creation transaction in Frog Farm's deploy records
 | House operator | `0x8959ece1cc5b6b330598141d82258e96c45fd05b`, run by Frog Farm; never pair as this address |
 | Fees | Legacy gas price; execute gas limit 320,000 |
 
-Tokens, all plain ERC20 demo tokens with Chainlink USD feeds, 100 bps maximum spread and 90,000 s maximum feed age:
+Tokens, all plain ERC20 demo tokens with Chainlink USD feeds. Frog Farm's deployment config sets a default
+spread of 100 bps and a default maximum feed age of 90,000 s. A vault's own settings can differ: the deployed
+testnet vaults let the owner set a spread of up to 2,500 bps, so read the real settings with `grant_limits`.
 
 | Token | Address | Decimals | Feed |
 |---|---|---|---|
@@ -63,7 +66,9 @@ OracleSwapAdapter fills at the Chainlink price less a 50 bps spread, from its ow
 | House operator | `0x8959ece1cc5b6b330598141d82258e96c45fd05b`, run by Frog Farm; never pair as this address |
 | Fees | EIP-1559; execute gas limit 600,000 |
 
-Tokens, plain ERC20 demo tokens with Chainlink USD feeds, 100 bps maximum spread and 90,000 s maximum feed age:
+Tokens, plain ERC20 demo tokens with Chainlink USD feeds. Frog Farm's deployment config sets a default
+spread of 100 bps and a default maximum feed age of 90,000 s. A vault's own settings can differ: the deployed
+testnet vaults let the owner set a spread of up to 2,500 bps, so read the real settings with `grant_limits`.
 
 | Token | Address | Decimals | Feed |
 |---|---|---|---|
