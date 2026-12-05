@@ -228,7 +228,7 @@ To take it offline, remove the ingress rule and restart `cloudflared` (delete th
 
 ### Base Sepolia (84532)
 
-The same listener runs for Base Sepolia, on its own port and hostname, `ingest-base.<domain>`. `frogfarm-agent` posts there once its pinned manifest names it as chain 84532's `byoIngestUrl` (`internal/agent/manifest.go` and the published agent manifest, a release change). Until then, or while the hostname does not answer, the agent's deep link still delivers the request. The Base Sepolia owner inbox and the agent-built adapter review read `adapter.enable` requests from this indexer's proposals feed, so the review has no evidence on Base Sepolia until this listener is published.
+The same listener runs for Base Sepolia, on its own port and hostname, `ingest-base.<domain>`. `frogfarm-agent` pins `https://ingest-base.frogfarm.xyz` as chain 84532's `byoIngestUrl` (`internal/agent/manifest.go`, and the published agent manifest from the next signed release). While the hostname does not answer, a live submission fails as `unreachable`, and the agent's deep link still delivers the request. The Base Sepolia owner inbox and the agent-built adapter review read `adapter.enable` requests from this indexer's proposals feed, so the review has no evidence on Base Sepolia until this listener is published.
 
 1. Deploy an indexer binary that has the agent-built adapter backend (#107: `adapter.enable` ingest, `/v1/vaults/{v}/adapters`, the codehash watch). An older binary refuses `adapter.enable` with `unknown-kind`.
 2. Add this section to `/etc/frogfarm/indexer-84532.json`, then run `systemctl restart frogfarm-indexer@84532`. The log shows `BYO ingest started`. Use the same house operator list as the config's `houseOperators`:

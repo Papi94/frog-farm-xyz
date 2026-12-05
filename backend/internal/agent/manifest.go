@@ -163,7 +163,9 @@ func Pinned() Manifest {
 				Testnet:    true,
 				RPCURLs:    []string{"https://sepolia.base.org"},
 				ReadAPIURL: "https://indexer-base.frogfarm.xyz",
-				// No BYO ingest listener runs for Base Sepolia.
+				// The Base Sepolia indexer's BYO ingest (cmd/indexer/DEPLOY.md, "Base Sepolia"). Until it is published,
+				// a live submission fails as unreachable and the deep link still delivers the request.
+				BYOIngestURL: "https://ingest-base.frogfarm.xyz",
 				AppBaseURL:   "https://frogfarm.xyz",
 				AppBaseURLs:  []string{"https://frogfarm.xyz", "https://ui-game-preview.frogfarm.pages.dev"},
 				NativeSymbol: "ETH",
