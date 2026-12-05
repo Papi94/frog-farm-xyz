@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { Address } from "viem";
 import { art } from "@/art/manifest";
+import { EnabledAdapters } from "@/components/EnabledAdapters";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { useAdapterToggle } from "@/components/ownerActions";
@@ -47,6 +48,7 @@ export function AdaptersScreen() {
         </aside>
       )}
       <div className="flow-adapter-stack">
+        {vault && scope.verified && <EnabledAdapters scope={scope} onDisable={(adapter) => toggle.open(adapter, false)} />}
         {adapters.length === 0 && <Notice kind="warning">No adapter deployment is configured for {config.name}. Set the adapter address variables in .env.example.</Notice>}
         {adapters.map((a) => (
           <AdapterCard key={a.address} adapter={a} config={config} enabled={enabledOf(a.address)} scope={scope} onToggle={toggle.open} />

@@ -58,7 +58,7 @@ function clock(context: ReviewContext): bigint {
   return context.now ?? BigInt(Math.floor(Date.now() / 1000));
 }
 
-async function loadReviewContext(message: SignedIdentity, context: ReviewContext) {
+export async function loadReviewContext(message: SignedIdentity, context: ReviewContext) {
   context.signal?.throwIfAborted();
   checkLinkTime(message, clock(context));
   if (!same(context.vault, message.vault)) return blocked("vault-mismatch");
@@ -111,7 +111,7 @@ async function simulated(context: ReviewContext, ready: Omit<Ready, "transaction
   }
 }
 
-type LiveContext = Exclude<Awaited<ReturnType<typeof loadReviewContext>>, Blocked>;
+export type LiveContext = Exclude<Awaited<ReturnType<typeof loadReviewContext>>, Blocked>;
 
 async function grantReview(
   payload: Exclude<ProposalPayload, { kind: "permit.revoke" }>,
@@ -145,7 +145,9 @@ async function grantReview(
 }
 
 // getGrant is the source of the active IDs. Recent activity or a paged UI list can miss an older grant.
-async function activeGrantIds(context: ReviewContext, live: LiveContext) {
+export async function activeGrantIds(
+  context: Pick<ReviewContext, "client" | "vault" | "signal">, live: Pick<LiveContext, "blockNumber" | "timestamp">,
+) {
   const { client, vault } = context;
   const { blockNumber, timestamp } = live;
   const next = await client.readContract({ abi: frogVaultAbi, address: vault, functionName: "nextGrantId", blockNumber });
@@ -196,8 +198,8 @@ export async function reviewPairingFragment(
   }
 }
 
-async function reporterStillAuthorized(
-  verified: VerifiedProposal, context: ReviewContext, live: LiveContext, state: ProposalState,
+export async function reporterStillAuthorized(
+  verified: Pick<VerifiedProposal, "authorization" | "authorizationDigest"> & { proposal: { vault: Address; operator: Address; proposer: Address } }, context: ReviewContext, live: LiveContext, state: ProposalState,
 ) {
   const auth = verified.authorization;
   if (!auth) return true;
