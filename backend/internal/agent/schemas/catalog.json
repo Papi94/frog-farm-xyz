@@ -1918,6 +1918,16 @@
         }
       ]
     },
+    "plan-onboard-add-agent": {
+      "group": "plan",
+      "template": "Add an agent",
+      "fields": []
+    },
+    "plan-onboard-add-agent-body": {
+      "group": "plan",
+      "template": "Pick how your vault gets an agent. Either way, you sign its limits.",
+      "fields": []
+    },
     "plan-onboard-bring-own-agent": {
       "group": "plan",
       "template": "Bring your own agent",
@@ -1953,6 +1963,11 @@
       "template": "Get test funds",
       "fields": []
     },
+    "plan-onboard-hire-detail": {
+      "group": "plan",
+      "template": "A ready-made agent we run for you.",
+      "fields": []
+    },
     "plan-onboard-hire-farmhand": {
       "group": "plan",
       "template": "Hire a Farmhand",
@@ -1977,6 +1992,11 @@
           "kind": "symbol"
         }
       ]
+    },
+    "plan-onboard-own-agent-detail": {
+      "group": "plan",
+      "template": "Your own agent, such as Claude Code or OpenCode.",
+      "fields": []
     },
     "plan-onboard-step-1-text": {
       "group": "plan",

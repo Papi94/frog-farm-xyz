@@ -4,6 +4,7 @@ import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { vaultPillAction } from "@/components/AppShell";
 import { CreateVaultFirst, shouldGuardNoVault } from "@/components/NoVaultGuard";
+import { OnboardingActions } from "@/components/OnboardingActions";
 import { TestFundsModalView } from "@/components/TestFundsModal";
 import { WalletSignInTriggerView } from "@/components/WalletSignInControl";
 import { getChainConfig } from "@/config/chains";
@@ -37,14 +38,37 @@ describe("onboarding: one next step per state", () => {
       ["no-wallet", "Connect wallet", "connect", "", ["Bring your own agent", "Hire a Farmhand"]],
       ["no-vault", "Create your vault", "create", "", ["Bring your own agent", "Hire a Farmhand"]],
       ["empty-vault", "Deposit", "href", `/vault?vault=${VAULT}#deposit-funds`, []],
-      ["funded-no-agent", "Hire a Farmhand", "href", `/permissions?vault=${VAULT}`, ["Bring your own agent"]],
+      ["funded-no-agent", "Add an agent", "choose", "", []],
       ["agent-running", "View your vault", "href", `/vault?vault=${VAULT}`, []],
     ]);
   });
 
   it("leaves out bring-your-own where pairing is not deployed", () => {
     expect(onboardingStep("no-vault", { canPair: false }).secondary.map((s) => s.id)).toEqual(["farmhands"]);
-    expect(onboardingStep("funded-no-agent", { vault: VAULT, canPair: false }).secondary).toEqual([]);
+    // With no pairing, "Add an agent" has only one way, so the gold button goes straight to hiring a Farmhand.
+    const hireOnly = onboardingStep("funded-no-agent", { vault: VAULT, canPair: false });
+    expect(hireOnly.primary).toMatchObject({ label: "Hire a Farmhand", kind: "href", href: `/permissions?vault=${VAULT}` });
+    expect(hireOnly.secondary).toEqual([]);
+  });
+
+  it("opens one choice for a funded vault with no agent: hire a Farmhand or set up your own", () => {
+    const step = onboardingStep("funded-no-agent", { vault: VAULT, canPair: true });
+    expect(step.secondary).toEqual([]);
+    expect(step.primary.kind).toBe("choose");
+    if (step.primary.kind !== "choose") return;
+    expect(step.primary.choices.map(({ label, href }) => [label, href])).toEqual([
+      ["Hire a Farmhand", `/permissions?vault=${VAULT}`],
+      ["Bring your own agent", `/agents/templates?vault=${VAULT}`],
+    ]);
+    const home = renderToStaticMarkup(createElement(OnboardingActions, { step, className: "meadow-inspector-actions" }));
+    expect(home.match(/game-btn-gold/g)).toHaveLength(1);
+    expect(home).toMatch(/<button type="button" class="game-btn game-btn-gold" data-onboarding-action="add-agent" aria-haspopup="dialog">.*Add an agent<\/button>/);
+    expect(home).not.toContain("Bring your own agent");
+    const open = renderToStaticMarkup(createElement(OnboardingActions, { step, initialChoiceOpen: true }));
+    expect(strip(open)).toContain("Pick how your vault gets an agent. Either way, you sign its limits.");
+    expect(open).toContain(`data-onboarding-choice-option="hire" href="/permissions?vault=${VAULT}"`);
+    expect(open).toContain(`data-onboarding-choice-option="own" href="/agents/templates?vault=${VAULT}"`);
+    expect(open).toContain('role="dialog"');
   });
 
   it("starts the three hero cards with the vault", () => {

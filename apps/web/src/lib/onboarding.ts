@@ -13,10 +13,19 @@ export type OnboardingStage =
   | "funded-no-agent"
   | "agent-running";
 
+export interface OnboardingChoice {
+  id: string;
+  label: string;
+  detail: string;
+  href: string;
+}
+
 export type OnboardingAction =
   | { id: string; label: string; kind: "connect" }
   | { id: string; label: string; kind: "create" }
-  | { id: string; label: string; kind: "href"; href: string };
+  | { id: string; label: string; kind: "href"; href: string }
+  /** One button that opens a small dialog with a choice of ways forward. */
+  | { id: string; label: string; kind: "choose"; title: string; body: string; choices: readonly OnboardingChoice[] };
 
 export interface OnboardingStep {
   primary: OnboardingAction;
@@ -66,8 +75,25 @@ export function onboardingStep(stage: OnboardingStage, opts: { vault?: Address; 
         primary: { id: "deposit", label: onboardCopy("deposit"), kind: "href", href: withVault("/vault", vault, "#deposit-funds") },
         secondary: [],
       };
-    case "funded-no-agent":
-      return { primary: hire, secondary: canPair ? [pair] : [] };
+    case "funded-no-agent": {
+      // One gold button, one choice: hire a Farmhand, or set up your own agent. Where pairing is not deployed, the
+      // only way is a Farmhand, so the button goes straight there.
+      if (!canPair) return { primary: hire, secondary: [] };
+      return {
+        primary: {
+          id: "add-agent",
+          label: onboardCopy("add-agent"),
+          kind: "choose",
+          title: onboardCopy("add-agent"),
+          body: onboardCopy("add-agent-body"),
+          choices: [
+            { id: "hire", label: onboardCopy("hire-farmhand"), detail: onboardCopy("hire-detail"), href: withVault("/permissions", vault) },
+            { id: "own", label: onboardCopy("bring-own-agent"), detail: onboardCopy("own-agent-detail"), href: withVault("/agents/templates", vault) },
+          ],
+        },
+        secondary: [],
+      };
+    }
     case "agent-running":
       return { primary: { id: "view", label: onboardCopy("view-vault"), kind: "href", href: withVault("/vault", vault) }, secondary: [] };
   }
