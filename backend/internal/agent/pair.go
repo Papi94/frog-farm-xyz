@@ -291,7 +291,9 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 	}
 	if needGrant && !custom {
 		var terr *ToolError
-		g, pinnedAdapter, terr = a.proposedGrant(in, head.Time)
+		g, pinnedAdapter, terr = a.proposedGrant(in, head.Time, func(ad common.Address) (bool, error) {
+			return at.IsAdapterEnabled(ctx, ad)
+		})
 		if terr != nil {
 			return nil, terr
 		}
@@ -458,8 +460,9 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 	return out, nil
 }
 
-// proposedGrant builds the grant of a permit.grant or permit.change from typed arguments and the manifest.
-func (a *Agent) proposedGrant(in proposeArgs, now uint64) (*byo.GrantParams, Adapter, *ToolError) {
+// proposedGrant builds the grant of a permit.grant or permit.change from typed arguments and the manifest. enabled
+// reads whether the vault has an adapter enabled at the proposal's block; it is called only to pick a default adapter.
+func (a *Agent) proposedGrant(in proposeArgs, now uint64, enabled func(common.Address) (bool, error)) (*byo.GrantParams, Adapter, *ToolError) {
 	c := a.o.Chain
 	tin, tout := common.HexToAddress(in.TokenIn), common.HexToAddress(in.TokenOut)
 	if _, ok := c.Token(tin); !ok {
@@ -481,10 +484,11 @@ func (a *Agent) proposedGrant(in proposeArgs, now uint64) (*byo.GrantParams, Ada
 		if ad, ok = c.Adapter(common.HexToAddress(in.Adapter)); !ok || ad.Tier != 0 {
 			return nil, Adapter{}, &ToolError{Code: CodeAdapterNotPinned, Field: "/adapter"}
 		}
-	case len(c.Adapters) == 1:
-		ad = c.Adapters[0]
 	default:
-		return nil, Adapter{}, &ToolError{Code: CodeInvalidArguments, Field: "/adapter"}
+		var terr *ToolError
+		if ad, terr = defaultAdapter(c, tin, tout, enabled); terr != nil {
+			return nil, Adapter{}, terr
+		}
 	}
 	route, ok := ad.Route(tin, tout)
 	if !ok {
@@ -506,6 +510,41 @@ func (a *Agent) proposedGrant(in proposeArgs, now uint64) (*byo.GrantParams, Ada
 		Expiry: now + uint64(*in.ExpiryDays)*86400, MaxExecutionsPerWindow: uint32(*in.MaxExecutionsPerWindow),
 		WindowSeconds: uint32(*in.WindowSeconds), RouteHashes: []common.Hash{vault.RouteHash(route)},
 	}, ad, nil
+}
+
+// defaultAdapter is the pinned adapter a proposed grant uses when the request names none. A chain with one pinned
+// adapter uses it. Otherwise, among the Tier 0 adapters with a pinned route for tokenIn to tokenOut, it is the first
+// guarded adapter the vault has enabled, else the first unguarded one. On Base Sepolia that is
+// GuardedUniswapV3Adapter once the owner turned it on, and UniswapV3Adapter before: both trade the same pool on the
+// same route, the guarded one adds its on-chain TWAP checks, and a default never asks the owner to enable an adapter
+// they have not chosen. An agent can still name either adapter.
+func defaultAdapter(c Chain, tin, tout common.Address, enabled func(common.Address) (bool, error)) (Adapter, *ToolError) {
+	if len(c.Adapters) == 1 {
+		return c.Adapters[0], nil
+	}
+	plain := -1
+	for i, ad := range c.Adapters {
+		if _, ok := ad.Route(tin, tout); !ok || ad.Tier != 0 {
+			continue
+		}
+		if !ad.Guarded {
+			if plain < 0 {
+				plain = i
+			}
+			continue
+		}
+		on, err := enabled(ad.Address)
+		if err != nil {
+			return Adapter{}, fail(CodeRPCUnavailable)
+		}
+		if on {
+			return ad, nil
+		}
+	}
+	if plain < 0 {
+		return Adapter{}, &ToolError{Code: CodeRouteNotPinned, Field: "/tokenOut"}
+	}
+	return c.Adapters[plain], nil
 }
 
 // atBlock pins every view call to one block, so stateHash commits to the state at basedOnBlock.

@@ -429,7 +429,16 @@ $chains[0].chains as $c
       factory: confirmed($rb; "FrogVaultFactory"; $bf),
       adapters: [ confirmed($rb; "UniswapV3Adapter"; $b.demo.uniswapV3Adapter)
         + {name: "UniswapV3Adapter", tier: 0, demoOnly: false, routeEncoding: "uniswap-v3-path",
-           pool: {address: ($pr.data.pool | lc), fee: $pr.data.fee, record: $pr.path}} ],
+           pool: {address: ($pr.data.pool | lc), fee: $pr.data.fee, record: $pr.path}},
+        # The guarded adapter trades the same pool on the same packed v3 path, with its on-chain TWAP checks.
+        ($b.demo.guardedUniswapV3Adapter as $g
+         | ([ $rb[].data | select((.guardedUniswapV3Adapter // "" | lc) == ($g.address | lc)) | .oracleRequired ]) as $gp
+         | if ($g.oracleRequired | type) != "boolean" or $gp != [$g.oracleRequired] then
+             fail("84532 guarded adapter: chains.json and its deploy record disagree on oracleRequired") else . end
+         | confirmed($rb; "GuardedUniswapV3Adapter"; $g.address)
+         + {name: "GuardedUniswapV3Adapter", tier: 0, demoOnly: false, routeEncoding: "uniswap-v3-path",
+            guarded: true, oracleRequired: $g.oracleRequired,
+            pool: {address: ($pr.data.pool | lc), fee: $pr.data.fee, record: $pr.path}}) ],
       tokens: ($b.demo | to_entries | map(select(.value | type == "object" and has("address") and has("decimals")))
         | map(.key as $sym | .value as $t
           | recordFeed($rb; $t.address) as $rf

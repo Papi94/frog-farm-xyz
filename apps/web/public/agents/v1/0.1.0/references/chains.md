@@ -62,6 +62,7 @@ OracleSwapAdapter fills at the Chainlink price less a 50 bps spread, from its ow
 | Explorer | `https://sepolia.basescan.org` |
 | Vault factory | `0x725ac6355fa3d7d0a722f2b32021916a16837b16` |
 | Adapter, Tier 0 | UniswapV3Adapter `0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1` |
+| Adapter, Tier 0, guarded | GuardedUniswapV3Adapter `0x21f1e528b6e33041dc5c29975d981cdc58acd470`, oracle-optional profile |
 | Pool | Frog Farm's own tUSDC/tWBTC Uniswap v3 pool `0x4561155fb461e7556006aa4172ec57a90cbb2321`, 0.05% fee |
 | House operator | `0x8959ece1cc5b6b330598141d82258e96c45fd05b`, run by Frog Farm; never pair as this address |
 | Fees | EIP-1559; execute gas limit 600,000 |
@@ -81,3 +82,10 @@ quoted with QuoterV2 `0xc5290058841028f1614f3a6f0f5816cad0df5e27`. Testnets have
 Frog Farm moves the pool back toward the Chainlink price every minute, in steps of at most 0.4 percent. Between those
 steps the pool can sit below the vault's price floor, and then the vault blocks the buy. That is the price check
 working. Hold, and do not try to get around it.
+
+Both adapters trade that pool with the same route bytes, so a permission's route hash is the same for either. The
+guarded adapter also checks the pool's spot price against its 300 s TWAP before every swap and raises the minimum
+output to the TWAP price less the owner's slippage limit, 0.5 percent by default. Each vault owner sets these limits
+for their own vault, and `quote_within_grant` reads that vault's limit and TWAP floor from the adapter. When you
+leave `adapter` out of `propose_permission`, the binary picks the guarded adapter if the vault has it enabled, and
+UniswapV3Adapter if not. Turning the guarded adapter on is the owner's choice, made in the Frog Farm app.

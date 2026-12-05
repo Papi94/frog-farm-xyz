@@ -68,7 +68,7 @@ type Adapter struct {
 	// Routes lists the only routes the agent builds for a v3-path adapter. A token-pair route is derived.
 	Routes []Route `json:"routes,omitempty"`
 	// Guarded marks a GuardedUniswapV3Adapter: it enforces the owner's per-vault slippage limit against its TWAP
-	// quote on-chain, so the agent reads that limit and the TWAP floor from it. None is pinned yet.
+	// quote on-chain, so the agent reads that limit and the TWAP floor from it.
 	Guarded bool `json:"guarded,omitempty"`
 }
 
@@ -110,6 +110,17 @@ type Chain struct {
 type Manifest struct {
 	Version string  `json:"version"`
 	Chains  []Chain `json:"chains"`
+}
+
+// baseSepoliaRoutes returns the tUSDC/tWBTC 0.05 percent pool's two packed v3 paths, tokenIn | fee 500 | tokenOut, as
+// a new slice for each adapter.
+func baseSepoliaRoutes() []Route {
+	return []Route{
+		{common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"), common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"),
+			"0x3d69fdcfe14ba14b977efacd3472aabac75272c40001f4a69ff65644c5c16de3b0295d6875f9e5ff7ef6b5"},
+		{common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"), common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"),
+			"0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b50001f43d69fdcfe14ba14b977efacd3472aabac75272c4"},
+	}
 }
 
 // Pinned is the manifest compiled into this binary. Every address is checked against deploy/chains.json,
@@ -178,19 +189,26 @@ func Pinned() Manifest {
 				QuoterV2:        common.HexToAddress("0xC5290058841028F1614F3A6F0F5816cAd0df5E27"),
 				// The public Base Sepolia pools do not track Chainlink, so the demo tokens trade through Frog Farm's own
 				// tUSDC/tWBTC 0.05 percent Uniswap v3 pool (deploy/records/84532/uniswap-pool-1796412046.json),
-				// initialized at the Chainlink price, via UniswapV3Adapter and SwapRouter02.
+				// initialized at the Chainlink price, via UniswapV3Adapter and SwapRouter02, or via
+				// GuardedUniswapV3Adapter (deploy/records/84532/guarded-uniswap-v3-adapter-1796458386.json, oracle-optional
+				// profile), which checks that same pool against its TWAP before each swap. Both take the same packed v3
+				// path, so they share the route bytes. A proposal that names no adapter uses the guarded one when the vault
+				// has it enabled, else the plain one (defaultAdapter).
 				Adapters: []Adapter{{
 					Name:     "UniswapV3Adapter",
 					Address:  common.HexToAddress("0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1"),
 					Tier:     0,
 					Encoding: route.EncodingV3Path,
 					Quote:    QuoteUniswapV3,
-					Routes: []Route{
-						{common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"), common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"),
-							"0x3d69fdcfe14ba14b977efacd3472aabac75272c40001f4a69ff65644c5c16de3b0295d6875f9e5ff7ef6b5"},
-						{common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"), common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"),
-							"0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b50001f43d69fdcfe14ba14b977efacd3472aabac75272c4"},
-					},
+					Routes:   baseSepoliaRoutes(),
+				}, {
+					Name:     "GuardedUniswapV3Adapter",
+					Address:  common.HexToAddress("0x21f1e528B6e33041dc5C29975D981cDc58aCD470"),
+					Tier:     0,
+					Encoding: route.EncodingV3Path,
+					Quote:    QuoteUniswapV3,
+					Routes:   baseSepoliaRoutes(),
+					Guarded:  true,
 				}},
 				Tokens: []Token{
 					{"tUSDC", common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"), 6, common.HexToAddress("0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165")},

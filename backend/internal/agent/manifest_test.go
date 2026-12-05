@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 func readJSON(t *testing.T, rel string, v any) {
@@ -287,5 +288,92 @@ func TestCatalogCodeSets(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s = %v, catalog = %v", c.name, got, c.want)
 		}
+	}
+}
+
+// Base Sepolia pins the deployed GuardedUniswapV3Adapter next to the plain adapter: the address of deploy/chains.json
+// and its deploy record, flagged guarded, with the same packed v3 path (tokenIn | uint24 fee | tokenOut, as
+// abi.encodePacked builds it in the contract's fork test) and so the same route hashes as the owner's prepared grants.
+func TestBaseSepoliaGuardedAdapterPin(t *testing.T) {
+	var chains struct {
+		Chains map[string]struct {
+			Demo struct {
+				UniswapV3Adapter string `json:"uniswapV3Adapter"`
+				Guarded          struct {
+					Address        string `json:"address"`
+					OracleRequired bool   `json:"oracleRequired"`
+				} `json:"guardedUniswapV3Adapter"`
+				Pool struct {
+					Fee uint32 `json:"fee"`
+				} `json:"uniswapV3Pool"`
+			} `json:"demo"`
+		} `json:"chains"`
+	}
+	readJSON(t, "deploy/chains.json", &chains)
+	var rec struct {
+		ChainID        uint64 `json:"chainId"`
+		Guarded        string `json:"guardedUniswapV3Adapter"`
+		OracleRequired bool   `json:"oracleRequired"`
+		Transactions   []struct {
+			ContractName    string `json:"contractName"`
+			ContractAddress string `json:"contractAddress"`
+			Status          string `json:"status"`
+		} `json:"transactions"`
+	}
+	readJSON(t, "deploy/records/84532/guarded-uniswap-v3-adapter-1796458386.json", &rec)
+	demo := chains.Chains["84532"].Demo
+
+	b, _ := Pinned().Select(84532, true)
+	if len(b.Adapters) != 2 {
+		t.Fatalf("84532 pins %d adapters, want the plain and the guarded", len(b.Adapters))
+	}
+	plain, guarded := b.Adapters[0], b.Adapters[1]
+	eqAddr(t, "84532 guarded (chains.json)", guarded.Address, demo.Guarded.Address)
+	eqAddr(t, "84532 guarded (record)", guarded.Address, rec.Guarded)
+	if rec.ChainID != 84532 || len(rec.Transactions) != 1 || rec.Transactions[0].ContractName != "GuardedUniswapV3Adapter" ||
+		rec.Transactions[0].Status != "0x1" || common.HexToAddress(rec.Transactions[0].ContractAddress) != guarded.Address {
+		t.Fatalf("guarded deploy record %+v", rec)
+	}
+	if demo.Guarded.OracleRequired || rec.OracleRequired {
+		t.Fatal("the pinned guarded adapter is the oracle-optional profile")
+	}
+	if guarded.Name != "GuardedUniswapV3Adapter" || !guarded.Guarded || guarded.Tier != 0 || guarded.DemoOnly ||
+		guarded.Encoding != route.EncodingV3Path || guarded.Quote != QuoteUniswapV3 {
+		t.Fatalf("guarded adapter %+v", guarded)
+	}
+	eqAddr(t, "84532 plain", plain.Address, demo.UniswapV3Adapter)
+	if plain.Guarded || plain.Name != "UniswapV3Adapter" {
+		t.Fatalf("plain adapter %+v", plain)
+	}
+	if guarded.Address == plain.Address {
+		t.Fatal("one address pinned twice")
+	}
+
+	usdc, btc := b.Tokens[0].Address, b.Tokens[1].Address
+	fee := []byte{byte(demo.Pool.Fee >> 16), byte(demo.Pool.Fee >> 8), byte(demo.Pool.Fee)}
+	for _, c := range []struct {
+		in, out common.Address
+		hash    string
+	}{
+		{usdc, btc, "0xa1ae01e88b2a4d815d9d011d107f789d23cfd133cd7c9904316862e0f77e671b"},
+		{btc, usdc, "0x0dfda8601b165bddc3a172522affeac6807798db06fe23ea933c88c60b7bccf4"},
+	} {
+		want := append(append(append([]byte{}, c.in.Bytes()...), fee...), c.out.Bytes()...)
+		gp, ok := guarded.Route(c.in, c.out)
+		pp, _ := plain.Route(c.in, c.out)
+		if !ok || len(gp) != 43 || string(gp) != string(want) || string(gp) != string(pp) {
+			t.Fatalf("guarded route %x, want %x (plain %x)", gp, want, pp)
+		}
+		if h := vault.RouteHash(gp); h != common.HexToHash(c.hash) {
+			t.Fatalf("route hash %s, want %s", h.Hex(), c.hash)
+		}
+	}
+	if _, ok := guarded.Route(usdc, usdc); ok {
+		t.Fatal("same-token route built")
+	}
+	// Each adapter has its own copy of the routes.
+	guarded.Routes[0].Path = "0x"
+	if p, ok := plain.Route(usdc, btc); !ok || len(p) != 43 {
+		t.Fatal("the adapters share one routes slice")
 	}
 }

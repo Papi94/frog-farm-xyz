@@ -144,6 +144,22 @@
           "record": "deploy/records/84532/deploy-1796327008.json",
           "routeEncoding": "uniswap-v3-path",
           "tier": 0
+        },
+        {
+          "address": "0x21f1e528b6e33041dc5c29975d981cdc58acd470",
+          "demoOnly": false,
+          "deployTx": "0x2cb5d34fa7d59b17ac29937de0d435e6fdb2ff13e32228babd775f9bc03cb1d8",
+          "guarded": true,
+          "name": "GuardedUniswapV3Adapter",
+          "oracleRequired": false,
+          "pool": {
+            "address": "0x4561155fb461e7556006aa4172ec57a90cbb2321",
+            "fee": 500,
+            "record": "deploy/records/84532/uniswap-pool-1796412046.json"
+          },
+          "record": "deploy/records/84532/guarded-uniswap-v3-adapter-1796458386.json",
+          "routeEncoding": "uniswap-v3-path",
+          "tier": 0
         }
       ],
       "appBaseUrl": "https://frogfarm.xyz",
@@ -215,16 +231,10 @@
     ]
   },
   "kind": "frogfarm-agent-manifest",
-  "releaseKey": {
-    "algorithm": "ssh-ed25519",
-    "fingerprint": "SHA256:YASAMx3dGjRUAvLzgatl/biIef35xokJ1k5nQMQwXcQ",
-    "identity": "frogfarm-agent-release-testnet",
-    "namespace": "frogfarm-agent-manifest",
-    "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMPdsEjUlUpg74MVkRIGt72R7NAIlXITa5j/t46ZNguc"
-  },
+  "releaseKey": null,
   "releaseVersion": "0.1.0",
   "schemaVersion": "1",
-  "signatureStatus": "signed",
+  "signatureStatus": "UNSIGNED",
   "skill": {
     "basePath": "/agents/v1/0.1.0",
     "files": {
@@ -235,7 +245,7 @@
       "assets/manifest-compare.jq": "b34c4d6a1211398784e783e38cbf7ecab9da6b0531a405570fbd252b9aff98c1",
       "assets/report-payloads.v2.schema.json": "d506f68bbdfeffaccb2d3990e31fb2cf326cf414e3f9be5e5b07b1487d5348af",
       "references/adapters.md": "2e556d182c210aac1fe761ca665d9de2b82b6df93979ff3868815d702f91eaf2",
-      "references/chains.md": "9650d8fa1ae6f8fb688361f79307a81fd9fe97c104662eed1f98316eeb05e35d",
+      "references/chains.md": "c599df095c42a48c1bc3f00dc492df8e1c8b39ac3a9943f537f9ba130048d63b",
       "references/install.md": "c9f0a048ca233df19ea7417a30976aa4fc5346e929d675d616ffd6e6a3ed12c1",
       "references/never-do.md": "9950ed6dd20cb0fb3af5d203da876c7b1e28be89827a609024452e880e3d5a67",
       "references/proposals.md": "253d36b361d7ef1726623030a3af0ce8cde4ab8c166fc1c5b4de48aecd69e7fa",
