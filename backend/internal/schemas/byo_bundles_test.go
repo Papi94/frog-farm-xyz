@@ -22,6 +22,10 @@ func TestBYOBundleSchemas(t *testing.T) {
 		} `json:"cases"`
 	}
 	readJSON(t, "byo/vectors.json", &doc)
+	cases := doc.Cases
+	doc.Cases = nil // Unmarshal would reuse the backing array of cases.
+	readJSON(t, "byo/adapter-vectors.json", &doc)
+	doc.Cases = append(cases, doc.Cases...)
 	checked := 0
 	for _, c := range doc.Cases {
 		b := c.Vector.BundleJSON

@@ -15,6 +15,7 @@
       "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
       "proposerRole": "reporter",
       "receivedAt": "1796400005",
+      "adapterWatch": null,
       "request": {
         "authorization": {
           "authorization": {

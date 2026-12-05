@@ -1,0 +1,541 @@
+{
+  "schemaVersion": "1",
+  "status": "filled",
+  "description": "Vectors for adapter.enable proposal requests (proposal.adapter.enable.v1), in the format of vectors.json. The payload's chainId and vault must equal the request's, the adapter must not be the vault or a pair token, and the purpose is at most 140 characters of plain text; each failure is payload-invalid. The codehash is keccak256 of runtime code 0x60006000fd. stateHash covers only isAdapterEnabled(adapter). Keys are anvil's public development accounts.",
+  "generator": "go run ../schemas/byo/gen/main.go (from backend/); cross-checked by schemas/byo/cast-check.sh",
+  "chainId": 296,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "appBaseUrl": "https://frogfarm.xyz",
+  "accounts": [
+    {
+      "role": "operator",
+      "anvilIndex": 1,
+      "address": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
+    },
+    {
+      "role": "reporter",
+      "anvilIndex": 2,
+      "address": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
+    },
+    {
+      "role": "stranger",
+      "anvilIndex": 3,
+      "address": "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+    }
+  ],
+  "typeHashes": {
+    "AgentPairing": "0x6337ca4c12826bbed8328d4444104460936872eb2c3fa0d0cc7ee9d577307d5d",
+    "AgentProposal": "0x07f39c6be68c375819d21eef115faa772764663397f65b7a5ec42c7b35152f59",
+    "EIP712Domain": "0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f"
+  },
+  "domainSeparators": {
+    "AgentPairing": "0xeb50afa446f62a55076f1550a47de6fa453afd9a139fbf84670e518d916a36c4",
+    "AgentProposal": "0x7be302efc2bce2845f13169db3a82928366018ec45e7cbfc08a2baeb4719f4b0"
+  },
+  "cases": [
+    {
+      "name": "proposal-adapter-enable",
+      "description": "An adapter.enable proposal signed by the operator: one tUSDC to tWBTC pair, a uniswap-v3-path route vector, and a Sourcify link. The adapter is not enabled at basedOnBlock.",
+      "vector": {
+        "chainId": 296,
+        "typedData": {
+          "types": {
+            "AgentProposal": [
+              {
+                "name": "vault",
+                "type": "address"
+              },
+              {
+                "name": "operator",
+                "type": "address"
+              },
+              {
+                "name": "proposer",
+                "type": "address"
+              },
+              {
+                "name": "nonce",
+                "type": "uint64"
+              },
+              {
+                "name": "issuedAt",
+                "type": "uint64"
+              },
+              {
+                "name": "expiresAt",
+                "type": "uint64"
+              },
+              {
+                "name": "kind",
+                "type": "string"
+              },
+              {
+                "name": "payloadHash",
+                "type": "bytes32"
+              },
+              {
+                "name": "playbookHash",
+                "type": "bytes32"
+              },
+              {
+                "name": "basedOnBlock",
+                "type": "uint64"
+              },
+              {
+                "name": "stateHash",
+                "type": "bytes32"
+              }
+            ],
+            "EIP712Domain": [
+              {
+                "name": "name",
+                "type": "string"
+              },
+              {
+                "name": "version",
+                "type": "string"
+              },
+              {
+                "name": "chainId",
+                "type": "uint256"
+              },
+              {
+                "name": "verifyingContract",
+                "type": "address"
+              }
+            ]
+          },
+          "primaryType": "AgentProposal",
+          "domain": {
+            "name": "Frog Farm Proposal",
+            "version": "1",
+            "chainId": 296,
+            "verifyingContract": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272"
+          },
+          "message": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "1",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          }
+        },
+        "structHash": "0x6d8bcf131676b84a29de53806477a845cd27a736dfdb4fd1596c3bcc16ffc8dd",
+        "digest": "0x3bbc27208f284d1374bd63908c8e0a625a3732de3951218314daf5d85174bbe8",
+        "signer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+        "signature": {
+          "r": "0x3e98ed1c7f6bfeb813ec04c1b4cf77f5a2839166678df3cb46d0f76d3e57482d",
+          "s": "0x4feb626b49113c5c2faa8b1930c13fa813e20668a343fe91e6816001b3b4c732",
+          "v": 28,
+          "hex": "0x3e98ed1c7f6bfeb813ec04c1b4cf77f5a2839166678df3cb46d0f76d3e57482d4feb626b49113c5c2faa8b1930c13fa813e20668a343fe91e6816001b3b4c7321c"
+        },
+        "payload": "{\"schemaVersion\":\"1\",\"kind\":\"adapter.enable\",\"chainId\":296,\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"adapter\":\"0xada0000000000000000000000000000000000001\",\"codehash\":\"0x9c8d1cd1e8729d5714bbb461fcce463172f4b1c3ae57698a589dc69a747d4051\",\"sourceUrl\":\"https://repo.sourcify.dev/contracts/full_match/296/0xada0000000000000000000000000000000000001/\",\"routeEncoding\":\"uniswap-v3-path\",\"routeVectors\":[\"0x600d0000000000000000000000000000000000010001f49a65000000000000000000000000000000000002\"],\"pairs\":[{\"tokenIn\":\"0x600d000000000000000000000000000000000001\",\"tokenOut\":\"0x9a65000000000000000000000000000000000002\"}],\"purpose\":\"Swap tUSDC for tWBTC through my limit-order adapter at the oracle price.\"}",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+        "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+        "state": {
+          "basedOnBlock": "43920628",
+          "grants": [],
+          "tokens": [],
+          "adapters": [
+            {
+              "adapter": "0xada0000000000000000000000000000000000001",
+              "enabled": false
+            }
+          ],
+          "preimage": "0x40a23c90d594d8dd11fe896a1c65eefc04a276d8b883f4aa7f39557ed6829364000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000ada00000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+          "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+        },
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "1",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+          "signature": "0x3e98ed1c7f6bfeb813ec04c1b4cf77f5a2839166678df3cb46d0f76d3e57482d4feb626b49113c5c2faa8b1930c13fa813e20668a343fe91e6816001b3b4c7321c"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"1\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==\",\"signature\":\"0x3e98ed1c7f6bfeb813ec04c1b4cf77f5a2839166678df3cb46d0f76d3e57482d4feb626b49113c5c2faa8b1930c13fa813e20668a343fe91e6816001b3b4c7321c\"}",
+        "link": "https://frogfarm.xyz/inbox/#eyJzY2hlbWFWZXJzaW9uIjoiMSIsImNoYWluSWQiOjI5NiwicHJvcG9zYWwiOnsidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJvcGVyYXRvciI6IjB4NzA5OTc5NzBjNTE4MTJkYzNhMDEwYzdkMDFiNTBlMGQxN2RjNzljOCIsInByb3Bvc2VyIjoiMHg3MDk5Nzk3MGM1MTgxMmRjM2EwMTBjN2QwMWI1MGUwZDE3ZGM3OWM4Iiwibm9uY2UiOiIxIiwiaXNzdWVkQXQiOiIxNzk2NDAwMDAwIiwiZXhwaXJlc0F0IjoiMTc5NjQ4NjQwMCIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsInBheWxvYWRIYXNoIjoiMHg5MzIwYjAzMDYyYmNkYmU3OTdlMDRlYjBmYTFjNGJmZTQxM2EwODdhMWU1YmFjMjIzZDUxMWM0MjhmMDQxNjFhIiwicGxheWJvb2tIYXNoIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYmFzZWRPbkJsb2NrIjoiNDM5MjA2MjgiLCJzdGF0ZUhhc2giOiIweGYwZGUzOTQ5MGFhNjdkNGJkODg4N2IwYTU0YmM3Y2YyNTkyYTJlZWRiNmJkYmQyZmU3NjE4NjEyOGE5Y2U2ZjYifSwicGF5bG9hZEJhc2U2NCI6ImV5SnpZMmhsYldGV1pYSnphVzl1SWpvaU1TSXNJbXRwYm1RaU9pSmhaR0Z3ZEdWeUxtVnVZV0pzWlNJc0ltTm9ZV2x1U1dRaU9qSTVOaXdpZG1GMWJIUWlPaUl3ZUdNeU4yVmxPVEF6WkRWa1ltRXpZbUk0TkRSaE0yRmhNVFZtTXpBek1qTXhaV1E1WVRFeU56SWlMQ0poWkdGd2RHVnlJam9pTUhoaFpHRXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXhJaXdpWTI5a1pXaGhjMmdpT2lJd2VEbGpPR1F4WTJReFpUZzNNamxrTlRjeE5HSmlZalEyTVdaalkyVTBOak14TnpKbU5HSXhZek5oWlRVM05qazRZVFU0T1dSak5qbGhOelEzWkRRd05URWlMQ0p6YjNWeVkyVlZjbXdpT2lKb2RIUndjem92TDNKbGNHOHVjMjkxY21OcFpua3VaR1YyTDJOdmJuUnlZV04wY3k5bWRXeHNYMjFoZEdOb0x6STVOaTh3ZUdGa1lUQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01ERXZJaXdpY205MWRHVkZibU52WkdsdVp5STZJblZ1YVhOM1lYQXRkak10Y0dGMGFDSXNJbkp2ZFhSbFZtVmpkRzl5Y3lJNld5SXdlRFl3TUdRd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURFd01EQXhaalE1WVRZMU1EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBeUlsMHNJbkJoYVhKeklqcGJleUowYjJ0bGJrbHVJam9pTUhnMk1EQmtNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXhJaXdpZEc5clpXNVBkWFFpT2lJd2VEbGhOalV3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNRElpZlYwc0luQjFjbkJ2YzJVaU9pSlRkMkZ3SUhSVlUwUkRJR1p2Y2lCMFYwSlVReUIwYUhKdmRXZG9JRzE1SUd4cGJXbDBMVzl5WkdWeUlHRmtZWEIwWlhJZ1lYUWdkR2hsSUc5eVlXTnNaU0J3Y21salpTNGlmUT09Iiwic2lnbmF0dXJlIjoiMHgzZTk4ZWQxYzdmNmJmZWI4MTNlYzA0YzFiNGNmNzdmNWEyODM5MTY2Njc4ZGYzY2I0NmQwZjc2ZDNlNTc0ODJkNGZlYjYyNmI0OTExM2M1YzJmYWE4YjE5MzBjMTNmYTgxM2UyMDY2OGEzNDNmZTkxZTY4MTYwMDFiM2I0YzczMjFjIn0"
+      }
+    },
+    {
+      "name": "proposal-adapter-enable-by-reporter",
+      "description": "The same adapter.enable signed by the reporter, carrying the operator's ReporterAuthorization for grant 7. adapter.enable names no existing grant, so any authorized reporter may send it.",
+      "vector": {
+        "chainId": 296,
+        "typedData": {
+          "types": {
+            "AgentProposal": [
+              {
+                "name": "vault",
+                "type": "address"
+              },
+              {
+                "name": "operator",
+                "type": "address"
+              },
+              {
+                "name": "proposer",
+                "type": "address"
+              },
+              {
+                "name": "nonce",
+                "type": "uint64"
+              },
+              {
+                "name": "issuedAt",
+                "type": "uint64"
+              },
+              {
+                "name": "expiresAt",
+                "type": "uint64"
+              },
+              {
+                "name": "kind",
+                "type": "string"
+              },
+              {
+                "name": "payloadHash",
+                "type": "bytes32"
+              },
+              {
+                "name": "playbookHash",
+                "type": "bytes32"
+              },
+              {
+                "name": "basedOnBlock",
+                "type": "uint64"
+              },
+              {
+                "name": "stateHash",
+                "type": "bytes32"
+              }
+            ],
+            "EIP712Domain": [
+              {
+                "name": "name",
+                "type": "string"
+              },
+              {
+                "name": "version",
+                "type": "string"
+              },
+              {
+                "name": "chainId",
+                "type": "uint256"
+              },
+              {
+                "name": "verifyingContract",
+                "type": "address"
+              }
+            ]
+          },
+          "primaryType": "AgentProposal",
+          "domain": {
+            "name": "Frog Farm Proposal",
+            "version": "1",
+            "chainId": 296,
+            "verifyingContract": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272"
+          },
+          "message": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+            "nonce": "2",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          }
+        },
+        "structHash": "0x336de5a52c3dcb2a588d1618ec591e4bb4803c7c2382281ec4672e363a3cbfd2",
+        "digest": "0xd71f036313ea9aedf0b9baf3b1656c063a24da43744471c8f09e8cdd56ff30a4",
+        "signer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+        "signature": {
+          "r": "0x3ec9e49ff07b80724f880e85a95813a2184731350d13ec249a174ffcc49e2d96",
+          "s": "0x52f20bdb06ff5ffc0073dd1de594b2c21906f146d770453b52593ec6592df8e4",
+          "v": 28,
+          "hex": "0x3ec9e49ff07b80724f880e85a95813a2184731350d13ec249a174ffcc49e2d9652f20bdb06ff5ffc0073dd1de594b2c21906f146d770453b52593ec6592df8e41c"
+        },
+        "payload": "{\"schemaVersion\":\"1\",\"kind\":\"adapter.enable\",\"chainId\":296,\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"adapter\":\"0xada0000000000000000000000000000000000001\",\"codehash\":\"0x9c8d1cd1e8729d5714bbb461fcce463172f4b1c3ae57698a589dc69a747d4051\",\"sourceUrl\":\"https://repo.sourcify.dev/contracts/full_match/296/0xada0000000000000000000000000000000000001/\",\"routeEncoding\":\"uniswap-v3-path\",\"routeVectors\":[\"0x600d0000000000000000000000000000000000010001f49a65000000000000000000000000000000000002\"],\"pairs\":[{\"tokenIn\":\"0x600d000000000000000000000000000000000001\",\"tokenOut\":\"0x9a65000000000000000000000000000000000002\"}],\"purpose\":\"Swap tUSDC for tWBTC through my limit-order adapter at the oracle price.\"}",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+        "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+        "state": {
+          "basedOnBlock": "43920628",
+          "grants": [],
+          "tokens": [],
+          "adapters": [
+            {
+              "adapter": "0xada0000000000000000000000000000000000001",
+              "enabled": false
+            }
+          ],
+          "preimage": "0x40a23c90d594d8dd11fe896a1c65eefc04a276d8b883f4aa7f39557ed6829364000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000ada00000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+          "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+        },
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+            "nonce": "2",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+          "signature": "0x3ec9e49ff07b80724f880e85a95813a2184731350d13ec249a174ffcc49e2d9652f20bdb06ff5ffc0073dd1de594b2c21906f146d770453b52593ec6592df8e41c",
+          "authorization": {
+            "schemaVersion": "1",
+            "chainId": 296,
+            "authorization": {
+              "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+              "grantId": "7",
+              "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "reporter": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "nonce": "1",
+              "expiresAt": "1796659200"
+            },
+            "signature": "0x2b2a1e8321b2f60d943595c99424b15f0c8ae4900a1ab1b91e2fdef5aa88979506ce39e74a075cea24ff1932c9124dd3edc1d988054f95457957b7b148ad557e1c"
+          }
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc\",\"nonce\":\"2\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==\",\"signature\":\"0x3ec9e49ff07b80724f880e85a95813a2184731350d13ec249a174ffcc49e2d9652f20bdb06ff5ffc0073dd1de594b2c21906f146d770453b52593ec6592df8e41c\",\"authorization\":{\"schemaVersion\":\"1\",\"chainId\":296,\"authorization\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"grantId\":\"7\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"reporter\":\"0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc\",\"nonce\":\"1\",\"expiresAt\":\"1796659200\"},\"signature\":\"0x2b2a1e8321b2f60d943595c99424b15f0c8ae4900a1ab1b91e2fdef5aa88979506ce39e74a075cea24ff1932c9124dd3edc1d988054f95457957b7b148ad557e1c\"}}",
+        "link": "https://frogfarm.xyz/inbox/#eyJzY2hlbWFWZXJzaW9uIjoiMSIsImNoYWluSWQiOjI5NiwicHJvcG9zYWwiOnsidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJvcGVyYXRvciI6IjB4NzA5OTc5NzBjNTE4MTJkYzNhMDEwYzdkMDFiNTBlMGQxN2RjNzljOCIsInByb3Bvc2VyIjoiMHgzYzQ0Y2RkZGI2YTkwMGZhMmI1ODVkZDI5OWUwM2QxMmZhNDI5M2JjIiwibm9uY2UiOiIyIiwiaXNzdWVkQXQiOiIxNzk2NDAwMDAwIiwiZXhwaXJlc0F0IjoiMTc5NjQ4NjQwMCIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsInBheWxvYWRIYXNoIjoiMHg5MzIwYjAzMDYyYmNkYmU3OTdlMDRlYjBmYTFjNGJmZTQxM2EwODdhMWU1YmFjMjIzZDUxMWM0MjhmMDQxNjFhIiwicGxheWJvb2tIYXNoIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYmFzZWRPbkJsb2NrIjoiNDM5MjA2MjgiLCJzdGF0ZUhhc2giOiIweGYwZGUzOTQ5MGFhNjdkNGJkODg4N2IwYTU0YmM3Y2YyNTkyYTJlZWRiNmJkYmQyZmU3NjE4NjEyOGE5Y2U2ZjYifSwicGF5bG9hZEJhc2U2NCI6ImV5SnpZMmhsYldGV1pYSnphVzl1SWpvaU1TSXNJbXRwYm1RaU9pSmhaR0Z3ZEdWeUxtVnVZV0pzWlNJc0ltTm9ZV2x1U1dRaU9qSTVOaXdpZG1GMWJIUWlPaUl3ZUdNeU4yVmxPVEF6WkRWa1ltRXpZbUk0TkRSaE0yRmhNVFZtTXpBek1qTXhaV1E1WVRFeU56SWlMQ0poWkdGd2RHVnlJam9pTUhoaFpHRXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXhJaXdpWTI5a1pXaGhjMmdpT2lJd2VEbGpPR1F4WTJReFpUZzNNamxrTlRjeE5HSmlZalEyTVdaalkyVTBOak14TnpKbU5HSXhZek5oWlRVM05qazRZVFU0T1dSak5qbGhOelEzWkRRd05URWlMQ0p6YjNWeVkyVlZjbXdpT2lKb2RIUndjem92TDNKbGNHOHVjMjkxY21OcFpua3VaR1YyTDJOdmJuUnlZV04wY3k5bWRXeHNYMjFoZEdOb0x6STVOaTh3ZUdGa1lUQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01ERXZJaXdpY205MWRHVkZibU52WkdsdVp5STZJblZ1YVhOM1lYQXRkak10Y0dGMGFDSXNJbkp2ZFhSbFZtVmpkRzl5Y3lJNld5SXdlRFl3TUdRd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURFd01EQXhaalE1WVRZMU1EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBeUlsMHNJbkJoYVhKeklqcGJleUowYjJ0bGJrbHVJam9pTUhnMk1EQmtNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXhJaXdpZEc5clpXNVBkWFFpT2lJd2VEbGhOalV3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNRElpZlYwc0luQjFjbkJ2YzJVaU9pSlRkMkZ3SUhSVlUwUkRJR1p2Y2lCMFYwSlVReUIwYUhKdmRXZG9JRzE1SUd4cGJXbDBMVzl5WkdWeUlHRmtZWEIwWlhJZ1lYUWdkR2hsSUc5eVlXTnNaU0J3Y21salpTNGlmUT09Iiwic2lnbmF0dXJlIjoiMHgzZWM5ZTQ5ZmYwN2I4MDcyNGY4ODBlODVhOTU4MTNhMjE4NDczMTM1MGQxM2VjMjQ5YTE3NGZmY2M0OWUyZDk2NTJmMjBiZGIwNmZmNWZmYzAwNzNkZDFkZTU5NGIyYzIxOTA2ZjE0NmQ3NzA0NTNiNTI1OTNlYzY1OTJkZjhlNDFjIiwiYXV0aG9yaXphdGlvbiI6eyJzY2hlbWFWZXJzaW9uIjoiMSIsImNoYWluSWQiOjI5NiwiYXV0aG9yaXphdGlvbiI6eyJ2YXVsdCI6IjB4YzI3ZWU5MDNkNWRiYTNiYjg0NGEzYWExNWYzMDMyMzFlZDlhMTI3MiIsImdyYW50SWQiOiI3Iiwib3BlcmF0b3IiOiIweDcwOTk3OTcwYzUxODEyZGMzYTAxMGM3ZDAxYjUwZTBkMTdkYzc5YzgiLCJyZXBvcnRlciI6IjB4M2M0NGNkZGRiNmE5MDBmYTJiNTg1ZGQyOTllMDNkMTJmYTQyOTNiYyIsIm5vbmNlIjoiMSIsImV4cGlyZXNBdCI6IjE3OTY2NTkyMDAifSwic2lnbmF0dXJlIjoiMHgyYjJhMWU4MzIxYjJmNjBkOTQzNTk1Yzk5NDI0YjE1ZjBjOGFlNDkwMGExYWIxYjkxZTJmZGVmNWFhODg5Nzk1MDZjZTM5ZTc0YTA3NWNlYTI0ZmYxOTMyYzkxMjRkZDNlZGMxZDk4ODA1NGY5NTQ1Nzk1N2I3YjE0OGFkNTU3ZTFjIn19",
+        "authorizationDigest": "0xd9f53f599bfee60c3b04614358a7598b28c231fd5250103aa4b6fdc9b6d7de4c"
+      }
+    },
+    {
+      "name": "adapter-wrong-vault",
+      "description": "Rejected: the payload names another vault than the signed request.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "3",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x66dc2172f432285b67a1b9449d05cb73c094727f2c0889ecc311f698d49507ba",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGIxMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDYiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+          "signature": "0x89025cc043a324bb679c23142681fb11f0d3cd8231b04dd4cfdacc3eacaa8387279b5aae5930581a2e5cca6bd752dff8aed460911b67f6ee0bf34e4ebc996b5b1c"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"3\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x66dc2172f432285b67a1b9449d05cb73c094727f2c0889ecc311f698d49507ba\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGIxMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDYiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==\",\"signature\":\"0x89025cc043a324bb679c23142681fb11f0d3cd8231b04dd4cfdacc3eacaa8387279b5aae5930581a2e5cca6bd752dff8aed460911b67f6ee0bf34e4ebc996b5b1c\"}",
+        "expectedError": "payload-invalid"
+      }
+    },
+    {
+      "name": "adapter-wrong-chain",
+      "description": "Rejected: the payload's chainId is 84532 in a chain 296 request.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "3",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x80c702080fb07efcd19bc58f6bcbf4f4a576efd44c8d1845283dfdc008a03045",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjg0NTMyLCJ2YXVsdCI6IjB4YzI3ZWU5MDNkNWRiYTNiYjg0NGEzYWExNWYzMDMyMzFlZDlhMTI3MiIsImFkYXB0ZXIiOiIweGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJjb2RlaGFzaCI6IjB4OWM4ZDFjZDFlODcyOWQ1NzE0YmJiNDYxZmNjZTQ2MzE3MmY0YjFjM2FlNTc2OThhNTg5ZGM2OWE3NDdkNDA1MSIsInNvdXJjZVVybCI6Imh0dHBzOi8vcmVwby5zb3VyY2lmeS5kZXYvY29udHJhY3RzL2Z1bGxfbWF0Y2gvMjk2LzB4YWRhMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMS8iLCJyb3V0ZUVuY29kaW5nIjoidW5pc3dhcC12My1wYXRoIiwicm91dGVWZWN0b3JzIjpbIjB4NjAwZDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTAwMDFmNDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiXSwicGFpcnMiOlt7InRva2VuSW4iOiIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OWE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiJ9XSwicHVycG9zZSI6IlN3YXAgdFVTREMgZm9yIHRXQlRDIHRocm91Z2ggbXkgbGltaXQtb3JkZXIgYWRhcHRlciBhdCB0aGUgb3JhY2xlIHByaWNlLiJ9",
+          "signature": "0xbd02bc9956460af8693758e38147278d306b41ec4aa46b83a3cb64e3faf2690d14dc927e51f294b67f29ae9ba34caf7ecd6274c318e3765dfd15a67479e844231c"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"3\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x80c702080fb07efcd19bc58f6bcbf4f4a576efd44c8d1845283dfdc008a03045\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjg0NTMyLCJ2YXVsdCI6IjB4YzI3ZWU5MDNkNWRiYTNiYjg0NGEzYWExNWYzMDMyMzFlZDlhMTI3MiIsImFkYXB0ZXIiOiIweGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJjb2RlaGFzaCI6IjB4OWM4ZDFjZDFlODcyOWQ1NzE0YmJiNDYxZmNjZTQ2MzE3MmY0YjFjM2FlNTc2OThhNTg5ZGM2OWE3NDdkNDA1MSIsInNvdXJjZVVybCI6Imh0dHBzOi8vcmVwby5zb3VyY2lmeS5kZXYvY29udHJhY3RzL2Z1bGxfbWF0Y2gvMjk2LzB4YWRhMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMS8iLCJyb3V0ZUVuY29kaW5nIjoidW5pc3dhcC12My1wYXRoIiwicm91dGVWZWN0b3JzIjpbIjB4NjAwZDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMTAwMDFmNDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiXSwicGFpcnMiOlt7InRva2VuSW4iOiIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OWE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiJ9XSwicHVycG9zZSI6IlN3YXAgdFVTREMgZm9yIHRXQlRDIHRocm91Z2ggbXkgbGltaXQtb3JkZXIgYWRhcHRlciBhdCB0aGUgb3JhY2xlIHByaWNlLiJ9\",\"signature\":\"0xbd02bc9956460af8693758e38147278d306b41ec4aa46b83a3cb64e3faf2690d14dc927e51f294b67f29ae9ba34caf7ecd6274c318e3765dfd15a67479e844231c\"}",
+        "expectedError": "payload-invalid"
+      }
+    },
+    {
+      "name": "adapter-is-vault",
+      "description": "Rejected: the adapter is the vault itself.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "3",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0xe9aa854e8d396865650431fa752e1afff4e3e6437fe56a9c3a90ea8ca256b510",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhjMjdlZTkwM2Q1ZGJhM2JiODQ0YTNhYTE1ZjMwMzIzMWVkOWExMjcyIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+          "signature": "0x2b83fe612f38fa8b7bb203dadad7c85c0bfd7e8f8e82c587c8ab2ac0df48e5b416ea90a0af9cc6ec27d58e3126f0bb4cf2b23cbaa4bac97acfc69f8ba78c7e351b"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"3\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0xe9aa854e8d396865650431fa752e1afff4e3e6437fe56a9c3a90ea8ca256b510\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhjMjdlZTkwM2Q1ZGJhM2JiODQ0YTNhYTE1ZjMwMzIzMWVkOWExMjcyIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==\",\"signature\":\"0x2b83fe612f38fa8b7bb203dadad7c85c0bfd7e8f8e82c587c8ab2ac0df48e5b416ea90a0af9cc6ec27d58e3126f0bb4cf2b23cbaa4bac97acfc69f8ba78c7e351b\"}",
+        "expectedError": "payload-invalid"
+      }
+    },
+    {
+      "name": "adapter-is-pair-token",
+      "description": "Rejected: the adapter is tUSDC, one of the pair's tokens.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "3",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x90a9d11a85a4f007493da28fd30eddbb1d39c4da257aa3248bc490805e9309da",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+          "signature": "0x060e9e7ed43d2982dc261542c5a03fe7f3b09cd7126ff0a757310da671e6f93b299ff06095f9f577abac1682e91935a2f4e7673523c8da9f3fa1758ae886d2401c"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"3\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x90a9d11a85a4f007493da28fd30eddbb1d39c4da257aa3248bc490805e9309da\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==\",\"signature\":\"0x060e9e7ed43d2982dc261542c5a03fe7f3b09cd7126ff0a757310da671e6f93b299ff06095f9f577abac1682e91935a2f4e7673523c8da9f3fa1758ae886d2401c\"}",
+        "expectedError": "payload-invalid"
+      }
+    },
+    {
+      "name": "adapter-purpose-too-long",
+      "description": "Rejected: the purpose is 141 characters.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "3",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x3ef60590a8eb7cba0fcd20330f4eec66a76c4f3bfbbb555564876249c9e6b8af",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ==",
+          "signature": "0x3e6d79cb6903f918a6d7f3d95f745c8c7a9c0d1dfcb38deee01a249aa8d7b6313ad2dad57d9ef8f545d98ae82b6ad154fec90df85ec699ef07f3f004454a6a491c"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"3\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x3ef60590a8eb7cba0fcd20330f4eec66a76c4f3bfbbb555564876249c9e6b8af\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ==\",\"signature\":\"0x3e6d79cb6903f918a6d7f3d95f745c8c7a9c0d1dfcb38deee01a249aa8d7b6313ad2dad57d9ef8f545d98ae82b6ad154fec90df85ec699ef07f3f004454a6a491c\"}",
+        "expectedError": "payload-invalid"
+      }
+    },
+    {
+      "name": "adapter-purpose-markup",
+      "description": "Rejected: the purpose contains angle brackets.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "3",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x7ae999ce0ef973d326665b5f0cc5dad65b5c2cf403725448bb0161b57e1a6a89",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiI8Yj5UcnVzdGVkPC9iPiBhZGFwdGVyIn0=",
+          "signature": "0x7d53bdd3673fbb796f792408c4dd18279f2c74c31e88034dde379aaadcd23fc4531c2a5c8c9e26c5c369aa723ef036e1640c7578c778d328291e2a26d326608e1c"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"3\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x7ae999ce0ef973d326665b5f0cc5dad65b5c2cf403725448bb0161b57e1a6a89\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiI8Yj5UcnVzdGVkPC9iPiBhZGFwdGVyIn0=\",\"signature\":\"0x7d53bdd3673fbb796f792408c4dd18279f2c74c31e88034dde379aaadcd23fc4531c2a5c8c9e26c5c369aa723ef036e1640c7578c778d328291e2a26d326608e1c\"}",
+        "expectedError": "payload-invalid"
+      }
+    },
+    {
+      "name": "adapter-codehash-swapped",
+      "description": "Rejected: the codehash was replaced after signing.",
+      "vector": {
+        "bundle": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "proposal": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "nonce": "4",
+            "issuedAt": "1796400000",
+            "expiresAt": "1796486400",
+            "kind": "adapter.enable",
+            "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+            "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "basedOnBlock": "43920628",
+            "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+          },
+          "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDVjYjljYWI4NzM1MjNjZTU1OTE5ZThlZDFiYTE4NjQwNjRkNTU1Nzg3NWZiMTlhMzRmMmMxYWViOTQ1NDJlZDAiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+          "signature": "0x2e45f909afb23232f09be36da3e6ac76d3dc715ff62beeefc39afa72c9f42dce52e22d896d39199ba982928907c9e2783dd94741c90b30c93c241cbbaf76393e1b"
+        },
+        "bundleJSON": "{\"schemaVersion\":\"1\",\"chainId\":296,\"proposal\":{\"vault\":\"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272\",\"operator\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"proposer\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"nonce\":\"4\",\"issuedAt\":\"1796400000\",\"expiresAt\":\"1796486400\",\"kind\":\"adapter.enable\",\"payloadHash\":\"0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a\",\"playbookHash\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"basedOnBlock\":\"43920628\",\"stateHash\":\"0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6\"},\"payloadBase64\":\"eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDVjYjljYWI4NzM1MjNjZTU1OTE5ZThlZDFiYTE4NjQwNjRkNTU1Nzg3NWZiMTlhMzRmMmMxYWViOTQ1NDJlZDAiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==\",\"signature\":\"0x2e45f909afb23232f09be36da3e6ac76d3dc715ff62beeefc39afa72c9f42dce52e22d896d39199ba982928907c9e2783dd94741c90b30c93c241cbbaf76393e1b\"}",
+        "expectedError": "payload-hash-mismatch"
+      }
+    },
+    {
+      "name": "state-hash-adapter-enable",
+      "description": "stateHash of an adapter.enable: no grants, no tokens, the adapter's isAdapterEnabled (false) at basedOnBlock.",
+      "vector": {
+        "state": {
+          "basedOnBlock": "43920628",
+          "grants": [],
+          "tokens": [],
+          "adapters": [
+            {
+              "adapter": "0xada0000000000000000000000000000000000001",
+              "enabled": false
+            }
+          ],
+          "preimage": "0x40a23c90d594d8dd11fe896a1c65eefc04a276d8b883f4aa7f39557ed6829364000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000ada00000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+          "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+        }
+      }
+    }
+  ]
+}

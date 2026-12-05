@@ -102,6 +102,7 @@ type ProposalView struct {
 	GrantIDs     []string            `json:"grantIds"`
 	SupersededBy *common.Hash        `json:"supersededBy"`
 	Executed     *ProposalExecution  `json:"executed"`
+	AdapterWatch *AdapterWatch       `json:"adapterWatch"`
 	Request      byo.ProposalRequest `json:"request"`
 }
 
@@ -489,6 +490,10 @@ func (ps *proposalState) view(now uint64) ProposalView {
 		IssuedAt: strconv.FormatUint(ps.p.IssuedAt, 10), ExpiresAt: strconv.FormatUint(ps.p.ExpiresAt, 10),
 		ReceivedAt: strconv.FormatInt(ps.rec.ReceivedAt, 10), GrantIDs: ids,
 		Request: ps.rec.Request,
+	}
+	if a := ps.payload.Adapter; a != nil {
+		h := a.Codehash
+		v.AdapterWatch = &AdapterWatch{Adapter: lowerAddr(a.Adapter), Codehash: &h, Status: AdapterUnchecked}
 	}
 	if ps.executed != nil && v.Status == ProposalExecuted {
 		e := *ps.executed

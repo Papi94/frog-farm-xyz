@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:byo:proposal:adapter.enable:v1",
+  "title": "BYO proposal payload: adapter.enable, version 1",
+  "description": "Signed as AgentProposal kind adapter.enable: the agent asks the owner to enable an adapter it built, so a later permit.grant can name it. The browser builds setAdapter(adapter, true) from the typed fields after it re-runs every adapter check itself (BYO scope 7: code and codehash, verified source, no proxy or DELEGATECALL, CALLCODE, SELFDESTRUCT, no owner or upgrade functions, the exact swap selector, and a simulated swap where the chain allows it). Nothing here is trusted: the signature shows who asked, never that the adapter is safe. chainId and vault repeat the signed envelope's so the payload cannot be replayed under another vault; verifiers reject a mismatch with payload-invalid. The adapter must not be the vault or one of the pair tokens.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "chainId",
+    "vault",
+    "adapter",
+    "codehash",
+    "sourceUrl",
+    "routeEncoding",
+    "pairs",
+    "purpose"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "kind": {
+      "const": "adapter.enable"
+    },
+    "chainId": {
+      "description": "The vault's chain. It must equal the request's chainId.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "vault": {
+      "description": "The vault. It must equal the signed proposal's vault.",
+      "$ref": "#/$defs/nonZeroAddress"
+    },
+    "adapter": {
+      "description": "The deployed adapter contract. Not the vault, not a pair token.",
+      "$ref": "#/$defs/nonZeroAddress"
+    },
+    "codehash": {
+      "description": "keccak256 of the adapter's runtime code (EXTCODEHASH) when the agent proposed it. Never zero and never the empty-code hash. The indexer and the browser compare it with the chain; a later difference is adapter-changed.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$",
+      "not": {
+        "enum": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+        ]
+      }
+    },
+    "sourceUrl": {
+      "description": "Where the verified source can be read: Sourcify preferred, or a block explorer's verified-contract page (HashScan on Hedera, Blockscout or Basescan on Base Sepolia). https only. The browser checks verification itself and never fetches this URL on the agent's word.",
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*)?$"
+    },
+    "routeEncoding": {
+      "description": "How the route bytes passed to swap are encoded. uniswap-v3-path is tokenIn, then (uint24 fee, address token) per hop; custom needs routeVectors.",
+      "enum": [
+        "uniswap-v3-path",
+        "custom"
+      ]
+    },
+    "routeVectors": {
+      "description": "Example route bytes, each the exact bytes the agent would pass to swap for one of the pairs. Required when routeEncoding is custom.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 1026,
+        "pattern": "^0x(?:[0-9a-f]{2})+$"
+      }
+    },
+    "pairs": {
+      "description": "The token pairs the agent wants to trade through the adapter. A grant that uses the adapter is a separate permit.grant proposal.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/pair"
+      }
+    },
+    "purpose": {
+      "description": "One plain-text line the owner reads: 'Your agent wants to add a new way to trade: <purpose>.' At most 140 characters, no control or bidirectional-override characters, no angle brackets. The UI shows it as text, never as markup.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 140,
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f<>\u202a-\u202e\u2066-\u2069]+$"
+    }
+  },
+  "if": {
+    "properties": {
+      "routeEncoding": {
+        "const": "custom"
+      }
+    },
+    "required": [
+      "routeEncoding"
+    ]
+  },
+  "then": {
+    "required": [
+      "routeVectors"
+    ]
+  },
+  "$defs": {
+    "nonZeroAddress": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "not": {
+        "pattern": "^0x0{40}$"
+      }
+    },
+    "pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tokenIn",
+        "tokenOut"
+      ],
+      "properties": {
+        "tokenIn": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "tokenOut": {
+          "$ref": "#/$defs/nonZeroAddress"
+        }
+      }
+    }
+  }
+}

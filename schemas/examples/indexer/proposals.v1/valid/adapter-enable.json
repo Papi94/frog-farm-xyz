@@ -1,0 +1,103 @@
+{
+  "chainId": 296,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "status": "all",
+  "items": [
+    {
+      "id": "0xd71f036313ea9aedf0b9baf3b1656c063a24da43744471c8f09e8cdd56ff30a4",
+      "status": "pending",
+      "kind": "adapter.enable",
+      "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+      "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+      "proposerRole": "reporter",
+      "nonce": "2",
+      "issuedAt": "1796400000",
+      "expiresAt": "1796486400",
+      "receivedAt": "1796400005",
+      "grantIds": [],
+      "supersededBy": null,
+      "executed": null,
+      "adapterWatch": {
+        "adapter": "0xada0000000000000000000000000000000000001",
+        "codehash": "0x9c8d1cd1e8729d5714bbb461fcce463172f4b1c3ae57698a589dc69a747d4051",
+        "observedCodehash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+        "checkedAt": "1796400300",
+        "status": "adapter-changed"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 296,
+        "proposal": {
+          "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+          "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+          "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+          "nonce": "2",
+          "issuedAt": "1796400000",
+          "expiresAt": "1796486400",
+          "kind": "adapter.enable",
+          "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "basedOnBlock": "43920628",
+          "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+        },
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+        "signature": "0x3ec9e49ff07b80724f880e85a95813a2184731350d13ec249a174ffcc49e2d9652f20bdb06ff5ffc0073dd1de594b2c21906f146d770453b52593ec6592df8e41c",
+        "authorization": {
+          "schemaVersion": "1",
+          "chainId": 296,
+          "authorization": {
+            "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "grantId": "7",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "reporter": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+            "nonce": "1",
+            "expiresAt": "1796659200"
+          },
+          "signature": "0x2b2a1e8321b2f60d943595c99424b15f0c8ae4900a1ab1b91e2fdef5aa88979506ce39e74a075cea24ff1932c9124dd3edc1d988054f95457957b7b148ad557e1c"
+        }
+      }
+    },
+    {
+      "id": "0x3bbc27208f284d1374bd63908c8e0a625a3732de3951218314daf5d85174bbe8",
+      "status": "superseded",
+      "kind": "adapter.enable",
+      "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+      "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+      "proposerRole": "operator",
+      "nonce": "1",
+      "issuedAt": "1796400000",
+      "expiresAt": "1796486400",
+      "receivedAt": "1796400005",
+      "grantIds": [],
+      "supersededBy": "0xd71f036313ea9aedf0b9baf3b1656c063a24da43744471c8f09e8cdd56ff30a4",
+      "executed": null,
+      "adapterWatch": {
+        "adapter": "0xada0000000000000000000000000000000000001",
+        "codehash": "0x9c8d1cd1e8729d5714bbb461fcce463172f4b1c3ae57698a589dc69a747d4051",
+        "observedCodehash": "0x9c8d1cd1e8729d5714bbb461fcce463172f4b1c3ae57698a589dc69a747d4051",
+        "checkedAt": "1796400300",
+        "status": "ok"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 296,
+        "proposal": {
+          "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+          "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+          "proposer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+          "nonce": "1",
+          "issuedAt": "1796400000",
+          "expiresAt": "1796486400",
+          "kind": "adapter.enable",
+          "payloadHash": "0x9320b03062bcdbe797e04eb0fa1c4bfe413a087a1e5bac223d511c428f04161a",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "basedOnBlock": "43920628",
+          "stateHash": "0xf0de39490aa67d4bd8887b0a54bc7cf2592a2eedb6bdbd2fe76186128a9ce6f6"
+        },
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsImtpbmQiOiJhZGFwdGVyLmVuYWJsZSIsImNoYWluSWQiOjI5NiwidmF1bHQiOiIweGMyN2VlOTAzZDVkYmEzYmI4NDRhM2FhMTVmMzAzMjMxZWQ5YTEyNzIiLCJhZGFwdGVyIjoiMHhhZGEwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiY29kZWhhc2giOiIweDljOGQxY2QxZTg3MjlkNTcxNGJiYjQ2MWZjY2U0NjMxNzJmNGIxYzNhZTU3Njk4YTU4OWRjNjlhNzQ3ZDQwNTEiLCJzb3VyY2VVcmwiOiJodHRwczovL3JlcG8uc291cmNpZnkuZGV2L2NvbnRyYWN0cy9mdWxsX21hdGNoLzI5Ni8weGFkYTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEvIiwicm91dGVFbmNvZGluZyI6InVuaXN3YXAtdjMtcGF0aCIsInJvdXRlVmVjdG9ycyI6WyIweDYwMGQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEwMDAxZjQ5YTY1MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIl0sInBhaXJzIjpbeyJ0b2tlbkluIjoiMHg2MDBkMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwidG9rZW5PdXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifV0sInB1cnBvc2UiOiJTd2FwIHRVU0RDIGZvciB0V0JUQyB0aHJvdWdoIG15IGxpbWl0LW9yZGVyIGFkYXB0ZXIgYXQgdGhlIG9yYWNsZSBwcmljZS4ifQ==",
+        "signature": "0x3e98ed1c7f6bfeb813ec04c1b4cf77f5a2839166678df3cb46d0f76d3e57482d4feb626b49113c5c2faa8b1930c13fa813e20668a343fe91e6816001b3b4c7321c"
+      }
+    }
+  ],
+  "nextCursor": null
+}

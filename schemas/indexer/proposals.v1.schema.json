@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:indexer:proposals:v1",
   "title": "Indexer read API: GET /v1/vaults/{vault}/proposals, version 1",
-  "description": "The vault's BYO agent proposals received on POST /v1/byo/proposals, newest first. status=pending (the default) lists only pending proposals; status=all lists every stored one. Polled every 15 s with ETag and 304. Each item carries the signed proposal-request.v1 exactly as received, so the browser verifies the signature and rebuilds the transaction itself; the indexer's status is advisory. Codes and numbers only.",
+  "description": "The vault's BYO agent proposals received on POST /v1/byo/proposals, newest first. status=pending (the default) lists only pending proposals; status=all lists every stored one. Polled every 15 s with ETag and 304. Each item carries the signed proposal-request.v1 exactly as received, so the browser verifies the signature and rebuilds the transaction itself; the indexer's status is advisory. adapter.enable items carry adapterWatch, the adapter's codehash watch; GET /v1/vaults/{vault}/adapters (adapters.v1) watches the adapters the vault has enabled. Codes and numbers only.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -105,7 +105,7 @@
       "pattern": "^(0|[1-9][0-9]{0,12})$"
     },
     "execution": {
-      "description": "The indexed transaction that completed the match: for permit.revoke the last revocation; for permit.grant the grant's creation; for permit.change the later of the new grant's creation and the last revocation (one multicall transaction in the usual case).",
+      "description": "The indexed transaction that completed the match: for permit.revoke the last revocation; for permit.grant the grant's creation; for permit.change the later of the new grant's creation and the last revocation (one multicall transaction in the usual case); for adapter.enable the first AdapterSet(adapter, true) on the vault.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -142,7 +142,8 @@
         "grantIds",
         "supersededBy",
         "executed",
-        "request"
+        "request",
+        "adapterWatch"
       ],
       "properties": {
         "id": {
@@ -150,7 +151,7 @@
           "$ref": "#/$defs/bytes32"
         },
         "status": {
-          "description": "executed: an indexed on-chain change after basedOnBlock and no later than expiresAt satisfies it; a new grant must be one Tighten and sign can build (schemas/byo/tighten-vectors.json). This holds even if the proposal was superseded first. superseded: a newer nonce of the same kind from the same operator arrived while it was open, and nothing executed it. expired: the indexer clock is past expiresAt. pending: none of these. Precedence is that order.",
+          "description": "executed: an indexed on-chain change after basedOnBlock and no later than expiresAt satisfies it (for adapter.enable, an AdapterSet enabling the adapter on the vault); a new grant must be one Tighten and sign can build (schemas/byo/tighten-vectors.json). This holds even if the proposal was superseded first. superseded: a newer nonce of the same kind from the same operator arrived while it was open, and nothing executed it. expired: the indexer clock is past expiresAt. pending: none of these. Precedence is that order.",
           "enum": [
             "pending",
             "executed",
@@ -162,7 +163,8 @@
           "enum": [
             "permit.grant",
             "permit.change",
-            "permit.revoke"
+            "permit.revoke",
+            "adapter.enable"
           ]
         },
         "operator": {
@@ -192,7 +194,7 @@
           "$ref": "#/$defs/unixTime"
         },
         "grantIds": {
-          "description": "The existing grants the proposal ends: replaceGrantIds for permit.change, grantIds for permit.revoke, none for permit.grant.",
+          "description": "The existing grants the proposal ends: replaceGrantIds for permit.change, grantIds for permit.revoke, none for permit.grant and adapter.enable.",
           "type": "array",
           "maxItems": 8,
           "uniqueItems": true,
@@ -225,6 +227,17 @@
         "request": {
           "description": "The signed request exactly as received.",
           "$ref": "urn:frog-farm:schemas:byo:proposal-request:v1"
+        },
+        "adapterWatch": {
+          "description": "For adapter.enable only, null otherwise: the indexer's codehash watch on the proposed adapter. codehash is the payload's (what the agent proposed); the indexer also refused the proposal at ingest unless the chain's code hashed to it.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/adapterWatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "allOf": [
@@ -278,7 +291,10 @@
           "if": {
             "properties": {
               "kind": {
-                "const": "permit.grant"
+                "enum": [
+                  "permit.grant",
+                  "adapter.enable"
+                ]
               }
             }
           },
@@ -322,6 +338,113 @@
                 "required": [
                   "authorization"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "adapter.enable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "adapterWatch": {
+                "$ref": "#/$defs/adapterWatch"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "adapterWatch": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "adapterWatch": {
+      "description": "The codehash watch on one adapter. status: unchecked until the indexer has read the adapter's code (and, for an enabled adapter, recorded its codehash at enable time); ok while the latest read matches codehash; adapter-changed when it differs, including when the code is gone (observedCodehash is then keccak256 of empty code). A change is never cleared by the indexer: the owner disables the adapter, or for an enabled one disables and re-enables it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "codehash",
+        "observedCodehash",
+        "checkedAt",
+        "status"
+      ],
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/address"
+        },
+        "codehash": {
+          "description": "The codehash the change is measured against.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedCodehash": {
+          "description": "keccak256 of the adapter's runtime code at the indexer's latest read, or null before the first read.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkedAt": {
+          "description": "The indexer clock at the latest read, or null before it.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "unchecked",
+            "ok",
+            "adapter-changed"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "ok",
+                  "adapter-changed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "codehash": {
+                "$ref": "#/$defs/bytes32"
+              },
+              "observedCodehash": {
+                "$ref": "#/$defs/bytes32"
+              },
+              "checkedAt": {
+                "$ref": "#/$defs/unixTime"
               }
             }
           }

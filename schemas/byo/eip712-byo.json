@@ -133,16 +133,16 @@
     "kind": "One of the strings in 'kinds'. EIP-712 encodes a string as keccak256 of its UTF-8 bytes.",
     "payloadHash": "keccak256 of the exact proposal payload bytes, at most 8192 bytes, carried as standard padded base64.",
     "basedOnBlock": "The block whose vault state stateHash commits to.",
-    "stateHash": "keccak256 over the vault state the proposal touches at basedOnBlock, encoded as in README.md, stateHash: a version tag, then getGrant, getToken and isAdapterEnabled return data for the grants, tokens and adapter the kind names. The browser recomputes it and warns when the vault changed."
+    "stateHash": "keccak256 over the vault state the proposal touches at basedOnBlock, encoded as in README.md, stateHash: a version tag, then getGrant, getToken and isAdapterEnabled return data for the grants, tokens and adapter the kind names (adapter.enable: the proposed adapter's isAdapterEnabled only). The browser recomputes it and warns when the vault changed."
   },
   "kinds": {
     "permit.grant": "proposal.permit.grant.v1.schema.json",
     "permit.change": "proposal.permit.change.v1.schema.json",
-    "permit.revoke": "proposal.permit.revoke.v1.schema.json"
+    "permit.revoke": "proposal.permit.revoke.v1.schema.json",
+    "adapter.enable": "proposal.adapter.enable.v1.schema.json"
   },
   "laterKinds": [
     "gas.topup",
-    "adapter.enable",
     "settings.update"
   ],
   "fingerprint": "keccak256(abi.encodePacked(uint256 chainId, address vault, address operator, address reporter)); its first 4 bytes index wordlist.json (256 words) to give 4 words, shown with the last 6 hex digits of operator."
