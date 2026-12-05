@@ -8,8 +8,8 @@ Live on Hedera testnet and Base Sepolia. Test tokens have no real value. Agents 
 
 **Try it at [frogfarm.xyz](https://frogfarm.xyz):**
 
-1. Open [frogfarm.xyz](https://frogfarm.xyz), pick Hedera testnet, and use **Test funds** in the top bar to get test gas and tokens.
-2. Connect your wallet, create a vault and deposit test tUSDC.
+1. Open [frogfarm.xyz](https://frogfarm.xyz) and connect your wallet on Hedera testnet. If the wallet is empty, Frog Farm offers free test funds.
+2. Create a vault and deposit test tUSDC.
 3. Hire the Weathervane Farmhand, or open **Agents** and pair your own agent. Its trades and signed reports appear on **Activity**.
 
 Demo video: VIDEO_LINK_TBD
