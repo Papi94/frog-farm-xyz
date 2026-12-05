@@ -70,7 +70,9 @@ import {
   encodeProposalRequestFragment,
   type GrantFields,
   type ProposalPayload,
+  type ProposalRequestWire,
 } from "@/lib/byo/bundle";
+import { readStoredAdapterRequests, storeAdapterRequest } from "@/lib/byo/adapterEvidenceStore";
 import { isAdapterProposalBytes, reviewAdapterProposal, type AdapterReviewResult } from "@/lib/byo/adapterProposal";
 import type { AgentAdapterContext, AgentAdapterGrantReview } from "@/lib/byo/agentAdapterGrant";
 import { reviewProposalFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
@@ -1110,6 +1112,17 @@ export function InboxScreen() {
     ...agentAdapterRequests.map((item) => item.id),
     ...(indexedAdapters.data ?? []).map((item) => `${item.adapter}:${item.codehash ?? ""}:${item.status ?? ""}`),
   ].join(",");
+  // Evidence for one vault: the feed's requests plus any adapter request link the owner already opened here.
+  const agentAdaptersFor = useCallback(
+    (context: AgentAdapterContext, vault: Address): AgentAdapterContext => ({
+      ...context,
+      requests: [
+        ...context.requests,
+        ...readStoredAdapterRequests(typeof window === "undefined" ? undefined : window.localStorage, config.id, vault),
+      ],
+    }),
+    [config.id],
+  );
   const agentAdapters = useMemo<AgentAdapterContext>(
     () => ({ requests: agentAdapterRequests.map((item) => item.request), indexed: indexedAdapters.data }),
     // The key captures every field the review reads.
@@ -1254,6 +1267,12 @@ export function InboxScreen() {
             signal: controller.signal,
           });
           if (!active || controller.signal.aborted) return;
+          // Keep the request the browser just verified, so a later permission request for this adapter has its signed
+          // routes and codehash even where no indexer feed carries it. It is re-verified again before it counts.
+          if (result.status === "review" && typeof window !== "undefined") {
+            storeAdapterRequest(window.localStorage, config.id, result.verified.proposal.vault,
+              JSON.parse(new TextDecoder().decode(bytes)) as ProposalRequestWire);
+          }
           setReviewRecord({ key: reviewKey, state: await adapterReviewState(result, client, account, canSign, config) });
           return;
         }
@@ -1322,7 +1341,7 @@ export function InboxScreen() {
         account,
         now: nowSeconds,
         signal: controller.signal,
-        agentAdapters,
+        agentAdapters: agentAdaptersFor(agentAdapters, verified.proposal.vault),
       };
 
       const result = await reviewProposalFragment(extractedFragment, context, tighten);
@@ -1374,7 +1393,7 @@ export function InboxScreen() {
       active = false;
       controller.abort();
     };
-  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault, agentAdapters]);
+  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault, agentAdapters, agentAdaptersFor]);
 
   const handleFragmentSubmit = useCallback(
     (raw: string, indexedMeta?: { id: string; status: ProposalStatus }) => {
@@ -1520,7 +1539,10 @@ export function InboxScreen() {
     // Re-run full lib/byo review right before handing the reviewed transaction to MetaMask.
     const fresh = await reviewProposalFragment(
       fragment,
-      { client, chainId: config.id, vault: review.verified.proposal.vault, account, agentAdapters },
+      {
+        client, chainId: config.id, vault: review.verified.proposal.vault, account,
+        agentAdapters: agentAdaptersFor(agentAdapters, review.verified.proposal.vault),
+      },
       review.tightened,
     );
     const drift = checkPreSignProposalDrift(
@@ -1597,7 +1619,7 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter, agentAdapters]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx, signAdapter, agentAdapters, agentAdaptersFor]);
 
   const queryVaultRaw = params.get("vault");
   const navVault =

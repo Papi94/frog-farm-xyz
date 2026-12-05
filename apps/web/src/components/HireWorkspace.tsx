@@ -1051,7 +1051,7 @@ export function HireWorkspace({
     if (draft.farmhand !== "custom" && registry.settlement) {
       return [registry.settlement, ...registry.assets];
     }
-    return config.tokens;
+    return config.tokens.filter((token) => !token.ownerOnly);
   }, [draft.farmhand, registry, config.tokens]);
   const stableOptions = useMemo(() => {
     if (draft.farmhand !== "custom" && registry.settlement) {

@@ -39,6 +39,17 @@ export interface TokenInfo {
   /** Chainlink USD feed for the token. Undefined when none is configured; the owner must supply one. */
   feed?: PriceFeed;
   note?: string;
+  /**
+   * Listed so the owner can allow the token on a vault (setTokens, price check on) and see its balance, but Frog Farm's
+   * own Farmhands never trade it: hire baskets and the hosted registry skip it. Agent-built adapters can use it only
+   * through a permission the owner signs.
+   */
+  ownerOnly?: true;
+  /**
+   * Tokens to allow in the same setTokens call when the owner allows this one, if they are not allowed yet. Aave USDC
+   * names its aToken, so one owner transaction sets up both sides of a supply and a withdraw.
+   */
+  allowWith?: readonly Address[];
 }
 
 export interface V3Pool {
@@ -361,6 +372,10 @@ const SEPOLIA_USDC_USD_FEED: PriceFeed = {
   heartbeatSeconds: 24 * HOUR,
 };
 
+/** Aave V3 Base Sepolia test USDC and its aToken, from Aave's address book. */
+export const AAVE_SEPOLIA_USDC = getAddress("0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f");
+export const AAVE_SEPOLIA_AUSDC = getAddress("0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC");
+
 /** Frog Farm's tUSDC/tWBTC pool, with its tokens in Uniswap's order (token0 has the lower address). */
 function sepoliaDemoPool(deployment: { uniswapV3Pool: string; uniswapV3PoolFee: number }, a: Address, b: Address): V3Pool {
   const [token0, token1] = a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
@@ -405,6 +420,16 @@ export const baseSepoliaConfig: ChainConfig = {
   tokens: [
     { address: baseSepoliaTusdc, symbol: "tUSDC", name: "Test USD Coin", decimals: 6, kind: "test", feed: SEPOLIA_USDC_USD_FEED },
     { address: baseSepoliaTwbtc, symbol: "tWBTC", name: "Test wrapped bitcoin", decimals: 8, kind: "test", feed: SEPOLIA_BTC_USD_FEED },
+    // Aave V3's Base Sepolia test reserve, for the agent-built Aave supply adapter (examples/adapters/aave-v3-supply).
+    // Both are priced by Chainlink USDC / USD; aUSDC tracks USDC 1:1 while supplied.
+    {
+      address: AAVE_SEPOLIA_USDC, symbol: "USDC", name: "Aave test USD Coin", decimals: 6, kind: "test",
+      feed: SEPOLIA_USDC_USD_FEED, ownerOnly: true, allowWith: [AAVE_SEPOLIA_AUSDC], note: "Aave V3 test asset on Base Sepolia.",
+    },
+    {
+      address: AAVE_SEPOLIA_AUSDC, symbol: "aBasSepUSDC", name: "Aave Base Sepolia USDC", decimals: 6, kind: "test",
+      feed: SEPOLIA_USDC_USD_FEED, ownerOnly: true, note: "Aave V3 receipt token. Your vault holds it while its USDC is lent on Aave.",
+    },
   ],
   feeds: [SEPOLIA_BTC_USD_FEED, SEPOLIA_USDC_USD_FEED],
   uniswapV3: {
