@@ -18,6 +18,7 @@ import {
   clearByoFragment,
   describeBlockCode,
   describeOperatorGasBalance,
+  describePriceBound,
   extractFragmentInput,
   formatByoGrantDetails,
   formatReplacedPlanSentence,
@@ -59,6 +60,7 @@ import { shortAddress } from "@/lib/format";
 import { useActivity, useTx, useVaultState } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
+import type { PriceBound } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import type { TxState } from "@/lib/tx";
 
@@ -80,6 +82,7 @@ export type PairReviewState =
       kind: "ready";
       pairing: VerifiedPairing;
       risk: Risk;
+      priceBound?: PriceBound;
       transaction: { chainId: number; account: Address; to: Address; data: Hex; value: 0n };
       proposedGrant: GrantFields;
       effectiveGrant: GrantFields;
@@ -348,6 +351,10 @@ export async function resolvePairScreenReview(opts: {
     };
   }
 
+  if (!result.priceBound) {
+    return { state: { kind: "blocked", code: "state-unavailable", pairing: verified } };
+  }
+
   const [fee, opBal] = await Promise.all([
     estimateNetworkFee(
       client,
@@ -365,6 +372,7 @@ export async function resolvePairScreenReview(opts: {
       kind: "ready",
       pairing: verified,
       risk: result.risk,
+      priceBound: result.priceBound,
       transaction: result.transaction,
       proposedGrant: initialGrant,
       effectiveGrant: result.grant,
@@ -891,6 +899,7 @@ export function PairAgentView({
           const {
             pairing,
             risk,
+            priceBound,
             transaction,
             proposedGrant,
             effectiveGrant,
@@ -905,6 +914,9 @@ export function PairAgentView({
 
           const effectiveFeeLabel = reviewFeeLabel ?? estimatedFeeLabel;
           const details = formatByoGrantDetails(effectiveGrant, assets, nowSeconds);
+          const priceBoundInfo = describePriceBound(priceBound, config.testnet);
+          const isUnboundedPrice = priceBound === "unbounded";
+          const priceBoundBlocked = priceBound === undefined || (isUnboundedPrice && !config.testnet);
           const isReplacing = replacingGrantIds.length > 0;
           const replacedPlanSentence = isReplacing
             ? formatReplacedPlanSentence(activePlanLabel, replacingGrantIds)
@@ -912,16 +924,21 @@ export function PairAgentView({
           const isDangerous = risk === "Dangerous";
           const dangerConfirmed = !isDangerous || dangerInput.trim().toLowerCase() === "i understand";
           const replaceConfirmed = !isReplacing || confirmedReplace;
-          const readyToSign = canSign && matchedFingerprint && replaceConfirmed && dangerConfirmed && phase === "editing";
-          const signDisabledReason = !canSign
-            ? "Connect the vault owner wallet to sign."
-            : !matchedFingerprint
-              ? "Tick the 4-word code box above first."
-              : isReplacing && !confirmedReplace
-                ? "Tick the replace confirmation box above first."
-                : isDangerous && !dangerConfirmed
-                  ? "Type I understand above to approve higher limits."
-                  : undefined;
+          const readyToSign =
+            canSign && !priceBoundBlocked && matchedFingerprint && replaceConfirmed && dangerConfirmed && phase === "editing";
+          const signDisabledReason = priceBoundBlocked
+            ? priceBound === undefined
+              ? "Price bound could not be verified. Reopen this link before signing."
+              : "Blocked on mainnet: turn the Chainlink price check on or use a guarded adapter."
+            : !canSign
+              ? "Connect the vault owner wallet to sign."
+              : !matchedFingerprint
+                ? "Tick the 4-word code box above first."
+                : isReplacing && !confirmedReplace
+                  ? "Tick the replace confirmation box above first."
+                  : isDangerous && !dangerConfirmed
+                    ? "Type I understand above to approve higher limits."
+                    : undefined;
           const showTighten = tightenOpen ?? (isDangerous || Boolean(tightened));
           const reasonView = renderProposalReasonView(pairing.initial?.payload.reason);
           const whatThisDoes =
@@ -934,6 +951,7 @@ export function PairAgentView({
             ["Agent operator", pairing.pairing.operator],
             ["Agent reporter", pairing.pairing.reporter],
             ["Swap adapter", `${assets.adapter.name} · ${assets.adapter.address}`],
+            ["Price bound", priceBoundInfo.finePrint],
             ["Allowed routes", `${effectiveGrant.routeHashes.length} reviewed route`],
             ...(isReplacing
               ? ([["Permissions replaced", replacingGrantIds.map((id) => id.toString()).join(", ")]] as [string, string][])
@@ -1049,9 +1067,22 @@ export function PairAgentView({
                     </Notice>
                   )}
 
-                  {isDangerous && (
+                  {priceBoundInfo.warningText && (
+                    <Notice kind={priceBoundInfo.kind === "danger" ? "danger" : "warning"}>
+                      <strong>{priceBoundInfo.label}.</strong> {priceBoundInfo.warningText}
+                    </Notice>
+                  )}
+
+                  {isDangerous && !priceBoundBlocked && (
                     <Notice kind="danger">
-                      <strong>Higher limits than Careful defaults.</strong> Tighten the numbers below to bring this into Careful bounds, or confirm explicitly before signing.
+                      <strong>
+                        {isUnboundedPrice
+                          ? "No on-chain price bound on this request."
+                          : "Higher limits than Careful defaults."}
+                      </strong>{" "}
+                      {isUnboundedPrice
+                        ? "Tightening amounts below does not add a price floor. Turn the Chainlink price check on or use a guarded adapter, or confirm explicitly before signing on testnet."
+                        : "Tighten the numbers below to bring this into Careful bounds, or confirm explicitly before signing."}
                     </Notice>
                   )}
 
@@ -1106,10 +1137,16 @@ export function PairAgentView({
                       <MetricTile
                         label="TRADE PAIR"
                         value={details.pairLabel}
-                        badge={<span className="badge">Chainlink checked</span>}
+                        badge={
+                          priceBoundInfo.kind === "neutral" ? (
+                            <span className="badge">{priceBoundInfo.label}</span>
+                          ) : (
+                            <Status label={priceBoundInfo.label} kind={priceBoundInfo.kind} />
+                          )
+                        }
                         compact
                       >
-                        <p className="small muted">Chainlink price check active</p>
+                        <p className="small muted">{priceBoundInfo.tileNote}</p>
                       </MetricTile>
                       <MetricTile
                         label="MAX PER TRADE"
@@ -1239,9 +1276,13 @@ export function PairAgentView({
                       </label>
                     )}
 
-                    {isDangerous && (
+                    {isDangerous && !priceBoundBlocked && (
                       <label className="field byo-danger-confirm">
-                        <span>Type I understand to approve limits above Careful defaults</span>
+                        <span>
+                          {isUnboundedPrice
+                            ? "Type I understand to approve without an on-chain price bound on testnet"
+                            : "Type I understand to approve limits above Careful defaults"}
+                        </span>
                         <input
                           type="text"
                           className="input"
@@ -1542,6 +1583,7 @@ export function PairAgentScreen() {
 
   const handleSign = useCallback(async () => {
     if (review.kind !== "ready" || !client || !account || !canSign) return;
+    if (review.priceBound === undefined || (review.priceBound === "unbounded" && !config.testnet)) return;
     const fragment = extractFragmentInput(fragmentInput);
     if (!fragment) return;
     setTxCancelled(false);
@@ -1605,6 +1647,7 @@ export function PairAgentScreen() {
           ...review,
           pairing: refreshed.pairing,
           risk: refreshed.risk,
+          priceBound: refreshed.priceBound,
           transaction: refreshed.transaction,
           effectiveGrant: refreshed.grant,
           assets: refreshed.assets,
@@ -1635,6 +1678,7 @@ export function PairAgentScreen() {
           ...review,
           pairing: drift.fresh.pairing,
           risk: drift.fresh.risk,
+          priceBound: drift.fresh.priceBound,
           transaction: drift.fresh.transaction,
           effectiveGrant: drift.fresh.grant ?? review.effectiveGrant,
           assets: drift.fresh.assets ?? review.assets,
@@ -1670,7 +1714,7 @@ export function PairAgentScreen() {
       setTxCancelled(true);
       pairTx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.chain.nativeCurrency, reviewKey, wagmi, pairTx]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, pairTx]);
 
   const handleSendGas = useCallback(async () => {
     if (review.kind !== "ready" || !account || !canSign) return;

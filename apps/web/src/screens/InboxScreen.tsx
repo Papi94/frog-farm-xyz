@@ -15,6 +15,7 @@ import {
   checkPreSignProposalDrift,
   clearByoFragment,
   describeBlockCode,
+  describePriceBound,
   dismissedStorageKey,
   extractFragmentInput,
   formatByoGrantDetails,
@@ -57,6 +58,7 @@ import { shortAddress } from "@/lib/format";
 import { useLocalStorage, useTx } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
+import type { PriceBound } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import type { TxState } from "@/lib/tx";
 
@@ -76,6 +78,7 @@ export type InboxReviewState =
       kind: "ready";
       verified: VerifiedProposal;
       risk: Risk;
+      priceBound?: PriceBound;
       stateChanged: boolean;
       blockNumber: bigint;
       transaction: { chainId: number; account: Address; to: Address; data: Hex; value: 0n };
@@ -373,6 +376,7 @@ export function InboxView({
           const {
             verified,
             risk,
+            priceBound,
             stateChanged,
             blockNumber,
             transaction,
@@ -384,25 +388,31 @@ export function InboxView({
           } = review;
 
           const { proposal, payload } = verified;
-          const canTighten = payload.kind !== "permit.revoke" && Boolean(effectiveGrant && assets);
+          const isRevoke = payload.kind === "permit.revoke";
+          const priceBoundInfo = describePriceBound(priceBound, config.testnet);
+          const isUnboundedPrice = !isRevoke && priceBound === "unbounded";
+          const priceBoundBlocked = !isRevoke && (priceBound === undefined || (isUnboundedPrice && !config.testnet));
+          const canTighten = !isRevoke && Boolean(effectiveGrant && assets);
           const effectivePayload: ProposalPayload =
-            payload.kind !== "permit.revoke" && effectiveGrant
-              ? { ...payload, grant: effectiveGrant }
-              : payload;
+            !isRevoke && effectiveGrant ? { ...payload, grant: effectiveGrant } : payload;
           const headline = formatProposalHeadline(effectivePayload, assets);
           const reasonView = renderProposalReasonView(payload.reason);
           const isReporterSigned = !same(proposal.proposer, proposal.operator);
           const isDangerous = risk === "Dangerous";
           const dangerConfirmed = !isDangerous || dangerInput.trim().toLowerCase() === "i understand";
           const driftConfirmed = !stateChanged || confirmedStateDrift;
-          const readyToSign = canSign && driftConfirmed && dangerConfirmed && phase === "editing";
-          const signDisabledReason = !canSign
-            ? "Connect the vault owner wallet to sign."
-            : stateChanged && !confirmedStateDrift
-              ? "Tick the updated vault state box above first."
-              : isDangerous && !dangerConfirmed
-                ? "Type I understand above to approve higher limits."
-                : undefined;
+          const readyToSign = canSign && !priceBoundBlocked && driftConfirmed && dangerConfirmed && phase === "editing";
+          const signDisabledReason = priceBoundBlocked
+            ? priceBound === undefined
+              ? "Price bound could not be verified. Reopen this link before signing."
+              : "Blocked on mainnet: turn the Chainlink price check on or use a guarded adapter."
+            : !canSign
+              ? "Connect the vault owner wallet to sign."
+              : stateChanged && !confirmedStateDrift
+                ? "Tick the updated vault state box above first."
+                : isDangerous && !dangerConfirmed
+                  ? "Type I understand above to approve higher limits."
+                  : undefined;
           const primaryCtaLabel =
             payload.kind === "permit.revoke"
               ? "Stop agent in MetaMask"
@@ -438,6 +448,9 @@ export function InboxView({
               : []),
             ...(payload.kind === "permit.revoke"
               ? ([["Permissions stopped", payload.grantIds.map((id) => id.toString()).join(", ")]] as [string, string][])
+              : []),
+            ...(payload.kind !== "permit.revoke"
+              ? ([["Price bound", priceBoundInfo.finePrint]] as [string, string][])
               : []),
             ["Proposal digest", verified.digest],
             ["Calldata size", `${(transaction.data.length - 2) / 2} bytes`],
@@ -584,6 +597,12 @@ export function InboxView({
                   </div>
                 )}
 
+                {!isRevoke && priceBoundInfo.warningText && (
+                  <Notice kind={priceBoundInfo.kind === "danger" ? "danger" : "warning"}>
+                    <strong>{priceBoundInfo.label}.</strong> {priceBoundInfo.warningText}
+                  </Notice>
+                )}
+
                 {payload.kind === "permit.revoke" ? (
                   <MetricTileGrid columns={2} ariaLabel="Stop request summary">
                     <MetricTile
@@ -626,10 +645,16 @@ export function InboxView({
                         <MetricTile
                           label="TRADE PAIR"
                           value={grantDetails.pairLabel}
-                          badge={<span className="badge">Chainlink checked</span>}
+                          badge={
+                            priceBoundInfo.kind === "neutral" ? (
+                              <span className="badge">{priceBoundInfo.label}</span>
+                            ) : (
+                              <Status label={priceBoundInfo.label} kind={priceBoundInfo.kind} />
+                            )
+                          }
                           compact
                         >
-                          <p className="small muted">Chainlink price check active</p>
+                          <p className="small muted">{priceBoundInfo.tileNote}</p>
                         </MetricTile>
                         <MetricTile
                           label="MAX PER TRADE"
@@ -676,13 +701,20 @@ export function InboxView({
                   />
                 )}
 
-                {isDangerous && (
+                {isDangerous && !priceBoundBlocked && (
                   <>
                     <Notice kind="danger">
-                      <strong>Higher risk change.</strong> Tighten limits downward above, or confirm explicitly before signing.
+                      <strong>{isUnboundedPrice ? "No on-chain price bound on this request." : "Higher risk change."}</strong>{" "}
+                      {isUnboundedPrice
+                        ? "Tightening limits above does not add a price floor. Turn the Chainlink price check on or use a guarded adapter, or confirm explicitly before signing on testnet."
+                        : "Tighten limits downward above, or confirm explicitly before signing."}
                     </Notice>
                     <label className="field byo-danger-confirm">
-                      <span>Type I understand to sign these higher limits</span>
+                      <span>
+                        {isUnboundedPrice
+                          ? "Type I understand to sign without an on-chain price bound on testnet"
+                          : "Type I understand to sign these higher limits"}
+                      </span>
                       <input
                         type="text"
                         className="input"
@@ -946,6 +978,10 @@ export function InboxScreen() {
         setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: result.code, verified } });
         return;
       }
+      if (result.verified.payload.kind !== "permit.revoke" && !result.priceBound) {
+        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: "state-unavailable", verified } });
+        return;
+      }
 
       if (listRef.current.some((item) => same(item.vault, verified.proposal.vault))) {
         selectVault(verified.proposal.vault);
@@ -964,6 +1000,7 @@ export function InboxScreen() {
           kind: "ready",
           verified: result.verified,
           risk: result.risk,
+          priceBound: result.priceBound,
           stateChanged: result.stateChanged,
           blockNumber: result.blockNumber,
           transaction: result.transaction,
@@ -1022,6 +1059,12 @@ export function InboxScreen() {
 
   const handleSign = useCallback(async () => {
     if (review.kind !== "ready" || !client || !account || !canSign) return;
+    if (
+      review.verified.payload.kind !== "permit.revoke" &&
+      (review.priceBound === undefined || (review.priceBound === "unbounded" && !config.testnet))
+    ) {
+      return;
+    }
     const fragment = extractFragmentInput(fragmentInput);
     if (!fragment) return;
     setTxCancelled(false);
@@ -1067,6 +1110,7 @@ export function InboxScreen() {
           ...review,
           verified: drift.fresh.verified,
           risk: drift.fresh.risk,
+          priceBound: drift.fresh.priceBound,
           stateChanged: drift.fresh.stateChanged,
           blockNumber: drift.fresh.blockNumber,
           transaction: drift.fresh.transaction,
@@ -1104,7 +1148,7 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.testnet, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
 
   return (
     <>

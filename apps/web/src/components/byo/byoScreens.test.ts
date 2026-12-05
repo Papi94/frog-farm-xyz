@@ -12,10 +12,11 @@ import heartbeatByoQuiet from "../../../../../schemas/examples/indexer/heartbeat
 import summaryByoStarting from "../../../../../schemas/examples/indexer/summary.v1/valid/byo-starting.json";
 import type { VaultSummaryV1 } from "@/components/money";
 import type { HoldPayloadV2 } from "@/components/plan";
-import { getChainConfig } from "@/config/chains";
+import { baseConfig, getChainConfig } from "@/config/chains";
 import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
 import type { BlockCode } from "@/lib/byo/risk";
 import { verifyPairingBundle, verifyProposalRequest } from "@/lib/byo/verify";
+import { ORACLE_CHECK_REQUIRED_TEXT } from "@/lib/priceCheck";
 import { InboxView, type InboxReviewState } from "@/screens/InboxScreen";
 import {
   MAX_PREVIEW_GRANT_SCAN,
@@ -32,7 +33,9 @@ import {
   checkPreSignPairingDrift,
   checkPreSignProposalDrift,
   clearByoFragment,
+  describeBlockCode,
   describeOperatorGasBalance,
+  describePriceBound,
   draftFromGrant,
   formatByoBuildCommand,
   formatReplacedPlanSentence,
@@ -196,6 +199,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
       kind: "ready",
       pairing: verified,
       risk: "Check carefully",
+      priceBound: "vault-floor",
       transaction: {
         chainId: 296,
         account: owner,
@@ -325,6 +329,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
       kind: "ready",
       pairing: verified,
       risk: "Check carefully",
+      priceBound: "vault-floor",
       transaction: { chainId: 296, account: owner, to: verified.pairing.vault, data: "0xac9650d8" as Hex, value: 0n },
       proposedGrant: initialGrant!,
       effectiveGrant: initialGrant!,
@@ -616,6 +621,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
       kind: "ready",
       pairing,
       risk: "Check carefully",
+      priceBound: "vault-floor",
       transaction: { chainId: 296, account: owner, to: pairing.pairing.vault, data: "0x1234" as Hex, value: 0n },
       proposedGrant: grantA.grant,
       effectiveGrant: grantA.grant,
@@ -871,6 +877,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
       kind: "ready",
       verified,
       risk: "Check carefully",
+      priceBound: "vault-floor",
       stateChanged: true,
       blockNumber: verified.proposal.basedOnBlock + 12n,
       transaction: {
@@ -1421,6 +1428,395 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(await readVaultHasRunningPlan(aborted.client, hederaConfig, vault, abortedController.signal)).toBe(false);
     expect(aborted.spies.getChainId).not.toHaveBeenCalled();
     expect(aborted.spies.readContract).not.toHaveBeenCalled();
+  });
+
+  it("renders BYO proposal priceBound (unbounded testnet warning, guard-twap, vault-floor) and mainnet unbounded-price block honestly", async () => {
+    const owner = "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9" as Address;
+    const proposalHash = vectorHash("proposal-permit-change-by-reporter");
+    const pairingHash = vectorHash("pairing-with-initial-grant");
+    const verified = await verifyProposalRequest(decodeFragment(proposalHash), byoVectors.chainId);
+    const verifiedPairing = await verifyPairingBundle(decodeFragment(pairingHash), byoVectors.chainId);
+    const grant = (verified.payload as { grant: GrantFields }).grant;
+
+    expect(describeBlockCode("unbounded-price").heading).toBe("No on-chain price bound on mainnet.");
+    expect(describeBlockCode("unbounded-price").detail).toContain("Blocked on mainnet");
+    expect(describeBlockCode("oracle-check-required")).toMatchObject({
+      heading: "Price check required on this route.",
+      detail: ORACLE_CHECK_REQUIRED_TEXT,
+    });
+    expect(describePriceBound("vault-floor")).toMatchObject({
+      label: "Chainlink checked",
+      kind: "neutral",
+      tileNote: "Chainlink price check active",
+    });
+    expect(describePriceBound("guard-twap")).toMatchObject({
+      label: "Guarded TWAP",
+      kind: "info",
+      tileNote: "Guarded adapter TWAP slippage floor",
+    });
+    expect(describePriceBound("unbounded", true)).toMatchObject({
+      label: "No on-chain price bound",
+      kind: "warning",
+      finePrint: "Unbounded on-chain · testnet only",
+    });
+    expect(describePriceBound("unbounded", false)).toMatchObject({
+      label: "No on-chain price bound",
+      kind: "danger",
+      finePrint: "Unbounded on-chain · blocked on mainnet",
+    });
+    expect(describePriceBound(undefined)).toMatchObject({
+      label: "Price bound unknown",
+      kind: "danger",
+      tileNote: "Price bound could not be verified",
+    });
+
+    // Blocked on mainnet with code "unbounded-price"
+    const mainnetBlockedHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: baseConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: "#unbounded",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "blocked", code: "unbounded-price" },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    expect(stripTags(mainnetBlockedHtml)).toContain("No on-chain price bound on mainnet.");
+    expect(stripTags(mainnetBlockedHtml)).toContain("Blocked on mainnet");
+
+    // Blocked with code "oracle-check-required"
+    const oracleRequiredBlockedHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: baseConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: "#oracle-required",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "blocked", code: "oracle-check-required" },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    expect(stripTags(oracleRequiredBlockedHtml)).toContain("Price check required on this route.");
+    expect(stripTags(oracleRequiredBlockedHtml)).toContain(ORACLE_CHECK_REQUIRED_TEXT);
+
+    // Ready on testnet with priceBound: "unbounded" -> Dangerous + honest warning (NOT "Chainlink checked" / "Chainlink price check active")
+    const unboundedInboxHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: proposalHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          verified,
+          risk: "Dangerous",
+          priceBound: "unbounded",
+          stateChanged: false,
+          blockNumber: 43_922_310n,
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verified.proposal.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    const unboundedInboxText = stripTags(unboundedInboxHtml);
+    expect(unboundedInboxText).toContain("No on-chain price bound");
+    expect(unboundedInboxText).toContain("Testnet only");
+    expect(unboundedInboxText).toContain("Turn the Chainlink price check on or use a guarded adapter");
+    expect(unboundedInboxText).not.toContain("Chainlink checked");
+    expect(unboundedInboxText).not.toContain("Chainlink price check active");
+
+    // Ready on MAINNET with priceBound: "unbounded" fails closed: danger notice, Sign disabled, no "I understand" bypass
+    const mainnetUnboundedInboxHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: baseConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: proposalHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          verified,
+          risk: "Dangerous",
+          priceBound: "unbounded",
+          stateChanged: false,
+          blockNumber: 43_922_310n,
+          transaction: {
+            chainId: baseConfig.id,
+            account: owner,
+            to: verified.proposal.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    expect(mainnetUnboundedInboxHtml).toContain("notice-danger");
+    expect(mainnetUnboundedInboxHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in MetaMask/);
+    expect(mainnetUnboundedInboxHtml).not.toContain('placeholder="I understand"');
+    const mainnetUnboundedInboxText = stripTags(mainnetUnboundedInboxHtml);
+    expect(mainnetUnboundedInboxText).toContain("Blocked on mainnet");
+    expect(mainnetUnboundedInboxText).not.toContain("Testnet only");
+    expect(mainnetUnboundedInboxText).not.toContain("Chainlink price check active");
+
+    // Ready non-revoke InboxView with priceBound: undefined fails closed (never claims Chainlink checked; Sign disabled)
+    const unknownBoundInboxHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: proposalHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          verified,
+          risk: "Check carefully",
+          priceBound: undefined,
+          stateChanged: false,
+          blockNumber: 43_922_310n,
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verified.proposal.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    expect(unknownBoundInboxHtml).toContain("notice-danger");
+    expect(unknownBoundInboxHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in MetaMask/);
+    const unknownBoundInboxText = stripTags(unknownBoundInboxHtml);
+    expect(unknownBoundInboxText).toContain("Price bound unknown");
+    expect(unknownBoundInboxText).not.toContain("Chainlink checked");
+    expect(unknownBoundInboxText).not.toContain("Chainlink price check active");
+
+    // Ready on testnet PairAgentView with priceBound: "unbounded" uses honest unbounded remedy (never "High-risk testnet permission." / "Tighten the numbers below")
+    const testnetUnboundedPairHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairingHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          pairing: verifiedPairing,
+          risk: "Dangerous",
+          priceBound: "unbounded",
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verifiedPairing.pairing.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          proposedGrant: grant,
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          replacingGrantIds: [],
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const testnetUnboundedPairText = stripTags(testnetUnboundedPairHtml);
+    expect(testnetUnboundedPairText).toContain("Tightening amounts below does not add a price floor.");
+    expect(testnetUnboundedPairText).toContain("Turn the Chainlink price check on or use a guarded adapter");
+    expect(testnetUnboundedPairText).not.toContain("High-risk testnet permission.");
+    expect(testnetUnboundedPairText).not.toContain("Tighten the numbers below");
+    expect(testnetUnboundedPairText).not.toContain("Chainlink price check active");
+
+    // Ready on MAINNET PairAgentView with priceBound: "unbounded" fails closed: danger notice, Sign disabled, no "I understand" bypass
+    const mainnetUnboundedPairHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: baseConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairingHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          pairing: verifiedPairing,
+          risk: "Dangerous",
+          priceBound: "unbounded",
+          transaction: {
+            chainId: baseConfig.id,
+            account: owner,
+            to: verifiedPairing.pairing.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          proposedGrant: grant,
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          replacingGrantIds: [],
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    expect(mainnetUnboundedPairHtml).toContain("notice-danger");
+    expect(mainnetUnboundedPairHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Sign with owner wallet/);
+    expect(mainnetUnboundedPairHtml).not.toContain('placeholder="I understand"');
+    const mainnetUnboundedPairText = stripTags(mainnetUnboundedPairHtml);
+    expect(mainnetUnboundedPairText).toContain("Blocked on mainnet");
+    expect(mainnetUnboundedPairText).not.toContain("Testnet only");
+
+    // Ready PairAgentView with priceBound: undefined fails closed (never claims Chainlink checked; Sign disabled)
+    const unknownBoundPairHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairingHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          pairing: verifiedPairing,
+          risk: "Check carefully",
+          priceBound: undefined,
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verifiedPairing.pairing.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          proposedGrant: grant,
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          replacingGrantIds: [],
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    expect(unknownBoundPairHtml).toContain("notice-danger");
+    expect(unknownBoundPairHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Sign with owner wallet/);
+    const unknownBoundPairText = stripTags(unknownBoundPairHtml);
+    expect(unknownBoundPairText).toContain("Price bound unknown");
+    expect(unknownBoundPairText).not.toContain("Chainlink checked");
+    expect(unknownBoundPairText).not.toContain("Chainlink price check active");
+
+    // Ready with priceBound: "guard-twap" in PairAgentView -> "Guarded TWAP" (NOT "Chainlink checked" / "Chainlink price check active")
+    const guardedPairHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairingHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          pairing: verifiedPairing,
+          risk: "Check carefully",
+          priceBound: "guard-twap",
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verifiedPairing.pairing.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          proposedGrant: grant,
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          replacingGrantIds: [],
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const guardedPairText = stripTags(guardedPairHtml);
+    expect(guardedPairText).toContain("Guarded TWAP");
+    expect(guardedPairText).toContain("Guarded adapter TWAP slippage floor");
+    expect(guardedPairText).not.toContain("Chainlink checked");
+    expect(guardedPairText).not.toContain("Chainlink price check active");
   });
 });
 
