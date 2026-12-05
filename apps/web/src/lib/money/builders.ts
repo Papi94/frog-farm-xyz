@@ -5,7 +5,7 @@ import type { ChainConfig } from "@/config/chains";
 import { sameToken } from "@/config/hireRegistry";
 import { readLiveHireGrantIds } from "@/farmhands/settings/chainFacts";
 import { buildSettingsOnlyTransaction, type SettingsTransaction } from "@/farmhands/settings/transaction";
-import { readFarmhandSettings, type FarmhandSettings } from "@/farmhands/settings/validation";
+import { readFarmhandSettings, type FarmhandSettings, type PermitPriceCheck } from "@/farmhands/settings/validation";
 import type { GrantView, VaultState } from "../chainReads";
 import { keepSamePermitTotal, orderedGrantIds, replacementRevokeCall } from "../grantReplacement";
 import { buildSignedHirePlan, validateSignedPlanGrants } from "../hireSettings";
@@ -29,6 +29,13 @@ type RenewalSnapshot = {
   reviewedAt: bigint;
   liveGrantIds: readonly bigint[];
   originals: readonly GrantView[];
+  priceReview: {
+    settings: FarmhandSettings;
+    replacementGrants: readonly GrantParamsInput[];
+    stableDecimals: number;
+    guardedAdapters: ChainConfig["guardedAdapters"];
+    checks: readonly PermitPriceCheck[];
+  };
 };
 const renewalSnapshots = new WeakMap<MoneyAction, RenewalSnapshot>();
 
@@ -36,7 +43,7 @@ type PlanGrant = { grant: GrantView; routeHashes: readonly Hex[] };
 type PlanState = Pick<VaultState, "address" | "owner" | "nowSeconds" | "tokens" | "adapters">;
 
 export type MoneyPlanContext = {
-  config: Pick<ChainConfig, "id" | "farmhandOperator">;
+  config: Pick<ChainConfig, "id" | "farmhandOperator" | "guardedAdapters">;
   state: PlanState;
   /** Settings and grants from the verified current plan transaction. Grants must be fresh chain reads. */
   settings: FarmhandSettings;
@@ -81,7 +88,8 @@ function planFacts({ config, state, settings, grants }: MoneyPlanContext) {
   const permitTokens = state.tokens.map(({ address, config }) => ({ address, ...config }));
   const enabledAdapters = new Set(state.adapters.filter(({ enabled }) => enabled).map(({ address }) => address.toLowerCase()));
   const allowedTokens = new Set(permitTokens.filter(({ allowed }) => allowed).map(({ address }) => address.toLowerCase()));
-  return { stableDecimals: stable.decimals, settings: checked.settings, permitTokens, enabledAdapters, allowedTokens, operator: config.farmhandOperator };
+  return { stableDecimals: stable.decimals, settings: checked.settings, permitTokens, enabledAdapters, allowedTokens,
+    operator: config.farmhandOperator, guardedAdapters: config.guardedAdapters };
 }
 
 function params(grant: GrantView, routeHashes: readonly Hex[], expiry: bigint, budget: bigint): GrantParamsInput {
@@ -110,13 +118,17 @@ function renew(context: MoneyPlanContext, updates: { expiry?: bigint; additions?
       params: params(grant, routeHashes, expiry, remaining + additional) };
   });
   const revokeGrantIds = renewable.map(({ grant }) => grant.id);
+  const replacementGrants = updatesByGrant.map(({ params }) => params);
   const built = buildSignedHirePlan({ mode: "renew", vault: state.address, chainId: config.id, nowSeconds: state.nowSeconds,
-    ...facts, revokeGrantIds, grants: updatesByGrant.map(({ params }) => params) });
-  const review = { ...withSettings(state, built.transaction), settings: built.settings, grants: updatesByGrant, revokedGrantIds: orderedGrantIds(revokeGrantIds) };
+    ...facts, revokeGrantIds, grants: replacementGrants });
+  const review = { ...withSettings(state, built.transaction), settings: built.settings, grants: updatesByGrant,
+    revokedGrantIds: orderedGrantIds(revokeGrantIds), priceChecks: built.priceChecks };
   renewalSnapshots.set(review, {
     request: { to: state.address, account: state.owner, chainId: config.id, data: review.data, value: 0n },
     settingsHash: built.transaction.settingsHash, operator: facts.operator, reviewedAt: state.nowSeconds, liveGrantIds: current,
     originals: renewable.map(({ grant }) => ({ ...grant })),
+    priceReview: structuredClone({ settings: built.settings, replacementGrants, stableDecimals: facts.stableDecimals,
+      guardedAdapters: facts.guardedAdapters, checks: built.priceChecks }),
   });
   return review;
 }
@@ -140,7 +152,7 @@ export function buildSetPlanEndDate(context: MoneyPlanContext, expiry: bigint) {
 
 /** Sign an owner settings update for a parked Weathervane. No grant counters or limits change. */
 export function buildResumePlan(context: MoneyPlanContext) {
-  const { state, grants } = context;
+  const { config, state, grants } = context;
   const facts = planFacts(context);
   if (facts.settings.farmhand !== "weathervane" || facts.settings.schemaVersion === "1" || facts.settings.resumeNonce >= 0xffff_ffff) {
     throw new Error("Only a current Weathervane plan can be resumed this way.");
@@ -151,9 +163,11 @@ export function buildResumePlan(context: MoneyPlanContext) {
     throw new Error("The current plan requires enabled swap adapters.");
   }
   const settings = { ...facts.settings, resumeNonce: facts.settings.resumeNonce + 1 };
-  validateSignedPlanGrants(settings, active.map(({ grant, routeHashes }) => params(grant, routeHashes, grant.expiry, grant.totalBudget)),
-    state.nowSeconds, facts.stableDecimals, facts.permitTokens);
-  return { ...withSettings(state, buildSettingsOnlyTransaction(state.address, adapter, settings)), settings };
+  const priceChecks = validateSignedPlanGrants(settings, active.map(({ grant, routeHashes }) => params(grant, routeHashes, grant.expiry, grant.totalBudget)), {
+    chainId: config.id, nowSeconds: state.nowSeconds, stableDecimals: facts.stableDecimals,
+    tokens: facts.permitTokens, guardedAdapters: facts.guardedAdapters,
+  });
+  return { ...withSettings(state, buildSettingsOnlyTransaction(state.address, adapter, settings)), settings, priceChecks };
 }
 
 /** Withdraw every known balance to the current owner in one call. The preview lists each transfer. */
@@ -196,7 +210,7 @@ const STALE_RENEWAL = "The plan or its grant usage changed. Reopen the review to
 const MAX_RENEWAL_SIMULATIONS = 3;
 
 async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapshot, head: Head) {
-  const { request, operator, reviewedAt, liveGrantIds, originals } = snapshot;
+  const { request, operator, reviewedAt, liveGrantIds, originals, priceReview } = snapshot;
   if (head.number === null || !head.hash || head.timestamp < reviewedAt) throw new Error("Could not verify the current vault state. Review again.");
   const blockNumber = head.number;
   const vault = request.to;
@@ -214,8 +228,21 @@ async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapsh
         !(["spent", "totalBudget", "maxAmountPerTrade", "expiry", "revoked", "maxExecutionsPerWindow", "windowSeconds"] as const)
           .every((key) => current[key] === before[key])) throw new Error(STALE_RENEWAL);
   }
-  const live = await readLiveHireGrantIds(client, { vault, operator, snapshot: { blockNumber, firstGrantId, nowSeconds: head.timestamp } });
+  const addresses = new Set(priceReview.replacementGrants.flatMap(({ tokenIn, tokenOut }) => [tokenIn, tokenOut]));
+  const [live, tokens] = await Promise.all([
+    readLiveHireGrantIds(client, { vault, operator, snapshot: { blockNumber, firstGrantId, nowSeconds: head.timestamp } }),
+    Promise.all([...addresses].map(async (address) => ({
+      address, ...await client.readContract({ ...contract, functionName: "getToken", args: [address] }),
+    }))),
+  ]);
   if (!live || live.length !== liveGrantIds.length || live.some((id, i) => id !== liveGrantIds[i])) throw new Error(STALE_RENEWAL);
+  const checks = validateSignedPlanGrants(priceReview.settings, priceReview.replacementGrants, {
+    chainId: request.chainId, nowSeconds: head.timestamp, stableDecimals: priceReview.stableDecimals, tokens,
+    guardedAdapters: priceReview.guardedAdapters,
+  });
+  if (checks.some(({ code, path }) => !priceReview.checks.some((shown) => shown.code === code && shown.path === path))) {
+    throw new Error("The plan’s price protection changed. Reopen the review before signing.");
+  }
   return blockNumber;
 }
 

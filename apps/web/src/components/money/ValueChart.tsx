@@ -10,6 +10,7 @@ import {
   formatPriceE8,
   formatTokenRaw,
   formatUsdE6,
+  formatUtcCompact,
   formatUtcDateTime,
   formatUtcShortDate,
   formatUtcTime,
@@ -265,14 +266,20 @@ export function ValueChart({
     });
 
     // X-axis ticks (1 when all points share one timestamp, otherwise up to 5)
+    // Include time when a multi-day range covers less than 48 hours so ticks never repeat the same date.
+    const formatTick = (ts: number) =>
+      history.range === "24h"
+        ? formatUtcTime(ts)
+        : spanT < 2 * 86_400
+          ? formatUtcCompact(ts)
+          : formatUtcShortDate(ts);
     const tickCount = spanT <= 1 ? 1 : 5;
     const xTicks =
       tickCount === 1
-        ? [{ t: minT, x: PAD_L + PLOT_W / 2, label: history.range === "24h" ? formatUtcTime(minT) : formatUtcShortDate(minT) }]
+        ? [{ t: minT, x: PAD_L + PLOT_W / 2, label: formatTick(minT) }]
         : Array.from({ length: tickCount }, (_, idx) => {
             const t = Math.round(minT + (idx / (tickCount - 1)) * spanT);
-            const label = history.range === "24h" ? formatUtcTime(t) : formatUtcShortDate(t);
-            return { t, x: xOf(t), label };
+            return { t, x: xOf(t), label: formatTick(t) };
           });
 
     // Net deposited step polyline
@@ -548,9 +555,22 @@ export function ValueChart({
                 ))}
               </g>
 
-              <g className="money-chart-axis" textAnchor="middle">
+              <g className="money-chart-axis">
                 {geometry.xTicks.map((tick, idx) => (
-                  <text key={`xl-${idx}`} x={tick.x} y={SVG_H - 10}>
+                  <text
+                    key={`xl-${idx}`}
+                    x={tick.x}
+                    y={SVG_H - 10}
+                    textAnchor={
+                      geometry.xTicks.length <= 1
+                        ? "middle"
+                        : idx === 0
+                          ? "start"
+                          : idx === geometry.xTicks.length - 1
+                            ? "end"
+                            : "middle"
+                    }
+                  >
                     {tick.label}
                   </text>
                 ))}

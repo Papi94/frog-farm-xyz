@@ -244,7 +244,7 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     tagline: "Rides the 50-day trend. In the market when the trend is up, in cash when it breaks.",
     howItDecides: "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. Pauses new buys at the News Gate around Fed and CPI announcements, USDC depegs, and for 72 hours after major crypto shocks.",
     riskLine: "Can get whipsawed in choppy sideways markets, and sitting in cash during a sudden bounce can trail simply holding.",
-    markets: "Hedera testnet and Base: BTC and ETH.",
+    markets: "Hedera testnet and Base Sepolia: tWBTC. Mainnet BTC and ETH later.",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.weathervane,
     restingArt: art.weathervaneResting,

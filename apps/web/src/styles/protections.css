@@ -30,6 +30,7 @@
   align-content: start;
   gap: var(--pf-space-2);
   padding: var(--pf-space-4);
+  min-width: 0;
   text-align: left;
   border: 2px solid var(--ff-linen-deep);
   border-radius: 14px;
@@ -52,9 +53,17 @@
 
 .ff-prot-preset-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--pf-space-2);
+  gap: 6px var(--pf-space-2);
+  min-width: 0;
+}
+
+.ff-prot-preset-head .badge {
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
 }
 
 .ff-prot-preset-title {
@@ -69,6 +78,7 @@
   font-size: 0.82rem;
   line-height: 1.45;
   color: var(--ff-sage-ink);
+  overflow-wrap: break-word;
 }
 
 .ff-prot-preset-specs {
@@ -77,11 +87,13 @@
   list-style: none;
   display: grid;
   gap: 4px;
+  min-width: 0;
   border-top: 1px solid var(--ff-linen-deep);
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--ff-ink);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
 }
 
 .ff-prot-preset-specs li {

@@ -108,6 +108,9 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       expect(items[0]?.active, `Expected Agents nav active on ${activeRoute}`).toBe(true);
     }
 
+    const deployItems = buildPrimaryNavItems("/deploy", true, VAULT);
+    expect(deployItems.find((item) => item.label === "Vault")?.active).toBe(true);
+
     const screenPaths = SCREENS.map((s) => s.path);
     expect(screenPaths[0]).toBe("/agents");
     expect(screenPaths).toContain("/agents/pair");

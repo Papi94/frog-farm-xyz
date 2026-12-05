@@ -276,6 +276,32 @@ describe("ValueChart", () => {
     expect(stripTags(cleanHtml)).not.toContain("Partial price points exclude");
   });
 
+  it("includes UTC time on x-axis ticks when a 7D/30D/All chart spans under 48 hours so dates never repeat", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const base = loadHistoryFixture("seven-days");
+    const t0 = 1_796_405_817; // Dec 04, 2026 17:36 UTC
+    const shortSpanHistory: VaultHistoryV1 = {
+      ...base,
+      range: "7d",
+      fromTime: String(t0),
+      toTime: String(t0 + 9 * 3600),
+      points: [
+        { ...base.points[0], t: String(t0) },
+        { ...base.points[1], t: String(t0 + 9 * 3600) },
+      ],
+      markers: [],
+    };
+    const html = renderToStaticMarkup(
+      createElement(ValueChart, { history: shortSpanHistory, tokens: summary.money.byToken, testnet: true }),
+    );
+    const axisMatch = html.match(/<g class="money-chart-axis">([\s\S]*?)<\/g>/);
+    expect(axisMatch).not.toBeNull();
+    const labels = [...(axisMatch?.[1].matchAll(/<text[^>]*>([^<]+)<\/text>/g) ?? [])].map((m) => m[1]);
+    expect(labels.length).toBe(5);
+    expect(new Set(labels).size).toBe(5);
+    expect(labels[0]).toMatch(/Dec 04 \d{2}:\d{2}/);
+  });
+
   it("renders 24H, 7D, 30D, and All chips by default plus honest empty and short-history states", () => {
     expect(DEFAULT_CHART_RANGES).toEqual(["24h", "7d", "30d", "all"]);
     const summary = loadSummaryFixture("trench-digger-take-profit");
