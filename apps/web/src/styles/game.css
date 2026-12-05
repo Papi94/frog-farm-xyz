@@ -5821,3 +5821,167 @@ body {
   }
 }
 
+/* ============================================================================
+   Test Funds Modal (.ff-test-funds-*)
+   ============================================================================ */
+
+.ff-test-funds-body {
+  display: grid;
+  gap: var(--pf-space-3);
+  min-width: 0;
+}
+
+.ff-test-funds-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.ff-test-funds-wallet {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2);
+  min-width: 0;
+}
+
+.ff-test-funds-lead {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--ff-ink);
+}
+
+.ff-test-funds-note {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.ff-test-funds-balances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ff-test-funds-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--pf-space-1) var(--pf-space-3);
+  border-radius: 999px;
+  border: 1.5px solid var(--ff-linen-deep);
+  background: var(--ff-parchment);
+  color: var(--ff-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.ff-test-funds-chip.is-empty {
+  border-color: var(--ff-wood);
+  background: var(--ff-linen);
+}
+
+/* ============================================================================
+   Connect Getting-Started Progress Bar (.ff-connect-steps*)
+   ============================================================================ */
+
+.ff-connect-steps {
+  list-style: none;
+  margin: 0 0 var(--pf-space-4);
+  padding: var(--pf-space-2) var(--pf-space-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2) var(--pf-space-4);
+  border-radius: 14px;
+  border: 2px solid var(--ff-ink);
+  background: var(--ff-linen);
+}
+
+.ff-connect-steps--compact {
+  margin-bottom: 0;
+  padding: var(--pf-space-2) var(--pf-space-3);
+  border-width: 1.5px;
+  border-radius: 12px;
+  gap: var(--pf-space-1) var(--pf-space-3);
+}
+
+.ff-connect-step {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pf-space-2);
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+.ff-connect-step.is-current {
+  background: var(--ff-gold-hi);
+  color: var(--ff-ink);
+}
+
+.ff-connect-step.is-done {
+  color: var(--ff-pine);
+}
+
+.ff-connect-peg {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid var(--ff-linen-deep);
+  background: var(--ff-parchment);
+  color: var(--ff-sage-ink);
+  font-size: 0.76rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.ff-connect-peg .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.ff-connect-step.is-current .ff-connect-peg {
+  background: var(--ff-gold);
+  border-color: var(--ff-ink);
+  color: var(--ff-ink);
+}
+
+.ff-connect-step.is-done .ff-connect-peg {
+  background: var(--ff-moss);
+  border-color: var(--ff-ink);
+  color: var(--ff-parchment);
+}
+
+@media (max-width: 640px) {
+  .ff-connect-steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--pf-space-2);
+    padding: var(--pf-space-2);
+  }
+
+  .ff-connect-step {
+    font-size: 0.78rem;
+    padding: 4px 8px 4px 5px;
+    min-width: 0;
+  }
+
+  .ff-connect-peg {
+    width: 21px;
+    height: 21px;
+    font-size: 0.72rem;
+  }
+}
+
+

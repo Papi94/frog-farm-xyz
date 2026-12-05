@@ -242,7 +242,32 @@ export function useCompleteHostedGrants(
   };
 }
 
-/** Reads the connected wallet's live ERC-20 balance for each token address on the active chain. */
+/**
+ * Reads a wallet's native gas balance on `config.id`, the selected network, never the chain the wallet happens to be on.
+ * One cache key for the faucet zero-gas guard, the test funds modal, and the low-HBAR helper, so a refetch in one place
+ * updates all of them. `pollWhileZero` re-reads every `pollWhileZero` ms while the balance is exactly zero.
+ */
+export function useNativeGasBalance(
+  config: ChainConfig,
+  account: Address | undefined,
+  opts: { enabled?: boolean; pollWhileZero?: number } = {},
+) {
+  const client = usePublicClient({ chainId: config.id });
+  const { enabled = true, pollWhileZero } = opts;
+  return useQuery<bigint>({
+    queryKey: ["walletNativeBalance", config.id, account?.toLowerCase() ?? "none"],
+    enabled: Boolean(enabled && client && account),
+    staleTime: 30_000,
+    refetchOnReconnect: false,
+    refetchInterval: pollWhileZero ? (query) => (query.state.data === 0n ? pollWhileZero : false) : false,
+    queryFn: () => client!.getBalance({ address: account! }),
+  });
+}
+
+/**
+ * Reads the connected wallet's live ERC-20 balance for each token address on `config.id`, the selected network.
+ * Result keys are always lowercase token addresses, whatever casing the caller passes in.
+ */
 export function useWalletTokenBalances(
   config: ChainConfig,
   account: Address | undefined,
