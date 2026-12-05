@@ -114,7 +114,7 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
       id: "deposit",
       kicker: "ADD CASH",
       title: `Deposit ${stableSymbol}`,
-      description: `Adds ${stableSymbol} so your plan has enough cash for the next trade. Only your wallet can withdraw.`,
+      description: `Adds ${stableSymbol} so your plan has enough cash for the next trade. Only you can withdraw.`,
       buttonLabel: `Deposit ${stableSymbol}`,
       tone: options.length === 0 ? "primary" : "secondary",
     });
@@ -152,7 +152,7 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
       id: "resume-plan",
       kicker: "RESUME PLAN",
       title: "Let it trade again",
-      description: `Signs a fresh permission update so ${farmhandName ?? "your plan"} can resume trading inside your limits.`,
+      description: `Sign new limits so ${farmhandName ?? "your plan"} can trade again.`,
       buttonLabel: "Let it trade again",
       tone: "primary",
     });
@@ -192,7 +192,7 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
       id: "deposit",
       kicker: "FUND VAULT",
       title: "Deposit funds",
-      description: "Send tokens from your wallet into your vault. Only your wallet can withdraw.",
+      description: "Send tokens from your wallet into your vault. Only you can withdraw.",
       buttonLabel: "Deposit funds",
       tone: "primary",
     });
@@ -239,8 +239,8 @@ export function MoneyActions({
             <h2>What can I do with my money right now?</h2>
             <p className="small muted">
               {hasTakeProfit
-                ? "Your tokens stay in your vault until you move them out or your take-profit target sells them. Only your wallet can withdraw."
-                : "Your tokens stay in your vault until you move them out. Only your wallet can withdraw."}
+                ? "Your tokens stay in your vault until you move them out or your take-profit target sells them. Only you can withdraw."
+                : "Your tokens stay in your vault until you move them out. Only you can withdraw."}
             </p>
           </div>
         </div>

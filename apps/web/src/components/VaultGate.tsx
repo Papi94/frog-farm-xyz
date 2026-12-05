@@ -54,16 +54,16 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
     return (
       <EmptyState
         eyebrow="Your vault"
-        title={partial ? "No vaults found in the scanned blocks" : scope.account ? "Create your first vault" : "Connect to see your vaults"}
+        title={partial ? "No vaults found in the scanned blocks" : scope.account ? "Create your vault" : "Connect your wallet"}
         description={
           partial ? "Vault discovery covered recent blocks. Older vaults may be missing."
             : scope.account
-            ? "Create a vault through the factory, or add a vault the factory created for you."
-            : "Connect the owner wallet. Your vaults come from the factory's VaultCreated events."
+            ? "Your vault holds the money. Only you can withdraw. Create it first, then add an agent."
+            : "Your vaults belong to your wallet. Connect it to see them."
         }
         actions={
           <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
-            {partial ? "Create a vault" : scope.account ? "Create your first vault" : "Connect wallet"}
+            {partial ? "Create your vault" : scope.account ? "Create your vault" : "Connect wallet"}
           </Link>
         }
       />

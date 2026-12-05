@@ -25,7 +25,6 @@ import {
   farmhandAvailabilityStatus,
   routeUnavailableNotice,
   STRATEGY_ROSTER,
-  WEATHERVANE_STEPS,
   type LiveVaultPanelState,
   type StrategyId,
   type StrategyProfile,
@@ -36,25 +35,29 @@ import { isLivePermit } from "@/lib/policy";
 import { useVaultSummary } from "@/lib/indexer/summary";
 import { farmhandHireHref } from "@/lib/selectedVault";
 
+/** The one definition of a Farmhand, shown as the page description. */
+export const FARMHANDS_DEFINITION =
+  "Farmhands are ready-made, automated trading agents we run for you. You sign the limits. You can stop them anytime.";
+
 const FARMHAND_GOAL_TAGLINE: Partial<Record<StrategyId, string>> = {
-  "trench-digger": "Buys dips in chunks. Hold, or take profit on your target.",
+  "trench-digger": "Buys dips in small steps. Optional take profit.",
 };
 
 const HOW_IT_ENDS_COPY: Record<StrategyId, { short: string; detail: string }> = {
   weathervane: {
-    short: "Runs for 14, 30, or 60 days, or parks on your loss stop. Stop anytime.",
+    short: "Runs for 14, 30 or 60 days, or until your loss stop trips. Stop anytime.",
     detail:
-      "Runs for your chosen term of 14, 30, or 60 days, or parks if the loss stop hits. By default it holds what is in your vault when parked, or you can pick sell to cash. You can stop anytime.",
+      "Runs for the term you pick: 14, 30 or 60 days. If your loss stop trips, it stops trading. By default your tokens stay as they are. Or pick sell to cash. You can stop it anytime.",
   },
   "trench-digger": {
-    short: "Default is Hold through your term, or choose Take profit to sell a share on a gain target.",
+    short: "Holds what it buys by default. Or sells a share at your gain target.",
     detail:
-      "Default is Hold: buys dips during your term and holds what it bought in your vault. Or choose Take profit to sell a chosen share once a gain target hits, then stop or repeat. You can stop anytime.",
+      "By default it buys dips during your term and keeps what it bought in your vault. Or pick take profit: it sells a share once your gain target hits, then stops or repeats. You can stop it anytime.",
   },
   "blue-chip": {
-    short: "Read-only preview for Base mainnet stocks later.",
+    short: "Not built yet. Planned for Base mainnet.",
     detail:
-      "Read-only preview for Base mainnet stocks later. Every plan carries an end date and a one-click stop switch.",
+      "Not built yet. Planned for tokenized stocks on Base mainnet.",
   },
   custom: {
     short: "Runs until your signed end date or until you stop permissions.",
@@ -75,17 +78,24 @@ function templateExampleLink(
 ): { href: string; label: string } | undefined {
   const base = vaultHref("/agents/templates", vault);
   if (id === "weathervane") {
-    return { href: `${base}#trend-follower`, label: "Simplified starter, not Weathervane" };
+    return { href: `${base}#trend-follower`, label: "Want to run this yourself? Get the starter template." };
   }
   if (id === "trench-digger") {
-    return { href: `${base}#news-dip-buyer`, label: "Example news-dip starter" };
+    return { href: `${base}#news-dip-buyer`, label: "Want to run this yourself? Get the starter template." };
   }
   return undefined;
 }
 
-/** Resolves the selected Farmhand from `?farmhand=...`, defaulting to Weathervane when absent or unknown. */
+/** Suggested first: Trench Digger trades at today's test prices, while Weathervane waits in cash until the trend turns. */
+export const FIRST_SUGGESTED_FARMHAND: StrategyId = "trench-digger";
+
+/** Resolves the selected Farmhand from `?farmhand=...`, defaulting to Trench Digger when absent or unknown. */
 export function resolveSelectedFarmhand(requested: string | null): StrategyProfile {
-  return STRATEGY_ROSTER.find((entry) => entry.id === requested) ?? STRATEGY_ROSTER[0];
+  return (
+    STRATEGY_ROSTER.find((entry) => entry.id === requested) ??
+    STRATEGY_ROSTER.find((entry) => entry.id === FIRST_SUGGESTED_FARMHAND) ??
+    STRATEGY_ROSTER[0]
+  );
 }
 
 function hireActionLabel(
@@ -102,10 +112,10 @@ function hireActionLabel(
 
 /**
  * Goal-first Farmhands directory:
- * 1. Interactive Farmhand selector + spacious showcase card (framed Pepe art, what happens to your money, how it ends, honest risk, replace-aware hire CTA).
- * 2. Spacious 2x2 comparison grid so every Farmhand, its ending, and its honest risk can be scanned at a glance.
- * 3. Dedicated BYO entry card slot ready for U5's ByoPanel.
- * 4. Separate live "Your vault" status strip so browsing Farmhands never implies an unhired agent is assigned.
+ * 1. Farmhand selector plus one showcase card: what happens to your money, how it ends, risk, replace-aware hire button.
+ * 2. Bring your own agent entry card.
+ * 3. Separate live "Your vault" status strip so browsing Farmhands never implies an unhired agent is assigned.
+ * How Weathervane decides lives only on /configure, so this page links there instead of repeating it.
  */
 export function FarmhandsScreen() {
   const { config, selectVault } = useFarm();
@@ -294,7 +304,9 @@ export function FarmhandsBody({
   const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
   const templatesHref = vaultHref("/agents/templates", vault);
   const selectedTemplateLink = templateExampleLink(selected.id, vault);
-  const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent);
+  const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent).sort(
+    (a, b) => Number(b.id === FIRST_SUGGESTED_FARMHAND) - Number(a.id === FIRST_SUGGESTED_FARMHAND),
+  );
   const firstLiveProfile =
     readyMadeRoster.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id).hireable) ??
     readyMadeRoster[0];
@@ -304,9 +316,9 @@ export function FarmhandsBody({
       <AgentsSubnav active="ready-made" vault={vault} chainId={config.id} chainName={config.name} />
 
       <PageHeading
-        eyebrow="Ready-made agents"
-        title="Ready-made agents"
-        description="Built-in Farmhands you can hire directly on your vault, alongside simplified starter templates for your own agent. Every plan shows what happens to your money and how it ends before you sign."
+        eyebrow="Agents"
+        title="Farmhands"
+        description={FARMHANDS_DEFINITION}
         actions={
           <div className="actions">
             {byo.canPair ? (
@@ -323,13 +335,13 @@ export function FarmhandsBody({
         }
       />
 
-      {/* 1. CHOOSE A READY-MADE AGENT — SELECTOR RAIL + FEATURED SHOWCASE */}
+      {/* 1. CHOOSE A FARMHAND: SELECTOR RAIL + FEATURED SHOWCASE */}
       <section className="fh-directory-section" aria-labelledby="fh-choose-heading">
         <div className="fh-section-head">
           <div>
-            <h2 id="fh-choose-heading">Choose a ready-made agent</h2>
+            <h2 id="fh-choose-heading">Choose a Farmhand</h2>
             <p className="muted">
-              Pick a ready-made agent to inspect its rules, what happens to your money, how it ends, and its honest risk before you sign.
+              See what happens to your money, how it ends and the risk before you sign.
             </p>
           </div>
           {list.length > 1 && vault && (
@@ -405,7 +417,7 @@ export function FarmhandsBody({
 
                 <div className="fh-risk-box" role="note" aria-label="Strategy risk">
                   <span className="fh-risk-kicker">
-                    <Icon name="alert" /> HONEST RISK
+                    <Icon name="alert" /> RISK
                   </span>
                   <p>{selected.riskLine}</p>
                 </div>
@@ -441,9 +453,11 @@ export function FarmhandsBody({
                 ) : (
                   <Status label={selectedStatus.ctaLabel} kind="info" />
                 )}
-                <Link className="text-link" href={howItWorksHref(selected.id, vault)}>
-                  How it works <Icon name="arrow" />
-                </Link>
+                {selected.id !== "blue-chip" && (
+                  <Link className="text-link" href={howItWorksHref(selected.id, vault)}>
+                    How it works <Icon name="arrow" />
+                  </Link>
+                )}
                 {selectedTemplateLink && (
                   <Link className="text-link small" href={selectedTemplateLink.href}>
                     {selectedTemplateLink.label} <Icon name="arrow" />
@@ -455,84 +469,14 @@ export function FarmhandsBody({
         )}
       </section>
 
-      {/* 2. READY-MADE AGENTS SIDE-BY-SIDE */}
-      <section className="fh-compare-section" aria-labelledby="fh-compare-heading">
-        <div className="fh-section-head">
-          <div>
-            <h2 id="fh-compare-heading">Compare ready-made agents</h2>
-            <p className="muted">Every ready-made agent side by side, with links to how each one works, how it ends, and its honest risk.</p>
-          </div>
-        </div>
-
-        <div className="fh-compare-grid">
-          {readyMadeRoster.map((entry) => {
-            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id);
-            return (
-              <article
-                key={entry.id}
-                className={`fh-compare-card ${entry.id === selected.id ? "is-selected" : ""}`}
-              >
-                <div className="fh-compare-head">
-                  <span className="fh-compare-stage">
-                    <SpotArt asset={entry.activeArt} className="fh-compare-art" />
-                  </span>
-                  <div className="fh-compare-id">
-                    <Status
-                      label={entryStatus.badgeLabel}
-                      kind={entry.id === "weathervane" && entryStatus.hireable ? "success" : entry.comingLater ? "info" : "neutral"}
-                    />
-                    <h3>{entry.name}</h3>
-                    <p>{FARMHAND_GOAL_TAGLINE[entry.id] ?? entry.tagline}</p>
-                  </div>
-                </div>
-
-                <p className="small muted">
-                  <strong>How it ends:</strong> {HOW_IT_ENDS_COPY[entry.id].short}
-                </p>
-
-                <p className="fh-compare-risk">
-                  <strong>Risk:</strong> {entry.riskLine}
-                </p>
-
-                <div className="fh-compare-footer">
-                  <div className="actions">
-                    <button
-                      type="button"
-                      className="text-link small"
-                      onClick={() => onSelect(entry.id)}
-                    >
-                      Inspect details
-                    </button>
-                    <Link className="text-link small" href={howItWorksHref(entry.id, vault)}>
-                      How it works
-                    </Link>
-                  </div>
-                  {entryStatus.hireable ? (
-                    <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(entry)}>
-                      <Icon name="permit" /> {hireActionLabel(entry, activeHosted)}
-                    </Link>
-                  ) : entry.id === "custom" ? (
-                    <Link className="game-btn game-btn-wood game-btn-sm" href={pairHref}>
-                      Pair your agent
-                    </Link>
-                  ) : (
-                    <span className="small muted">{entryStatus.shortLabel}</span>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 3. BRING YOUR OWN AGENT ENTRY CARD (FROM U5 ByoPanel) */}
+      {/* 2. BRING YOUR OWN AGENT ENTRY CARD (FROM U5 ByoPanel) */}
       {selected.id !== "custom" && (
         <section className="fh-directory-section" aria-label="Bring your own agent">
           <ByoPanel vault={vault} chainId={config.id} chainName={config.name} />
         </section>
       )}
 
-      {/* 4. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
+      {/* 3. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
       <section className="fh-vault-panel" aria-labelledby="fh-vault-status-heading">
         <div className="fh-vault-panel-head">
           <div>
@@ -598,26 +542,6 @@ export function FarmhandsBody({
         )}
       </section>
 
-      {/* 5. HOW WEATHERVANE DECIDES */}
-      <section className="card fh-rules-strip" aria-label="How Weathervane decides">
-        <div className="fh-rules-head">
-          <div>
-            <span className="eyebrow">HOW WEATHERVANE DECIDES</span>
-            <h2>Rules first, then trend signals, then a model double-check</h2>
-          </div>
-          <Status label="Enforced on-chain" kind="info" />
-        </div>
-        <ol className="fh-rules-grid">
-          {WEATHERVANE_STEPS.map((item) => (
-            <li key={item.step} className="fh-rule-step">
-              <span className="home-beat-num">{item.step}</span>
-              <strong>{item.title}</strong>
-              <p className="muted small">{item.body}</p>
-            </li>
-          ))}
-        </ol>
-      </section>
-
       <TrustStrip vault={vault} />
     </div>
   );
@@ -668,7 +592,7 @@ function LiveVaultGlance({
       ? undefined
       : hasActiveHosted
         ? hostedFarmhand.identity.name
-        : "Outside agent";
+        : "Your own agent";
   const unavailableNotice = routeUnavailableNotice(config);
 
   return (

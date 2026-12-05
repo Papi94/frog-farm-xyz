@@ -1,4 +1,5 @@
 import { formatSecondsDuration, formatUtcDay } from "@/components/plan/catalogAdapter";
+import { formatTokenAmount } from "@/lib/format";
 import { formatTokenRaw } from "./format";
 import type { PlanGrant, SummaryPlan, VaultSummaryV1 } from "./types";
 
@@ -7,12 +8,12 @@ interface TokenInfo {
   decimals: number;
 }
 
-/** Plain lines for what the agent on a vault may and may not do, built from its signed permissions. */
+/** Plain lines for what the agent on a vault may and may not do, built from its signed limits. */
 export interface PlanLimitsText {
-  /** "spend up to 100 tUSDC per trade and 500 tUSDC in total on tWBTC · … · until Jan 3, 2027" */
-  can: string;
-  /** "withdraw, change its limits, or trade any token except tWBTC and tUSDC" */
-  cannot: string;
+  /** "Weathervane can spend up to 100 tUSDC per trade and 500 in total, until Jan 3. It cannot withdraw." */
+  headline: string;
+  /** "Up to 4 trades every 6 hours. It also cannot change its limits or trade any token except tUSDC and tWBTC." */
+  detail: string;
   /** "0 of 500 tUSDC · 0.0025 of 0.00991375 tWBTC" */
   used: string;
   /** One technical line per live grant, for the detail layer: id, side, pair, raw caps, window, expiry. */
@@ -46,7 +47,7 @@ function joinWords(words: readonly string[]): string {
  * Describes the live permissions of the vault's plan in exact on-chain units. Returns null when the
  * plan has no live permission or a token in one is unknown, so the row never shows a guessed number.
  */
-export function describePlanLimits(summary: VaultSummaryV1, nowSeconds?: string): PlanLimitsText | null {
+export function describePlanLimits(summary: VaultSummaryV1, nowSeconds?: string, agent = "Your agent"): PlanLimitsText | null {
   const plan = summary.plan;
   if (!plan || plan.state === "finished") return null;
   const grants = livePlanGrants(plan, nowSeconds ?? summary.asOf.time);
@@ -63,12 +64,14 @@ export function describePlanLimits(summary: VaultSummaryV1, nowSeconds?: string)
     if (!input || !output) return null;
     symbols.add(input.symbol);
     symbols.add(output.symbol);
-    const perTrade = formatTokenRaw(grant.maxAmountPerTradeRaw, input.decimals, input.symbol);
+    const perTrade = formatTokenAmount(BigInt(grant.maxAmountPerTradeRaw), input.decimals, input.symbol);
+    const totalPlain = formatTokenAmount(BigInt(grant.totalBudgetRaw), input.decimals);
     const total = formatTokenRaw(grant.totalBudgetRaw, input.decimals, input.symbol);
+    const sameSide = grants.filter((entry) => entry.role === grant.role).length > 1;
     tradeParts.push(
       grant.role === "buy"
-        ? `spend up to ${perTrade} per trade and ${total} in total on ${output.symbol}`
-        : `sell up to ${perTrade} per trade and ${total} in total for ${output.symbol}`,
+        ? `spend up to ${perTrade} per trade and ${totalPlain} in total${sameSide ? ` on ${output.symbol}` : ""}`
+        : `sell up to ${perTrade} per trade and ${totalPlain} in total${sameSide ? ` for ${output.symbol}` : ""}`,
     );
     usedParts.push(
       `${formatTokenRaw(grant.spentRaw, input.decimals, input.symbol)} of ${total}`,
@@ -79,18 +82,17 @@ export function describePlanLimits(summary: VaultSummaryV1, nowSeconds?: string)
   }
 
   const windows = new Set(grants.map((grant) => `${grant.window.max}/${grant.window.seconds}`));
-  const paceParts =
+  const pace =
     windows.size === 1
-      ? [`${grants[0].window.max} ${grants[0].window.max === 1 ? "trade" : "trades"} every ${formatSecondsDuration(grants[0].window.seconds)}`]
-      : grants.map(
-          (grant) =>
-            `${grant.window.max} ${grant.role === "buy" ? "buys" : "sells"} every ${formatSecondsDuration(grant.window.seconds)}`,
-        );
+      ? `Up to ${grants[0].window.max} ${grants[0].window.max === 1 ? "trade" : "trades"} every ${formatSecondsDuration(grants[0].window.seconds)}.`
+      : `Up to ${grants
+          .map((grant) => `${grant.window.max} ${grant.role === "buy" ? "buys" : "sells"} every ${formatSecondsDuration(grant.window.seconds)}`)
+          .join(" and ")}.`;
   const endsAt = grants.reduce((min, grant) => (BigInt(grant.expiry) < BigInt(min) ? grant.expiry : min), grants[0].expiry);
 
   return {
-    can: [...tradeParts, ...paceParts, `until ${formatUtcDay(endsAt)}`].join(" · "),
-    cannot: `withdraw, change its limits, or trade any token except ${joinWords([...symbols])}`,
+    headline: `${agent} can ${tradeParts.join(", and ")}, until ${formatUtcDay(endsAt, false)}. It cannot withdraw.`,
+    detail: `${pace} It also cannot change its limits or trade any token except ${joinWords([...symbols])}.`,
     used: usedParts.join(" · "),
     grants: grantLines,
   };
@@ -113,7 +115,6 @@ export function describeOverlap(
   const currentId = summary.plan?.planId.toLowerCase();
   const older = summary.overlap.plans.filter((entry) => entry.planId.toLowerCase() !== currentId);
   if (older.length === 0) return null;
-  const grantCount = older.reduce((sum, entry) => sum + entry.grants.length, 0);
   const olderNames = [
     ...new Set(
       older.map((entry) =>
@@ -127,10 +128,12 @@ export function describeOverlap(
   ];
   const label = joinWords(olderNames);
   const current = summary.plan ? name(summary.plan.farmhand, summary.plan.kind, summary.plan.settingsStatus) : null;
-  const plural = grantCount !== 1;
-  const lead = plural ? `Older ${label} permissions are still live.` : `An older ${label} permission is still live.`;
+  const plural = older.length !== 1;
+  const lead = plural
+    ? `Older agents, ${label}, still have live limits on this vault.`
+    : `An older ${label} still has live limits on this vault.`;
   const tail = current ? ` Stop ${plural ? "them" : "it"} so only ${current} can trade.` : ` Stop ${plural ? "them" : "it"}?`;
-  return { text: lead + tail, button: plural ? "Stop the older permissions" : "Stop the older permission" };
+  return { text: lead + tail, button: plural ? "Stop the older agents" : "Stop the older agent" };
 }
 
 /** Who a permission belongs to, in words, and which way it trades. */

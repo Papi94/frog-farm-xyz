@@ -148,7 +148,7 @@ export function MoneyTiles({
   const agentName = summary.plan
     ? formatFarmhandName(summary.plan.farmhand, summary.plan.kind, summary.plan.settingsStatus)
     : null;
-  const limits = describePlanLimits(summary, nowSeconds);
+  const limits = agentName ? describePlanLimits(summary, nowSeconds, agentName) : null;
 
   const depositedTokens = money.byToken.filter(
     (token) => BigInt(token.depositedRaw) > 0n || BigInt(token.withdrawnRaw) > 0n,
@@ -417,7 +417,7 @@ export function MoneyTiles({
           {(onDeposit || depositHref || onWithdraw || withdrawHref) && (
             <div className="barn-owner-actions" aria-label="Owner vault actions">
               <span className="vault-owner-label">
-                <Icon name="lock" /> Owner keys only
+                <Icon name="lock" /> Only you can withdraw
               </span>
               <div className="actions">
                 {onDeposit ? (
@@ -475,10 +475,10 @@ export function MoneyTiles({
           {limits && agentName && (
             <div className="barn-stock-preview" aria-label={`What ${agentName} can do`}>
               <p className="small">
-                <strong>{agentName} can:</strong> {limits.can}.
+                <strong>{limits.headline}</strong>
               </p>
               <p className="small">
-                <strong>{agentName} cannot:</strong> {limits.cannot}.
+                {limits.detail}
               </p>
               <p className="small muted">
                 Used so far: {limits.used} ·{" "}

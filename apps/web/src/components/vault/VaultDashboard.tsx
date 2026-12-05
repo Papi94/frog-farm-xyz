@@ -683,9 +683,9 @@ export function VaultOverviewContent({
       <div className="stack vault-dash-overview" data-overview-mode="fallback">
         <section className="card" aria-label="Vault overview actions">
           <span className="eyebrow">VAULT OVERVIEW</span>
-          <h2>Manage your vault directly on-chain</h2>
+          <h2>Your vault is ready. Add an agent.</h2>
           <p className="muted">
-            Deposit funds, inspect active trading permissions, or set up a Farmhand plan using direct on-chain reads.
+            Deposit, check the signed limits, or hire a Farmhand. Everything here is read from the chain.
           </p>
           <div className="actions">
             {onOpenBalances && (
@@ -761,7 +761,7 @@ export function VaultOverviewContent({
 
       {holdingNote && (
         <Notice kind="info">
-          <p>Keeping your tokens in your vault. Only your wallet can withdraw.</p>
+          <p>Keeping your tokens in your vault. Only you can withdraw.</p>
         </Notice>
       )}
 

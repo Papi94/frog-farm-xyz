@@ -62,8 +62,8 @@ function stripTags(html: string): string {
     .trim();
 }
 
-describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents, and Trust strip", () => {
-  it("leads the Home hero with Bring your own agent, one natural AI line, CTAs, 3-step visual, BYO character, and Trust strip", () => {
+describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Trust strip", () => {
+  it("leads the Home hero with the promise, one AI line, the risk line, two buttons, 3-step visual, BYO character, and Trust strip", () => {
     const html = renderToStaticMarkup(
       createElement(HomeHeroStage, {
         config: hedera,
@@ -76,17 +76,46 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     const text = stripTags(html);
 
-    expect(text).toContain("Bring your own agent");
-    expect(text).toMatch(/Run any AI or custom trading agent/);
+    expect(html).toContain("<h1 id=\"farm-home-title\">Let an agent trade for you. It can never run off with your money.</h1>");
+    expect(text).toContain("Your money stays in a vault only you can withdraw from.");
+    expect(text).toContain("Bring your own AI agent, or hire a Farmhand. Farmhands are ready-made, automated trading agents we run for you.");
+    expect(text).toContain("Agents can lose money. Your vault limits how much.");
+    expect(text.match(/\bAI\b/g)).toHaveLength(1);
+    // Disconnected: Connect wallet leads, and the two agent buttons follow as secondary.
     expect(html).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*>.*?Connect wallet<\/button>/);
-    expect(text).toContain("Connect wallet");
-    expect(text).toContain("Connect your agent");
-    expect(text).toContain("Try a ready-made agent");
+    const actions = stripTags(html.match(/class="meadow-primary-actions">([\s\S]*?)<\/div>/)![1]);
+    expect(actions).toContain("Bring your own agent");
+    expect(actions).toContain("Hire a Farmhand");
+    expect(actions.match(/Bring your own agent|Hire a Farmhand/g)).toHaveLength(2);
+    expect(text).not.toContain("Try a ready-made agent");
+    expect(text).not.toContain("Browse starter templates");
     expect(html).toContain(`/agents/pair?vault=${VAULT}`);
     expect(html).toContain(`/farmhands?vault=${VAULT}`);
     expect(html).toContain(`/agents/templates?vault=${VAULT}`);
     expect(html).not.toContain('data-faucet-mode="drip"');
     expect(html).not.toContain('data-faucet-mode="contract"');
+    expect(text).toContain("Start with a template or a Farmhand");
+    // Trench Digger leads the Farmhand cards; Weathervane stays visible and links to its own page.
+    expect(text.indexOf("Trench Digger")).toBeLessThan(text.indexOf("Weathervane"));
+    expect(html).toContain(`/farmhands?vault=${VAULT}&amp;farmhand=weathervane`);
+    expect(text).not.toMatch(/Ready-made agent|TEMPLATES & READY-MADE/);
+
+    // Connected: Bring your own agent is the primary button, Hire a Farmhand the secondary.
+    const connectedHtml = renderToStaticMarkup(
+      createElement(HomeHeroStage, {
+        account: VAULT,
+        config: hedera,
+        liveChains,
+        vault: VAULT,
+        onConnect: noop,
+        onPlant: noop,
+        onSwitchLive: noop,
+      }),
+    );
+    expect(connectedHtml).toMatch(/game-btn-gold game-btn-hero[^>]*>.*?Bring your own agent<\/a>/);
+    expect(connectedHtml).toMatch(/game-btn-wood[^>]*>.*?Hire a Farmhand<\/a>/);
+    expect(stripTags(connectedHtml)).not.toContain("Connect wallet");
+    expect(stripTags(connectedHtml)).toContain("Create your first vault");
 
     // 3-step visual
     expect(text).toContain("Pair your agent");
@@ -98,28 +127,33 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(html).toContain("/art/farmhand-weathervane.webp");
     expect(html).toContain("/art/farmhand-trench-digger.webp");
 
-    // 4-item trust strip linking directly to Protections
+    // 4 plain trust chips plus one link to Protections
     expect(text).toContain("Your keys, your vault");
     expect(text).toContain("Limits enforced on-chain");
     expect(text).toContain("Every action signed");
     expect(text).toContain("Revoke anytime");
     expect(html).toContain(`/vault?vault=${VAULT}&amp;tab=protections`);
+    expect(text).toContain("How your vault protects you");
+    expect(html.match(/tab=protections/g)).toHaveLength(1);
   });
 
-  it("puts Agents first in primary navigation across every network state and activates on all agent routes", () => {
+  it("orders primary navigation as a story, names the hire form Hire, and activates Agents on all agent routes", () => {
     const deployedItems = buildPrimaryNavItems("/agents/templates", true, VAULT);
-    expect(deployedItems[0]?.label).toBe("Agents");
-    expect(deployedItems[0]?.href).toBe(`/agents?vault=${VAULT}`);
-    expect(deployedItems[0]?.active).toBe(true);
+    expect(deployedItems.map((item) => item.label)).toEqual(["Home", "Vault", "Agents", "Hire", "Docs"]);
+    const agents = deployedItems.find((item) => item.label === "Agents");
+    expect(agents?.href).toBe(`/agents?vault=${VAULT}`);
+    expect(agents?.active).toBe(true);
+    expect(deployedItems.find((item) => item.label === "Hire")?.href).toBe(`/permissions?vault=${VAULT}`);
+    expect(deployedItems.some((item) => item.label === "Permissions")).toBe(false);
 
     const undeployedItems = buildPrimaryNavItems("/agents/pair", false);
-    expect(undeployedItems[0]?.label).toBe("Agents");
-    expect(undeployedItems[0]?.href).toBe("/agents");
-    expect(undeployedItems[0]?.active).toBe(true);
+    expect(undeployedItems.map((item) => item.label)).toEqual(["Home", "Agents", "Docs"]);
+    expect(undeployedItems.find((item) => item.label === "Agents")?.href).toBe("/agents");
+    expect(undeployedItems.find((item) => item.label === "Agents")?.active).toBe(true);
 
     for (const activeRoute of ["/agents", "/agents/pair", "/agents/templates", "/inbox", "/farmhands", "/configure"]) {
       const items = buildPrimaryNavItems(activeRoute, true, VAULT);
-      expect(items[0]?.active, `Expected Agents nav active on ${activeRoute}`).toBe(true);
+      expect(items.find((item) => item.label === "Agents")?.active, `Expected Agents nav active on ${activeRoute}`).toBe(true);
     }
 
     const deployItems = buildPrimaryNavItems("/deploy", true, VAULT);
@@ -250,11 +284,11 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
 
     // Trust pillars keep honest optional price check description
     const limitsPillar = BYO_TRUST_PILLARS.find((p) => p.id === "limits")!;
-    expect(limitsPillar.detail).toBe("Limits enforced on-chain; Chainlink price check on by default.");
+    expect(limitsPillar.detail).toBe("Price check on by default.");
     expect(limitsPillar.detail).not.toContain("hold in the contract");
   });
 
-  it("frames built-in Farmhands as Ready-made agents, labels starter templates honestly, and keeps custom out of ready-made compare", () => {
+  it("titles the page Farmhands, defines them once as ready-made agents, and shows each Farmhand once", () => {
     const wvHtml = renderToStaticMarkup(
       createElement(FarmhandsBody, {
         config: hedera,
@@ -273,31 +307,28 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     const wvText = stripTags(wvHtml);
 
-    expect(wvText).toContain("Ready-made agents");
-    expect(wvText).toContain("Choose a ready-made agent");
+    expect(wvText).toContain("Farmhands are ready-made, automated trading agents we run for you.");
+    expect(wvText).toContain("Choose a Farmhand");
+    expect(wvText).not.toContain("Choose a ready-made agent");
     expect(wvText).toContain("How it works");
-    expect(wvText).toContain("Simplified starter, not Weathervane");
+    expect(wvText).toContain("Want to run this yourself? Get the starter template.");
     expect(wvText).not.toContain("Copy as template");
+    expect(wvText).not.toMatch(/HONEST RISK|Compare ready-made agents|double-check|signal score/i);
     expect(wvHtml).toContain(`/configure?vault=${VAULT}`);
-    expect(wvHtml).toContain("/docs/the-agents");
     expect(wvHtml).toContain(`/agents/templates?vault=${VAULT}#trend-follower`);
     expect(wvHtml).toContain(`/vault?vault=${VAULT}&amp;tab=protections`);
+    // How Weathervane decides lives on /configure only, and the compare grid is gone.
+    expect(wvHtml).not.toContain("fh-rules-strip");
+    expect(wvHtml).not.toContain("fh-compare-grid");
 
-    // Selector rail AND compare grid under "Choose a ready-made agent" exclude the BYO custom profile
+    // The selector rail excludes the BYO custom profile
     const railMatch = wvHtml.match(/class="fh-selector-rail"[^>]*>([\s\S]*?)<\/div>\s*<span class="sr-only"/);
     expect(railMatch).not.toBeNull();
     expect(railMatch![1]).toContain("Weathervane");
     expect(railMatch![1]).toContain("Trench Digger");
     expect(railMatch![1]).toContain("Blue Chip");
+    expect(railMatch![1].indexOf("Trench Digger")).toBeLessThan(railMatch![1].indexOf("Weathervane"));
     expect(railMatch![1]).not.toContain("Bring your own agent");
-
-    // Compare ready-made agents grid excludes the BYO custom profile
-    const compareMatch = wvHtml.match(/class="fh-compare-grid">([\s\S]*?)<\/div>\s*<\/section>/);
-    expect(compareMatch).not.toBeNull();
-    expect(compareMatch![1]).toContain("Weathervane");
-    expect(compareMatch![1]).toContain("Trench Digger");
-    expect(compareMatch![1]).toContain("Blue Chip");
-    expect(compareMatch![1]).not.toContain("Bring your own agent");
 
     // Trench Digger labels its template as an example news-dip starter
     const tdHtml = renderToStaticMarkup(
@@ -317,14 +348,14 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       }),
     );
     const tdText = stripTags(tdHtml);
-    expect(tdText).toContain("Example news-dip starter");
+    expect(tdText).toContain("Want to run this yourself? Get the starter template.");
     expect(tdText).not.toContain("Copy as template");
   });
 
   it("simplifies Agents tabs, renders one BYO card on /agents with honest unsigned manifest copy, and gates mainnets", () => {
-    // 4 canonical tabs: Overview, Set up, Requests, Ready-made ("Pair an agent" removed from tabs)
+    // 4 canonical tabs: Overview, Set up, Requests, Farmhands ("Pair an agent" removed from tabs)
     const tabItems = buildAgentsSubnavItems(VAULT);
-    expect(tabItems.map((t) => t.label)).toEqual(["Overview", "Set up", "Requests", "Ready-made"]);
+    expect(tabItems.map((t) => t.label)).toEqual(["Overview", "Set up", "Requests", "Farmhands"]);
     expect(tabItems.map((t) => t.href)).toEqual([
       `/agents?vault=${VAULT}`,
       `/agents/templates?vault=${VAULT}`,
@@ -332,7 +363,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       `/farmhands?vault=${VAULT}`,
     ]);
     const pairSubnavHtml = renderToStaticMarkup(createElement(AgentsSubnav, { active: "pair", vault: VAULT }));
-    expect(stripTags(pairSubnavHtml)).toBe("Overview Set up Requests Ready-made");
+    expect(stripTags(pairSubnavHtml)).toBe("Overview Set up Requests Farmhands");
 
     // Hedera testnet (296): ONE BYO card, live signed manifest copy, under 350 visible words, 1 visible code block
     const hubHederaHtml = renderToStaticMarkup(
@@ -424,13 +455,13 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     const subnavMainnet = renderToStaticMarkup(
       createElement(AgentsSubnav, { active: "hub", chainId: baseMainnet.id, chainName: baseMainnet.name }),
     );
-    expect(stripTags(subnavMainnet)).toBe("Overview Set up Requests Ready-made");
+    expect(stripTags(subnavMainnet)).toBe("Overview Set up Requests Farmhands");
     expect(subnavMainnet).not.toContain('href="/agents/pair');
 
     const subnavHedera = renderToStaticMarkup(
       createElement(AgentsSubnav, { active: "hub", vault: VAULT, chainId: hedera.id, chainName: hedera.name }),
     );
-    expect(stripTags(subnavHedera)).toBe("Overview Set up Requests Ready-made");
+    expect(stripTags(subnavHedera)).toBe("Overview Set up Requests Farmhands");
     expect(subnavHedera).toContain(`href="/agents?vault=${VAULT}"`);
     expect(subnavHedera).toContain(`href="/agents/templates?vault=${VAULT}"`);
     expect(subnavHedera).toContain(`href="/inbox?vault=${VAULT}"`);
@@ -545,8 +576,10 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
   it("parses ?farmhand= and ?tab=protections query routes and keeps Landing free of broken links", () => {
     expect(resolveSelectedFarmhand("trench-digger").id).toBe("trench-digger");
     expect(resolveSelectedFarmhand("weathervane").id).toBe("weathervane");
-    expect(resolveSelectedFarmhand(null).id).toBe("weathervane");
-    expect(resolveSelectedFarmhand("unknown").id).toBe("weathervane");
+    // Trench Digger is suggested first because Weathervane waits in cash at today's test prices.
+    expect(resolveSelectedFarmhand(null).id).toBe("trench-digger");
+    expect(resolveSelectedFarmhand("unknown").id).toBe("trench-digger");
+    expect(resolveSelectedFarmhand("weathervane").id).toBe("weathervane");
 
     expect(resolveVaultTab("protections")).toBe("protections");
     expect(resolveVaultTab("balances")).toBe("balances");

@@ -255,7 +255,7 @@ export function VaultProtectionsView({
             ) : undefined
           }
         >
-          <p className="small muted">Enforced on-chain by your vault before every swap.</p>
+          <p className="small muted">An extra layer against bad fills. Your limits apply either way.</p>
         </MetricTile>
         {hasUniswap ? (
           <MetricTile
@@ -317,7 +317,7 @@ export function VaultProtectionsView({
             )}
           </div>
         </div>
-        <p className="ff-prot-section-note">Pick Custom to set each token yourself.</p>
+        <p className="ff-prot-section-note">Presets set how strict the price check is. Pick Custom to tune each token or pool rule yourself.</p>
 
         <div className="ff-prot-presets" role="radiogroup" aria-label="Protection presets">
           {PROTECTION_PRESETS.map((preset) => {
@@ -400,9 +400,10 @@ export function VaultProtectionsView({
         </div>
 
         <p className="ff-prot-section-note">
-          {pairSpreadBps !== undefined
-            ? `Price check: up to ${formatBpsPercent(pairSpreadBps)} below Chainlink for the pair. Each token adds its own spread.`
-            : "The price check is on by default for each token. A trade adds the spreads of both its tokens."}
+          The price check refuses trades that fill too far below the Chainlink price. It is on by default for each
+          token. It is not a guarantee: a price feed can be stale. Your limits apply either way. The spread allowed on a
+          pair is the sum of both tokens
+          {pairSpreadBps !== undefined ? `, here up to ${formatBpsPercent(pairSpreadBps)} below Chainlink.` : "."}
         </p>
 
         {hasSequencerFeed && config.sequencerUptimeFeed && (

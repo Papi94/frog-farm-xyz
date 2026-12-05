@@ -84,12 +84,12 @@ export function GrantCard({
       data-selected={selected || undefined}
       data-retired={retired || undefined}
       data-check-off={eligibility.checkOff}
-      aria-label={owner ? `${owner.name} ${owner.role ? `${owner.role} ` : ""}permission` : `Grant #${g.id}`}
+      aria-label={owner ? `${owner.name} ${owner.role ? `${owner.role} ` : ""}limits` : `Grant #${g.id}`}
     >
       <div className="ws-grant-heading">
         <div>
           <PermitStamp>
-            {owner ? `${owner.name} · ${owner.role ? `${owner.role} ` : ""}permission` : `Grant #${g.id.toString()}`}
+            {owner ? `${owner.name} · ${owner.role ? `${owner.role} ` : ""}limits` : `Grant #${g.id.toString()}`}
           </PermitStamp>
           <TokenPair from={tIn.symbol} to={tOut.symbol} />
         </div>

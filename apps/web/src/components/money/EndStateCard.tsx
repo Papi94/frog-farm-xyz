@@ -285,8 +285,8 @@ export function buildEndStateView(
         pillLabel: "End date reached",
         title: endDateTitle,
         body: balancesText
-          ? `Your on-chain permission passed ${endDateExact}. No more trades can run. Your ${balancesText} stay in your vault.`
-          : `Your on-chain permission passed ${endDateExact}. No more trades can run. Your vault is currently empty.`,
+          ? `Your signed limits ended ${endDateExact}. No more trades can run. Your ${balancesText} stay in your vault.`
+          : `Your signed limits ended ${endDateExact}. No more trades can run. Your vault is currently empty.`,
         artwork: art.fieldRest,
         sourceBadge,
         actions,
@@ -348,13 +348,13 @@ export function buildEndStateView(
         {
           id: "resume-plan",
           label: "Let it trade again",
-          description: "Signs a fresh permission update so trading can continue.",
+          description: "Sign new limits so trading can continue.",
           tone: "primary",
         },
         {
           id: "stop-plan",
           label: "Stop for good",
-          description: "Revokes trading permissions on-chain permanently.",
+          description: "Stops the agent on-chain for good.",
           tone: "danger",
         },
       ];
@@ -386,7 +386,7 @@ export function buildEndStateView(
         {
           id: "stop-plan",
           label: `Stop ${farmhandName}`,
-          description: "Stops remaining sell permissions on-chain right now.",
+          description: "Stops its remaining sell limits on-chain now.",
           tone: "danger",
         },
       ];
@@ -436,7 +436,7 @@ export function buildEndStateView(
         {
           id: "stop-buying",
           label: "Stop buying",
-          description: "Revokes future buy permissions on-chain right now.",
+          description: "Stops its buy limits on-chain now.",
           tone: "danger",
         },
       ];

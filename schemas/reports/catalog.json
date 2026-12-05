@@ -1613,7 +1613,7 @@
   "plan": {
     "amount-above-cap": {
       "group": "plan",
-      "template": "A buy size in the settings is above the permit's cap for one trade.",
+      "template": "A buy size in the settings is above the permission's cap for one trade.",
       "fields": []
     },
     "amount-precision": {
@@ -1658,7 +1658,7 @@
     },
     "buy-not-granted": {
       "group": "plan",
-      "template": "The permit has no live grant to buy an asset in the settings.",
+      "template": "No live permission lets it buy an asset in the settings.",
       "fields": []
     },
     "calldata-malformed": {
@@ -1668,7 +1668,7 @@
     },
     "chain-mismatch": {
       "group": "plan",
-      "template": "The settings name a different chain than the permit.",
+      "template": "The settings name a different chain than the permission.",
       "fields": []
     },
     "chain-no-trading": {
@@ -1738,7 +1738,7 @@
     },
     "max-buys-above-rate": {
       "group": "plan",
-      "template": "The daily buy limit in the settings is above what the permit window allows.",
+      "template": "The daily buy limit in the settings is above what the permission's trade window allows.",
       "fields": []
     },
     "no-owner-event": {
@@ -1816,7 +1816,7 @@
     },
     "plan-check-deadline-exceeds-permit": {
       "group": "plan",
-      "template": "Trade deadline is before the permission ends",
+      "template": "Trade deadline is before the limits end",
       "fields": []
     },
     "plan-check-gas-price": {
@@ -1826,32 +1826,32 @@
     },
     "plan-check-grant-configured": {
       "group": "plan",
-      "template": "Permission is set",
+      "template": "Limits are set",
       "fields": []
     },
     "plan-check-grant-exists": {
       "group": "plan",
-      "template": "Permission exists on-chain",
+      "template": "Limits exist on-chain",
       "fields": []
     },
     "plan-check-grant-not-expired": {
       "group": "plan",
-      "template": "Permission has not ended",
+      "template": "Limits have not ended",
       "fields": []
     },
     "plan-check-grant-not-revoked": {
       "group": "plan",
-      "template": "Permission is not revoked",
+      "template": "Limits are not revoked",
       "fields": []
     },
     "plan-check-grant-operator": {
       "group": "plan",
-      "template": "Permission names this agent",
+      "template": "Limits name this agent",
       "fields": []
     },
     "plan-check-grant-tokens": {
       "group": "plan",
-      "template": "Tokens match the permission",
+      "template": "Tokens match the limits",
       "fields": []
     },
     "plan-check-market-hours": {
@@ -2035,7 +2035,7 @@
     },
     "plan-exit-on-park-cash": {
       "group": "plan",
-      "template": "If {farmhand} parks at your loss stop, it sells your {asset} for {stable}, then stops trading.",
+      "template": "If your loss stop trips, {farmhand} sells your {asset} for {stable}, then stops trading.",
       "fields": [
         {
           "key": "farmhand",
@@ -2053,7 +2053,7 @@
     },
     "plan-exit-on-park-hold": {
       "group": "plan",
-      "template": "If {farmhand} parks at your loss stop, it stops trading and your {asset} stays in your vault.",
+      "template": "If your loss stop trips, {farmhand} stops trading. Your {asset} stays in your vault.",
       "fields": [
         {
           "key": "farmhand",
@@ -2337,7 +2337,7 @@
     },
     "sell-not-granted": {
       "group": "plan",
-      "template": "The permit has no live grant to sell an asset in the settings.",
+      "template": "No live permission lets it sell an asset in the settings.",
       "fields": []
     },
     "settings-invalid": {

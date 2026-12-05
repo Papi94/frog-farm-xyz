@@ -2,7 +2,7 @@ import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { formatUtc } from "@/lib/format";
-import { grantPermitProtection, protectionText, storedPermitSentence } from "@/lib/permit";
+import { grantPermitProtection, grantPriceCheckText, protectionText, storedPermitSentence } from "@/lib/permit";
 import { grantAuthority, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
 import { formatBpsPercent, formatSecondsDuration, formatUtcDay } from "./plan/catalogAdapter";
@@ -109,7 +109,7 @@ export function GrantPermit({ grant, config, state, compact = false, plainLimits
         ) : (
           <p>{retired && <strong>Retired contract: </strong>}{storedPermitSentence("The operator", grant, state, config)}</p>
         )}
-        <p className="small muted">{protectionText(protection)}</p>
+        <p className="small muted">{plainLimits ? grantPriceCheckText(grant, state, config) : protectionText(protection)}</p>
       </div>
       {retired ? (
         <div className="permit-retired-box" role="note" aria-label={`Retired permit #${grant.id.toString()} summary`}>

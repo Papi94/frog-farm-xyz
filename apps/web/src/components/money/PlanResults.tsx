@@ -337,7 +337,7 @@ function GrantBudgetBlock({
           ? "Over the configured cap"
           : `${remainingStr} ${symbol} remaining · ${
               grant.revoked
-                ? "Permission stopped on-chain"
+                ? "Limits stopped on-chain"
                 : `${remainingExecs} of ${grant.window.max} trades left per ${durationLabel(grant.window.seconds)}`
             }`
       }

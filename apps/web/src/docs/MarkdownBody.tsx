@@ -7,7 +7,7 @@ import { DocViz } from "./viz";
 const CALLOUT_META: Record<CalloutTone, { label: string; icon: string }> = {
   note: { label: "Note", icon: "journal" },
   rule: { label: "On-chain rule", icon: "shield" },
-  warning: { label: "Honest risk", icon: "alert" },
+  warning: { label: "Risk", icon: "alert" },
   soon: { label: "Coming soon", icon: "clock" },
 };
 

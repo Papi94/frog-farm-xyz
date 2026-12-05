@@ -516,7 +516,7 @@ describe("VaultActivityFeed (activity.v1)", () => {
       }),
     );
     const permitText = stripTags(permitHtml);
-    expect(permitText).toContain("Activity for permission #7");
+    expect(permitText).toContain("Activity for grant #7");
     expect(permitText).toContain("See full vault activity");
     // Unverified checks item never shows Matches your signed settings
     expect(permitText).toMatch(/Checking signature…|Signature did not verify/);

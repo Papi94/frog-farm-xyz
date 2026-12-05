@@ -5,20 +5,20 @@ eyebrow: Guide 4 of 9
 summary: How Weathervane, Trench Digger, Blue Chip, the News Gate, and Bring your own agent work.
 readTime: 3 min read
 art: pageAgents
-ctaLabel: Open Ready-made agents
+ctaLabel: Open Farmhands
 ctaHref: /farmhands
 ---
 
 ## Available Farmhands
 
-Every Farmhand runs inside the same on-chain permissions and protections as your own agent.
+Farmhands are ready-made, automated trading agents we run for you. Every Farmhand runs inside the same on-chain permissions and protections as your own agent. Today Weathervane and Trench Digger trade test Bitcoin on Hedera testnet and Base Sepolia.
 
 :::viz roster-full
 :::
 
 ## Hire one or start from a template
 
-- **Hire.** Open **Ready-made agents**, choose Weathervane or Trench Digger, set your limits, and sign. The hosted runner checks each hired vault every 5 minutes.
+- **Hire.** Open **Farmhands**, choose Weathervane or Trench Digger, set your limits, and sign. Frog Farm checks each hired vault every 5 minutes.
 - **Choose how the plan ends.** Weathervane can sell back to cash 24 hours before the plan ends. Trench Digger holds what it buys by default, or takes profit at a gain target you set.
 - **Start from a template.** Simplified versions of both strategies are template strategies for your own agent. They leave out some of the Farmhand's guards.
 
@@ -30,7 +30,7 @@ The News Gate pauses new buys during three conditions:
 
 - **Fed and CPI announcements:** pauses around scheduled Federal Reserve and CPI releases.
 - **USDC depeg:** pauses while USDC trades away from its dollar peg.
-- **Major crypto shocks:** pauses for 72 hours after major crypto market shocks.
+- **Large exchange hack:** pauses for 72 hours after a large exchange hack.
 
 :::callout note | Pauses only, never forces a trade
 The News Gate can only hold back a buy. It never starts or forces a buy or sell on its own.

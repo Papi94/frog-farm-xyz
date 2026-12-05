@@ -42,7 +42,11 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
       },
       {
         lead: "Protected by the News Gate.",
-        text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
+        text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack. Never forces a trade.",
+      },
+      {
+        lead: "Optional decision model.",
+        text: "Off by default. When you turn it on, it can veto a buy. It never starts a trade or blocks a sell.",
       },
       {
         lead: "Optional final-day exit.",
@@ -50,7 +54,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
       },
     ],
     riskNote:
-      "Honest risk: It can lose money, it lags simply holding during strong rallies, choppy markets cause repeated small losses, and its past edge came from a few large trend moves that may not repeat.",
+      "Risk: It can lose money. It lags simply holding during strong rallies. Choppy markets cause repeated small losses. Its best past results came from a few big trends. Those may not repeat.",
   },
   {
     id: "trench-digger",
@@ -80,7 +84,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
       },
       {
         lead: "Protected by the News Gate.",
-        text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks.",
+        text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after a large exchange hack.",
       },
       {
         lead: "Hold or take profit.",
@@ -91,24 +95,24 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
   {
     id: "blue-chip",
     name: "Blue Chip",
-    howItWorks: "10 tokenized stocks on Base, top 4 each month with volatility limit",
-    sells: "Yes",
+    howItWorks: "Planned for tokenized stocks on Base mainnet. Not built yet.",
+    sells: "Planned",
     availability: BLUE_CHIP_AVAILABILITY,
     shortLine:
-      "is a stocks Farmhand for 10 tokenized stocks on Base. It holds the 4 strongest each month with a volatility limit. Base mainnet only, coming later.",
-    lead: "Blue Chip is a monthly momentum Farmhand built for 10 tokenized stocks on Base.",
+      "is planned for tokenized stocks on Base mainnet. It is not built yet.",
+    lead: "Blue Chip is a planned Farmhand for tokenized stocks on Base mainnet. It is not built yet.",
     bullets: [
       {
-        lead: "Monthly top 4 selection.",
-        text: "Reviews 10 tokenized stocks on Base each month and holds the 4 strongest performers.",
+        lead: "Planned monthly selection.",
+        text: "The plan is to review a set of tokenized stocks each month and hold the strongest few.",
       },
       {
-        lead: "Volatility limit.",
-        text: "Caps exposure when volatility rises above its set threshold.",
+        lead: "Planned volatility limit.",
+        text: "The plan is to cut exposure when volatility rises.",
       },
       {
-        lead: "Base mainnet only, coming later.",
-        text: "Not active on testnets. Available only after Base mainnet launches.",
+        lead: "Base mainnet only.",
+        text: "Not on the testnets. It needs Base mainnet first.",
       },
     ],
   },

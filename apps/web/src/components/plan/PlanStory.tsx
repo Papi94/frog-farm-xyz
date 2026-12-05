@@ -206,7 +206,7 @@ function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: st
     (plan.settings?.exit?.mode === "takeProfit" || Boolean(plan.settings?.onPark));
   return {
     value: renderPlanHowItEndsLine(plan),
-    detail: hasRuleAboveDate && plan.endsAt ? `Permit ends ${formatUtcDay(plan.endsAt)}` : undefined,
+    detail: hasRuleAboveDate && plan.endsAt ? `Limits end ${formatUtcDay(plan.endsAt)}` : undefined,
   };
 }
 
@@ -376,7 +376,7 @@ export function PlanStory({
             tone={plan.state === "finished" ? "complete" : "progress"}
             label={`Day ${term.dayNow} of ${term.totalDays}`}
             rightHeader={`Ends ${term.endsLabel}`}
-            ariaLabel="Plan permission term progress"
+            ariaLabel="Plan term progress"
             ariaValueText={`Day ${term.dayNow} of ${term.totalDays}`}
           />
         )}

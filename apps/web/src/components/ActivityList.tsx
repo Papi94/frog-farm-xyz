@@ -82,8 +82,8 @@ export function groupActivityByAction(
       const pairs = [...new Set(grants.map((g) => `${meta(g.args.tokenIn as Address).symbol} to ${meta(g.args.tokenOut as Address).symbol}`))];
       summary = {
         title: revokes.length > 0
-          ? `You updated ${grants.length} ${grants.length === 1 ? "permission" : "permissions"}`
-          : `You signed ${grants.length} ${grants.length === 1 ? "permission" : "permissions"}`,
+          ? "You changed an agent's limits"
+          : "You signed an agent's limits",
         summary: pairs.length > 0
           ? `${pairs.join(", ")}.`
           : `${entry.items.length} on-chain setup steps confirmed in one transaction.`,
@@ -93,8 +93,8 @@ export function groupActivityByAction(
       };
     } else if (revokes.length > 0) {
       summary = {
-        title: `You stopped ${revokes.length} ${revokes.length === 1 ? "permission" : "permissions"}`,
-        summary: "Trading under these permissions is permanently stopped on-chain.",
+        title: "You stopped an agent",
+        summary: "Its limits are revoked on-chain. It cannot trade under them again.",
         label: "Stopped",
         kind: "danger",
         icon: "lock",

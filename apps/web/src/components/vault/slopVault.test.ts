@@ -119,7 +119,7 @@ describe("checks before trading (V1)", () => {
     expect(described.summary).toBe("All 3 checks passed");
     expect(described.items.map((item) => item.text)).toEqual([
       "Vault data matches the chain",
-      "Permission names this agent",
+      "Limits name this agent",
       "A check before trading",
     ]);
   });
@@ -149,14 +149,16 @@ describe("one result per vault (V2)", () => {
 });
 
 describe("limits at the top of the vault page", () => {
-  it("builds the can and cannot lines from the live signed grants in exact units", () => {
+  it("builds the header line from the live signed limits in exact units, in the final wording pattern", () => {
     const summary = loadSummary("trench-digger-take-profit");
-    const limits = describePlanLimits(summary);
+    const limits = describePlanLimits(summary, undefined, "Trench Digger");
     expect(limits).not.toBeNull();
-    expect(limits!.can).toBe(
-      "spend up to 50.00 tUSDC per trade and 200.00 tUSDC in total on tWBTC · sell up to 0.003223 tWBTC per trade and 0.003223 tWBTC in total for tUSDC · 2 trades every 6 hours · until Jan 3, 2027",
+    expect(limits!.headline).toBe(
+      "Trench Digger can spend up to 50 tUSDC per trade and 200 in total, and sell up to 0.003223 tWBTC per trade and 0.003223 in total, until Jan 3. It cannot withdraw.",
     );
-    expect(limits!.cannot).toBe("withdraw, change its limits, or trade any token except tUSDC and tWBTC");
+    expect(limits!.detail).toBe(
+      "Up to 2 trades every 6 hours. It also cannot change its limits or trade any token except tUSDC and tWBTC.",
+    );
     expect(limits!.used).toBe("150.00 tUSDC of 200.00 tUSDC · 0 tWBTC of 0.003223 tWBTC");
     expect(limits!.grants[0]).toContain("Grant #7 · buy · tUSDC to tWBTC · maxAmountPerTrade 50000000");
   });
@@ -177,8 +179,13 @@ describe("limits at the top of the vault page", () => {
       }),
     );
     const text = stripTags(html);
-    expect(text).toContain("Trench Digger can: spend up to 50.00 tUSDC per trade");
-    expect(text).toContain("Trench Digger cannot: withdraw, change its limits, or trade any token except tUSDC and tWBTC.");
+    expect(text).toContain("Trench Digger can spend up to 50 tUSDC per trade and 200 in total");
+    expect(text).toContain("It cannot withdraw.");
+    const withActions = stripTags(
+      renderToStaticMarkup(createElement(MoneyTiles, { summary, depositHref: "/vault#deposit", withdrawHref: "/withdraw" })),
+    );
+    expect(withActions).toContain("Only you can withdraw");
+    expect(withActions).not.toContain("Owner keys only");
     expect(html).toContain(`href="https://hashscan.io/testnet/address/${summary.vault}"`);
     expect(html).toContain('href="https://hashscan.io/testnet/address/0x058fE79CB5775d4b167920Ca6036B824805A9ABd"');
     expect(text).toContain("Chainlink BTC / USD testnet feed · tWBTC $52,976.10 · updated");
@@ -200,8 +207,8 @@ describe("overlap and permission names (V6, VP1)", () => {
 
   it("names the older plan and the one that keeps trading", () => {
     expect(describeOverlap(summary, formatFarmhandName)).toEqual({
-      text: "Older Farmhand permissions are still live. Stop them so only Trench Digger can trade.",
-      button: "Stop the older permissions",
+      text: "An older Farmhand still has live limits on this vault. Stop it so only Trench Digger can trade.",
+      button: "Stop the older agent",
     });
   });
 
@@ -281,7 +288,7 @@ describe("activity row copy (A5)", () => {
       (token) => (token.endsWith("1") ? { symbol: "tWBTC", decimals: 8 } : { symbol: "tUSDC", decimals: 6 }) as never,
     );
     // The on-chain minAmountOut is not always the price-check floor, so it is labelled as what it is.
-    expect(text.summary).toBe("Minimum received 24.90418 tUSDC · permission #2");
+    expect(text.summary).toBe("Minimum received 24.90418 tUSDC · grant #2");
     expect(text.summary).not.toMatch(/operator|Grant|enforced|Price check/);
   });
 });

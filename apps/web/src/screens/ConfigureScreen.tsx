@@ -2,15 +2,18 @@
 
 import Link from "next/link";
 import { art } from "@/art/manifest";
-import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
+import { useFarm, useSelectedVault } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
-import { ChainLabel, Notice, PageHeading, Status } from "@/components/ui";
-import { WEATHERVANE_STEPS } from "@/lib/farmhandRoster";
+import { ChainLabel, PageHeading, Status } from "@/components/ui";
+import { STRATEGY_ROSTER, WEATHERVANE_STEPS } from "@/lib/farmhandRoster";
 import { useFieldName } from "@/lib/hooks";
+import { farmhandHireHref } from "@/lib/selectedVault";
+
+const WEATHERVANE = STRATEGY_ROSTER.find((entry) => entry.id === "weathervane")!;
 
 /**
- * Honest read-only explainer of how Weathervane decides.
+ * Read-only explainer of how Weathervane decides.
  * Replaces the old browser-only settings form that was never sent to any Farmhand.
  * Real limits are signed on-chain separately on the Permissions screen.
  */
@@ -24,15 +27,9 @@ export function ConfigureScreen() {
       <PageHeading
         eyebrow="Farmhands · Strategy guide"
         title="How Weathervane works"
-        description="One strategy family across Frog Farm. Fixed rules lead, a signal score proposes moves, and your vault enforces every limit on-chain."
+        description="Weathervane follows rules, not predictions. Your vault checks every trade."
         actions={
-          config.factory ? (
-            <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/permissions", vault)}>
-              <Icon name="permit" /> Set permissions
-            </Link>
-          ) : (
-            <Status label={`Not deployed on ${config.name} yet`} kind="warning" />
-          )
+          config.factory ? undefined : <Status label={`Not deployed on ${config.name} yet`} kind="warning" />
         }
       />
 
@@ -54,20 +51,12 @@ export function ConfigureScreen() {
         </div>
       )}
 
-      <Notice kind="info">
-        This page is read-only. Strategy logic is built into Weathervane. Your vault limits, pairs, caps, and expiry are set on-chain on the Permissions screen.
-      </Notice>
-
       <div className="flow-two-columns">
         <section className="card flow-form-sheet">
           <div className="card-head">
             <div>
-              <span className="flow-form-kicker">
-                <Icon name="sprout" /> FOUR-STEP DECISION CHAIN
-              </span>
               <h2>How Weathervane decides</h2>
             </div>
-            <Status label="Read-only" kind="neutral" />
           </div>
 
           <ol className="strategy-step-list">
@@ -83,16 +72,16 @@ export function ConfigureScreen() {
           </ol>
 
           <div className="strategy-footnote">
-            <strong>Markets covered</strong>
+            <strong>Markets</strong>
             <p className="muted small">
-              Hedera: BTC and ETH. Base: BTC, ETH, and about 10 tokenized stocks once Base mainnet deploys. Every decision writes a signed activity entry in plain sentences.
+              Today: test Bitcoin on Hedera testnet and Base Sepolia. Every decision is a signed report in plain sentences.
             </p>
           </div>
 
           <div className="actions flow-form-actions">
             {config.factory && (
-              <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", vault)}>
-                <Icon name="permit" /> Set permissions
+              <Link className="game-btn game-btn-gold" href={farmhandHireHref(WEATHERVANE, vault)}>
+                <Icon name="permit" /> Hire Weathervane
               </Link>
             )}
             <Link className="game-btn game-btn-wood" href="/farmhands">
@@ -106,7 +95,7 @@ export function ConfigureScreen() {
             <SpotArt asset={art.weathervane} className="strategy-art-hero" />
             <h3>Weathervane</h3>
             <p className="muted small">
-              Rides the 50-day trend. In the market when the trend is up, in cash when it breaks. News can only make it hold back, never force a trade.
+              Follows the 50-day trend. Holds Bitcoin in uptrends, cash in downtrends. News can only make it hold back, never force a trade.
             </p>
           </section>
         </aside>

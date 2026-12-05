@@ -243,18 +243,18 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
       <header className="vault-ledger-rail">
         <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Signed reports</h2>
       </header>
-      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you sign a permission.</p> : (
+      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you sign an agent&apos;s limits.</p> : (
         <>
           <div className="report-toolbar">
             <p>{renderPlanCatalogLine("plan-activity-reports-note")}</p>
             {onGrant ? (
               <label className="report-grant">
-                Permission
+                Limits
                 <select value={grant.toString()} onChange={(event) => onGrant(BigInt(event.target.value))}>
                   {state.grants.map((item) => <option key={item.id.toString()} value={item.id.toString()}>#{item.id.toString()}</option>)}
                 </select>
               </label>
-            ) : <span className="report-meta">Permission #{grant.toString()}</span>}
+            ) : <span className="report-meta">Grant #{grant.toString()}</span>}
           </div>
           {!sessionAllowed ? <FieldLoading label="Updating reports for current wallet session" /> : query.isPending ? <FieldLoading label="Checking report signatures" /> : query.isError ? (
             <div className="report-controls" role="status">

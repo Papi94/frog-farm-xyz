@@ -172,7 +172,11 @@ describe("VaultProtectionsView", () => {
     expect(html).toContain("Relaxed");
     expect(html).toContain("Custom");
     // One price check figure for the pair, from the same token settings the vault enforces.
-    expect(html).toContain("Price check: up to 2% below Chainlink for the pair.");
+    expect(html).toContain("It is not a guarantee: a price feed can be stale. Your limits apply either way.");
+    expect(html).toContain("pair is the sum of both tokens, here up to 2% below Chainlink.");
+    expect(html).toContain("An extra layer against bad fills. Your limits apply either way.");
+    expect(html).toContain("Presets set how strict the price check is.");
+    expect(html).not.toContain("Enforced on-chain by your vault before every swap.");
     expect(html).toContain("adds up to 1% to the price check.");
     expect(html).toContain("Refuse prices older than 25 hours.");
     expect(html).toContain("This feed updates at least once a day.");
@@ -204,7 +208,8 @@ describe("VaultProtectionsView", () => {
     expect(guardedHtml).toContain("Valuation feed · Chainlink Coinbase NVDA token / USD");
     expect(guardedHtml).not.toContain("I understand");
     expect(guardedHtml).not.toContain("will not trade");
-    expect(guardedHtml).not.toContain("refuse");
+    // The off state never says an agent refuses to trade; the section intro's "refuses trades" is the vault's check.
+    expect(guardedHtml).not.toMatch(/(Farmhands?|agents?) (will |would )?refuse/i);
 
     const hederaInitial = createProtectionsDraft(hederaTestnetConfig, hederaVault, comingGuard);
     const hederaWithOff = {

@@ -250,7 +250,7 @@ export function FlowRevertedCard({
   );
 }
 
-/** Seconds to wait for the first signed check before showing the calm fallback line and Check again button. */
+/** Seconds to wait for the first signed report before showing the calm fallback line and Check again button. */
 export const WAKEUP_FALLBACK_SECONDS = 90;
 
 export type WakeupStepStatus = "done" | "active" | "pending";
@@ -352,7 +352,7 @@ export function deriveHireWakeupSteps(input: {
       : firstCheckStatus === "pending"
         ? "Starts after your settings are confirmed on-chain."
         : input.elapsedSeconds >= WAKEUP_FALLBACK_SECONDS
-          ? "Still waiting for the first signed check from your Farmhand."
+          ? "Still waiting for the first signed report from your Farmhand."
           : "Your Farmhand runs an immediate check and signs what it sees.";
 
   const firstCheckTag =
@@ -380,7 +380,7 @@ export function deriveHireWakeupSteps(input: {
     },
     {
       id: "first-check",
-      title: "First signed check",
+      title: "First signed report",
       detail: firstCheckDetail,
       tag: firstCheckTag,
       status: firstCheckStatus,
@@ -460,7 +460,7 @@ export function HireWakeupScene({
   const pillIcon = onChainStep.status === "done" && settingsStep.status === "done" ? "check" : "clock";
   const pillLabel =
     firstCheckStep.status === "done"
-      ? "First signed check live"
+      ? "First signed report live"
       : hasOnChainTrade
         ? "First trade on-chain"
         : onChainStep.status !== "done"
@@ -482,14 +482,14 @@ export function HireWakeupScene({
 
   const subtitle =
     firstCheckStep.status === "done"
-      ? "Your permissions are live on-chain and the first signed check is verified in your browser."
+      ? "Your permissions are live on-chain and the first signed report is verified in your browser."
       : hasOnChainTrade
-        ? `Your permissions are live on-chain and ${displayName} executed a trade. Still watching for a signed check.`
+        ? `Your permissions are live on-chain and ${displayName} executed a trade. Still watching for a signed report.`
         : onChainStep.status !== "done"
           ? "Waiting for your transaction to be recorded on-chain."
           : settingsStep.status !== "done"
             ? "Your permissions are recorded on-chain. Checking that your signed settings match the transaction."
-            : "Your permissions are live on-chain. Watching for the first signed check on your plan.";
+            : "Your permissions are live on-chain. Watching for the first signed report on your plan.";
 
   const spriteCaption =
     firstCheckStep.status === "done"

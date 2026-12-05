@@ -739,8 +739,8 @@ describe("PlanResults", () => {
     const overlapText = stripTags(
       renderToStaticMarkup(createElement(PlanResults, { summary: overlap, onStopOverlap: () => {} })),
     );
-    expect(overlapText).toMatch(/older .* (permission is|permissions are) still live\./);
-    expect(overlapText).toMatch(/Stop the older permissions?/);
+    expect(overlapText).toMatch(/older .* still (has|have) live limits on this vault\./i);
+    expect(overlapText).toMatch(/Stop the older agents?/);
     expect(overlapText).not.toContain("Hosted plan");
   });
 
@@ -760,7 +760,7 @@ describe("PlanResults", () => {
     const invalidText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: invalid })));
     expect(invalidText).toContain("Farmhand · settings invalid");
     expect(invalidText).toContain("This plan's settings didn't pass checks, so its Farmhand holds.");
-    expect(invalidText).toContain("The permit has no live grant to buy an asset in the settings.");
+    expect(invalidText).toContain("No live permission lets it buy an asset in the settings.");
     expect(invalidText).toContain("buy-not-granted");
     expect(invalidText).not.toContain("Trench Digger");
     expect(invalidText).not.toContain("Weathervane");
