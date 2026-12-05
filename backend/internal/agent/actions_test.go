@@ -51,6 +51,7 @@ type rigOptions struct {
 	mutate    func(c *agenttest.Chain)
 	ingestURL bool
 	guarded   bool // the pinned adapter is a guarded adapter
+	base      bool // the pinned Base Sepolia entry, with its real tokens and both adapters, in place of 296
 }
 
 func newRig(t *testing.T, o rigOptions) *actionRig {
@@ -78,12 +79,18 @@ func newRig(t *testing.T, o rigOptions) *actionRig {
 	r := &actionRig{t: t, chain: chain, opKey: opKey, repKey: repKey, stateDir: t.TempDir(), ingest: newFakeIngest(t), ix: ix}
 	srv, client := newRPCServer(t, chain)
 	r.rpc = srv
-	c, err := agent.Pinned().Select(296, true)
+	chainID := uint64(296)
+	if o.base {
+		chainID = 84532
+	}
+	c, err := agent.Pinned().Select(chainID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c = agenttest.Chain296(c)
-	c.Stable = agenttest.TUSDC
+	if !o.base {
+		c = agenttest.Chain296(c)
+		c.Stable = agenttest.TUSDC
+	}
 	c.BYOIngestURL = r.ingest.URL
 	if o.guarded {
 		c.Adapters = append([]agent.Adapter(nil), c.Adapters...)
