@@ -230,8 +230,11 @@ export type VaultOrigin =
   | { status: "unverified"; reason: string; partial?: true };
 
 export interface VerifyVaultOriginOptions {
-  /** Optional known creation block hint; verified directly on-chain in 1 eth_getLogs call before falling back. */
-  hintBlock?: bigint;
+  /**
+   * Optional known creation block hint (or lazy resolver) for pre-hardening factories without `isVault`.
+   * Only consulted after `factoryIsVault` cannot answer, and verified directly on-chain in 1 eth_getLogs call.
+   */
+  hintBlock?: bigint | (() => Promise<bigint | undefined>);
   /** Optional upper bound (e.g. earliest known vault activity block) prioritized before newer blocks. */
   upperBoundBlock?: bigint;
 }
@@ -275,9 +278,13 @@ export async function verifyVaultOrigin(
     args: { vault?: Address; owner?: Address };
   }): boolean => Boolean(!log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault) && log.args.owner);
 
-  // Fast trustless fallback for pre-hardening factories: if we have a creation-block hint (explicit or cached),
-  // confirm the exact VaultCreated log directly against RPC in one eth_getLogs call.
-  const candidateHint = options?.hintBlock ?? readCachedOriginBlock(config.id, factory, vault);
+  // Fast trustless fallback for pre-hardening factories: if we have a creation-block hint (explicit, cached, or
+  // lazily resolved from the indexer), confirm the exact VaultCreated log directly against RPC in one eth_getLogs call.
+  const cachedHint = readCachedOriginBlock(config.id, factory, vault);
+  const candidateHint =
+    typeof options?.hintBlock === "bigint"
+      ? options.hintBlock
+      : cachedHint ?? (typeof options?.hintBlock === "function" ? await options.hintBlock() : undefined);
   if (candidateHint !== undefined && (config.factoryDeployBlock === undefined || candidateHint >= config.factoryDeployBlock)) {
     try {
       const hintLogs = await client.getLogs({

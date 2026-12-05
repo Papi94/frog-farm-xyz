@@ -9,7 +9,8 @@ import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
-import { DepositForm } from "@/components/DepositForm";
+import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
+import { FaucetCard, useLowGasContext } from "@/components/FaucetCard";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
@@ -46,6 +47,7 @@ import {
   reportRecordKey,
   resolveOlderOverlapGrants,
   resolvePlanGrantsFromState,
+  resolveVaultNowSeconds,
   toPlanFills,
   type ExecutionRefreshState,
 } from "@/components/vault/vaultAdapters";
@@ -550,7 +552,6 @@ function VaultBody({
   const pairAgentHref = `${hireBaseHref}&operator=custom`;
   const fullActivityHref = `${vaultHref("/vault", vault)}&tab=activity`;
 
-  const isUnverifiedOrigin = scope.origin.data?.status === "unverified";
   const originView = useMemo<OriginStatusView>(() => {
     if (scope.origin.isLoading) return { status: "checking" };
     if (scope.origin.error) {
@@ -575,6 +576,7 @@ function VaultBody({
     if (scope.origin.data?.status === "verified") return { status: "verified" };
     return { status: "checking" };
   }, [scope.origin, watched, vault]);
+  const originVerified = originView.status === "verified";
 
   const grantPool = useMemo(
     () => (completeHosted.complete ? completeHosted.grants : (state?.grants ?? [])),
@@ -583,18 +585,18 @@ function VaultBody({
   const grantPoolNow = completeHosted.complete ? completeHosted.nowSeconds : (state?.nowSeconds ?? 0n);
 
   const handleStopOverlap = useCallback(() => {
-    if (!summaryData || isUnverifiedOrigin) return;
+    if (!summaryData || !originVerified) return;
     const grants = resolveOlderOverlapGrants(summaryData, grantPool, grantPoolNow);
     if (scope.verified && grants.length > 0) {
       stopRevoke.open(grants);
       return;
     }
     router.push(vaultHref("/revoke", vault));
-  }, [summaryData, isUnverifiedOrigin, scope.verified, grantPool, grantPoolNow, stopRevoke, router, vault]);
+  }, [summaryData, originVerified, scope.verified, grantPool, grantPoolNow, stopRevoke, router, vault]);
 
   const handleMoneyAction = useCallback(
     (moneyAction: MoneyActionKind) => {
-      if (isUnverifiedOrigin) return;
+      if (!originVerified) return;
       switch (moneyAction) {
         case "deposit":
           openStock();
@@ -641,7 +643,7 @@ function VaultBody({
       }
     },
     [
-      isUnverifiedOrigin,
+      originVerified,
       scope.verified,
       openStock,
       router,
@@ -655,7 +657,16 @@ function VaultBody({
     ],
   );
 
-  const nowSeconds = state?.nowSeconds ?? (summaryData ? BigInt(summaryData.asOf.time) : 0n);
+  // Wall-clock reference for stale-summary detection when RPC state is deferred (e.g. disconnected Overview visitor).
+  const [wallClockMs, setWallClockMs] = useState<number>(0);
+  useEffect(() => {
+    const syncClock = () => setWallClockMs(Date.now());
+    syncClock();
+    const timer = window.setInterval(syncClock, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const effectiveWallClockMs = Math.max(wallClockMs, summaryQuery.dataUpdatedAt);
+  const nowSeconds = resolveVaultNowSeconds(state?.nowSeconds, effectiveWallClockMs);
 
   const summaryStatus = indexerViewStatus(summaryQuery);
   useEffect(() => {
@@ -793,8 +804,8 @@ function VaultBody({
         nowSeconds={nowSeconds}
         summary={summaryView}
         origin={originView}
-        onDeposit={isUnverifiedOrigin ? undefined : openStock}
-        withdrawHref={isUnverifiedOrigin ? undefined : withdrawHref}
+        onDeposit={originVerified ? openStock : undefined}
+        withdrawHref={originVerified ? withdrawHref : undefined}
         onRefreshAll={refreshAll}
         fallbackHero={state ? <Summary scope={scope} state={state} onStock={openStock} /> : undefined}
       />
@@ -853,11 +864,11 @@ function VaultBody({
             tokens={stateTokenMeta}
             tokenPricing={stateTokenPricing}
             verifiedActivityReports={mergedVerifiedReports}
-            onMoneyAction={isUnverifiedOrigin ? undefined : handleMoneyAction}
-            onStopOverlap={isUnverifiedOrigin ? undefined : handleStopOverlap}
+            onMoneyAction={originVerified ? handleMoneyAction : undefined}
+            onStopOverlap={originVerified ? handleStopOverlap : undefined}
             hireHref={hireBaseHref}
             pairAgentHref={pairAgentHref}
-            onOpenBalances={isUnverifiedOrigin ? undefined : openStock}
+            onOpenBalances={originVerified ? openStock : undefined}
             onOpenFullActivity={() => selectTab("activity")}
             fullActivityHref={fullActivityHref}
           />
@@ -1121,43 +1132,55 @@ function StockBarnCard({
     [state.tokens, walletBalances.data, config.tokens],
   );
   const hasActiveFarmhand = activeGrants(state).length > 0;
+  const walletNeedsTokens = needsDepositTokens(config, depositTokens, account);
+  const { lowGas, balanceLabel, refetch: refetchNativeBalance } = useLowGasContext(config, account);
+  const showInlineFaucet = walletNeedsTokens || lowGas;
+  const lowGasNote = lowGas && balanceLabel
+    ? `Your wallet has ${balanceLabel}. Get test funds for gas and demo tokens.`
+    : undefined;
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
     void walletBalances.refetch();
+    refetchNativeBalance();
     if (customAddress.trim()) void customQuery.refetch();
-  }, [scope.state, walletBalances, customQuery, customAddress]);
+  }, [scope.state, walletBalances, refetchNativeBalance, customQuery, customAddress]);
 
   return (
-    <DepositForm
-      config={config}
-      vault={state.address}
-      vaultName={scope.name}
-      vaultOwner={state.owner}
-      account={account}
-      onChain={canSign}
-      verified={verified}
-      isOwner={isOwner}
-      hasActiveFarmhand={hasActiveFarmhand}
-      hasGuardedAdapter={hasGuardedAdapter}
-      tokens={depositTokens}
-      walletBalancesLoading={walletBalances.isLoading}
-      customAddress={customAddress}
-      onCustomAddressChange={setCustomAddress}
-      customToken={customQuery.data ?? null}
-      customLoading={customQuery.isFetching}
-      customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
-      prepare={prepare}
-      simulate={simulate}
-      send={send}
-      onAllowToken={allowToken}
-      onConfirmed={refresh}
-      onRefresh={refresh}
-      onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-      sectionRef={sectionRef}
-      initialSelection={initialDepositToken}
-      initialAmount={initialDepositAmount}
-    />
+    <>
+      {!showInlineFaucet && <FaucetCard variant="card" onClaimed={refresh} />}
+      <DepositForm
+        config={config}
+        vault={state.address}
+        vaultName={scope.name}
+        vaultOwner={state.owner}
+        account={account}
+        onChain={canSign}
+        verified={verified}
+        isOwner={isOwner}
+        hasActiveFarmhand={hasActiveFarmhand}
+        hasGuardedAdapter={hasGuardedAdapter}
+        tokens={depositTokens}
+        walletBalancesLoading={walletBalances.isLoading}
+        customAddress={customAddress}
+        onCustomAddressChange={setCustomAddress}
+        customToken={customQuery.data ?? null}
+        customLoading={customQuery.isFetching}
+        customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
+        prepare={prepare}
+        simulate={simulate}
+        send={send}
+        onAllowToken={allowToken}
+        onConfirmed={refresh}
+        onRefresh={refresh}
+        onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
+        faucetSlot={showInlineFaucet ? <FaucetCard variant="inline" contextNote={lowGasNote} onClaimed={refresh} /> : undefined}
+        forceFaucetSlot={lowGas}
+        sectionRef={sectionRef}
+        initialSelection={initialDepositToken}
+        initialAmount={initialDepositAmount}
+      />
+    </>
   );
 }
 

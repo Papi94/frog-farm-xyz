@@ -278,4 +278,55 @@ describe("verifyActivityReports revocation time, fail-closed rejections, and cac
     expect(readContract).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("bypasses a cached non-revoked grant snapshot immediately when a stop item appears within the 30s cache window", async () => {
+    const fetch = vi.fn(async () => Response.json(activeAuthorization));
+    vi.stubGlobal("fetch", fetch);
+    const readContract = vi
+      .fn()
+      .mockResolvedValueOnce({ operator, revoked: false })
+      .mockResolvedValueOnce({ operator, revoked: true });
+    const getLogs = vi.fn().mockResolvedValue([
+      { blockHash: "0x3333333333333333333333333333333333333333333333333333333333333333" },
+    ]);
+    const getBlock = vi.fn().mockResolvedValue({ timestamp: issuedAt - 5n });
+    const getBlockNumber = vi.fn().mockResolvedValue(43930000n);
+    const client = { readContract, getLogs, getBlock, getBlockNumber } as unknown as PublicClient;
+
+    const initial = await verifyActivityReports(
+      client,
+      config,
+      vault,
+      [checksItem],
+      new AbortController().signal,
+      issuedAt + 60n,
+      {
+        activePlanGrantIds: new Set([record.report.grantId]),
+        verifiedSettingsHash: settingsHash,
+        nowMs: 3_000_000,
+      },
+    );
+    expect(initial.get(key)?.result.status).toBe("verified");
+    expect(readContract).toHaveBeenCalledTimes(1);
+
+    const afterStop = await verifyActivityReports(
+      client,
+      config,
+      vault,
+      [stopItem, checksItem],
+      new AbortController().signal,
+      issuedAt + 65n,
+      {
+        activePlanGrantIds: new Set([record.report.grantId]),
+        verifiedSettingsHash: settingsHash,
+        nowMs: 3_005_000, // Only 5s later (well within the 30s TTL)
+      },
+    );
+    expect(readContract).toHaveBeenCalledTimes(2);
+    expect(afterStop.get(key)?.result).toMatchObject({
+      status: "failed",
+      verified: false,
+      failureCode: "grant-revoked",
+    });
+  });
 });

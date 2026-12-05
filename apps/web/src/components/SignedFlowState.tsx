@@ -264,7 +264,7 @@ export interface HireWakeupStep {
 }
 
 export interface WakeupExecutionSummary {
-  side: "buy" | "sell";
+  side: "buy" | "sell" | "swap";
   amountInLabel: string;
   amountOutLabel: string;
   txHash: Hex;
@@ -506,7 +506,9 @@ export function HireWakeupScene({
     hasOnChainTrade && latestExecution
       ? latestExecution.side === "buy"
         ? `Bought ${latestExecution.amountOutLabel} for ${latestExecution.amountInLabel}`
-        : `Sold ${latestExecution.amountInLabel} for ${latestExecution.amountOutLabel}`
+        : latestExecution.side === "sell"
+          ? `Sold ${latestExecution.amountInLabel} for ${latestExecution.amountOutLabel}`
+          : `Swapped ${latestExecution.amountInLabel} for ${latestExecution.amountOutLabel}`
       : null;
   const executionUrl =
     hasOnChainTrade && latestExecution ? explorerUrl(config, "tx", latestExecution.txHash) : undefined;
