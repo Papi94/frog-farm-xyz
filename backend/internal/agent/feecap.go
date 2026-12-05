@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
@@ -14,16 +15,21 @@ const (
 	// HoldGasPriceAboveCap: the legacy gas price, or the EIP-1559 base fee, is above the fee cap. The agent does not
 	// underpay a legacy relay and does not sign a transaction that cannot be included.
 	HoldGasPriceAboveCap = "gas-price-above-cap"
-	// HoldGasCostAboveBudget: gas limit × signed fee cap is above the per-trade fee budget.
+	// HoldGasCostAboveBudget: gas limit × signed fee cap, plus the L1 data fee estimate on an OP-stack chain, is above
+	// the per-trade fee budget.
 	HoldGasCostAboveBudget = "gas-cost-above-budget"
 )
 
 // FeeCap is the most execute_trade pays for gas on one chain. MaxFeePerGasWei bounds the signed legacy gas price or
-// EIP-1559 maxFeePerGas; MaxTradeFeeWei bounds ExecuteGasLimit × that price. Neither covers an L2's L1 data fee,
-// such as Base's, which the sequencer charges on top of the execution gas.
+// EIP-1559 maxFeePerGas; MaxTradeFeeWei bounds ExecuteGasLimit × that price plus, on an OP-stack chain such as Base,
+// the L1 data fee the sequencer charges on top of the execution gas (l1fee.go).
 type FeeCap struct {
 	MaxFeePerGasWei *big.Int
 	MaxTradeFeeWei  *big.Int
+	// L1DataFee marks an OP-stack chain: every execute pays an L1 data fee, estimated from L1FeeOracle's getL1Fee
+	// before signing. With L1DataFee set and no oracle, every execute_trade holds with l1-fee-unavailable.
+	L1DataFee   bool
+	L1FeeOracle common.Address
 }
 
 // pinnedFeeCaps are the hard ceilings compiled into this binary, by chain ID. The per-gas caps match the house
@@ -33,8 +39,10 @@ type FeeCap struct {
 var pinnedFeeCaps = map[uint64]FeeCap{
 	// Hedera testnet: eth_gasPrice is in weibars; hashio quotes about 1.8e12. 320,000 gas × 4e12 = 1.28 HBAR.
 	296: {MaxFeePerGasWei: big.NewInt(4_000_000_000_000), MaxTradeFeeWei: big.NewInt(1_280_000_000_000_000_000)},
-	// Base Sepolia: 1 gwei, far above the usual base fee. 600,000 gas × 1 gwei = 0.0006 ETH, before the L1 data fee.
-	84532: {MaxFeePerGasWei: big.NewInt(1_000_000_000), MaxTradeFeeWei: big.NewInt(600_000_000_000_000)},
+	// Base Sepolia: 1 gwei, far above the usual base fee. 600,000 gas × 1 gwei = 0.0006 ETH, and the L1 data fee
+	// estimate shares that budget, so a quote at the full cap holds once any L1 fee is added.
+	84532: {MaxFeePerGasWei: big.NewInt(1_000_000_000), MaxTradeFeeWei: big.NewInt(600_000_000_000_000),
+		L1DataFee: true, L1FeeOracle: OPStackGasPriceOracle},
 }
 
 // PinnedFeeCap returns the hard fee ceiling for a chain, or false when the binary pins none.
@@ -43,7 +51,8 @@ func PinnedFeeCap(chainID uint64) (FeeCap, bool) {
 	if !ok {
 		return FeeCap{}, false
 	}
-	return FeeCap{MaxFeePerGasWei: new(big.Int).Set(c.MaxFeePerGasWei), MaxTradeFeeWei: new(big.Int).Set(c.MaxTradeFeeWei)}, true
+	return FeeCap{MaxFeePerGasWei: new(big.Int).Set(c.MaxFeePerGasWei), MaxTradeFeeWei: new(big.Int).Set(c.MaxTradeFeeWei),
+		L1DataFee: c.L1DataFee, L1FeeOracle: c.L1FeeOracle}, true
 }
 
 // resolveFeeCap returns the effective fee cap: the pinned one, lowered by the operator's overrides. An override must
@@ -82,8 +91,9 @@ func resolveFeeCap(chainID uint64, maxFee, maxTradeFee *big.Int) (FeeCap, error)
 // capFee applies the fee cap to a quote, like the house executor (internal/exec Executor.GasPrice). A legacy quote
 // above the cap holds: a legacy relay rejects an underpriced transaction, so the agent never lowers it.
 // An EIP-1559 quote is clipped to the cap and its tip, when there is one (practice
-// mode prices without a tip), to the clipped fee cap; it holds only when the base fee is already above the cap. Then gasLimit × the signed fee cap must be within the trade budget. The returned price and
-// tip are what the transaction is signed with.
+// mode prices without a tip), to the clipped fee cap; it holds only when the base fee is already above the cap. Then
+// gasLimit × the signed fee cap must be within the trade budget; on an OP-stack chain execute_trade checks the budget
+// again with the L1 data fee added (withinBudget). The returned price and tip are what the transaction is signed with.
 func capFee(c FeeCap, legacy bool, gasLimit uint64, price, tip *big.Int, head *types.Header) (outPrice, outTip *big.Int, hold string) {
 	if c.MaxFeePerGasWei == nil || c.MaxTradeFeeWei == nil {
 		return nil, nil, HoldFeeCapNotPinned
@@ -107,10 +117,19 @@ func capFee(c FeeCap, legacy bool, gasLimit uint64, price, tip *big.Int, head *t
 			}
 		}
 	}
-	if new(big.Int).Mul(outPrice, new(big.Int).SetUint64(gasLimit)).Cmp(c.MaxTradeFeeWei) > 0 {
+	if !withinBudget(c, gasLimit, outPrice, nil) {
 		return nil, nil, HoldGasCostAboveBudget
 	}
 	return outPrice, outTip, ""
+}
+
+// withinBudget reports whether gasLimit × price + l1Fee is at most the per-trade fee budget. A nil l1Fee is zero.
+func withinBudget(c FeeCap, gasLimit uint64, price, l1Fee *big.Int) bool {
+	cost := new(big.Int).Mul(price, new(big.Int).SetUint64(gasLimit))
+	if l1Fee != nil {
+		cost.Add(cost, l1Fee)
+	}
+	return cost.Cmp(c.MaxTradeFeeWei) <= 0
 }
 
 // CheckFeeCap reports whether operator overrides are valid for a chain: positive and at most the pinned ceiling.
