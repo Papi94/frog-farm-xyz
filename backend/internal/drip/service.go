@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -447,8 +448,13 @@ func (s *Service) precheckLocked(addr common.Address, ipKey string, reserve *big
 	return nil
 }
 
+// cooldownLocked applies the two claim limits. The primary one is per wallet: one counted drip per address per
+// AddressCooldown (address-cooldown). The looser one is per network connection, against abuse: at most IPMaxClaims
+// counted drips per client IP per IPCooldown (ip-cooldown), so testers sharing an office or VPN are not refused one
+// after another. Both are read from the persisted drip log, so they survive restarts.
 func (s *Service) cooldownLocked(addr common.Address, ipKey string, now time.Time) *Refusal {
-	var byAddr, byIP *Record
+	var byAddr *Record
+	var byIP []time.Time
 	for _, rec := range s.store.All() {
 		if !rec.counts() {
 			continue
@@ -457,17 +463,20 @@ func (s *Service) cooldownLocked(addr common.Address, ipKey string, now time.Tim
 			byAddr = rec
 		}
 		if ipKey != "" && rec.IPHash == ipKey && now.Sub(rec.CreatedAt) < s.cfg.IPCooldown {
-			byIP = rec
+			byIP = append(byIP, rec.CreatedAt)
 		}
 	}
 	if byAddr != nil {
 		next := byAddr.CreatedAt.Add(s.cfg.AddressCooldown)
-		return &Refusal{HTTPStatus: 429, Code: "address-cooldown", Message: "this address already received test funds; one drip per address per day",
+		return &Refusal{HTTPStatus: 429, Code: "address-cooldown", Message: "this wallet already received test funds today; one drip per wallet per day",
 			RetryAfter: next.Sub(now), NextEligibleAt: next, Drip: byAddr.clone()}
 	}
-	if byIP != nil {
-		next := byIP.CreatedAt.Add(s.cfg.IPCooldown)
-		return &Refusal{HTTPStatus: 429, Code: "ip-cooldown", Message: "test funds were already sent to a request from your network today",
+	if limit := s.cfg.IPMaxClaims; limit > 0 && len(byIP) >= limit {
+		// The network may claim again once enough of its drips leave the window to bring it under the limit.
+		slices.SortFunc(byIP, func(a, b time.Time) int { return a.Compare(b) })
+		next := byIP[len(byIP)-limit].Add(s.cfg.IPCooldown)
+		return &Refusal{HTTPStatus: 429, Code: "ip-cooldown",
+			Message:    fmt.Sprintf("too many claims from this network today; at most %d per network per day", limit),
 			RetryAfter: next.Sub(now), NextEligibleAt: next}
 	}
 	return nil

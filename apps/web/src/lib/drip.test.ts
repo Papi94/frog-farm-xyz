@@ -265,6 +265,12 @@ describe("PR #70 drip API client and error catalog", () => {
     }
   });
 
+  it("says which claim limit hit: the wallet, or the network", () => {
+    expect(dripErrorMessage("address-cooldown")).toBe("This wallet already received test funds today. Try again later.");
+    expect(dripErrorMessage("ip-cooldown")).toBe("Too many claims from this network today. Try again later.");
+    expect(dripErrorMessage("ip-cooldown", { retryAfterSeconds: 3600 })).toMatch(/^Too many claims from this network today\. Try again in /);
+  });
+
   it("maps every PR #70 error code (400, 403, 409, 429, 502, 503) to short plain copy without banned words", () => {
     const codes = [
       "bad-request",

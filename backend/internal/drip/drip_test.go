@@ -547,28 +547,90 @@ func TestAddressCooldownPersistsAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestIPCooldown(t *testing.T) {
-	h := newHarness(t, nil)
-	if r := h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"); r.code != 200 {
-		t.Fatalf("first: %d %s", r.code, r.raw)
+// TestNetworkLimit: the per-network limit is looser than the per-wallet one. One connection (an office or VPN) gets up
+// to ipMaxClaims drips a day, each to a different wallet; the next is ip-cooldown, with the next eligible time when its
+// oldest drip leaves the window. It survives a restart, groups IPv6 by /64, and never stores the raw IP.
+func TestNetworkLimit(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.HourlyCap, c.DailyCap, c.MinBalance = "1000", "1000", "1" })
+	if h.svc.cfg.IPMaxClaims != DefaultIPMaxClaims || DefaultIPMaxClaims != 5 {
+		t.Fatalf("ipMaxClaims default %d", h.svc.cfg.IPMaxClaims)
 	}
-	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"), 429, "ip-cooldown")
-	// IPv6: one /64 is one client.
-	if r := h.drip(freshAddr(t).Hex(), "good", "2001:db8:1:2::1"); r.code != 200 {
-		t.Fatalf("v6: %d %s", r.code, r.raw)
+	first := h.clk.now()
+	for i := 0; i < DefaultIPMaxClaims; i++ {
+		if r := h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"); r.code != 200 {
+			t.Fatalf("claim %d from one network: %d %s", i+1, r.code, r.raw)
+		}
+		h.clk.add(time.Minute)
 	}
-	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "2001:db8:1:2:ffff::9"), 429, "ip-cooldown")
+	r := h.drip(freshAddr(t).Hex(), "good", "203.0.113.7")
+	wantErr(t, r, 429, "ip-cooldown")
+	if msg, _ := r.body["message"].(string); !strings.Contains(msg, "too many claims from this network today") {
+		t.Fatalf("message %q", msg)
+	}
+	if next, _ := r.body["nextEligibleAt"].(string); next != first.Add(24*time.Hour).UTC().Format(time.RFC3339) {
+		t.Fatalf("nextEligibleAt %q, want the first drip plus 24 h", next)
+	}
+	// Another network is not affected.
+	if r := h.drip(freshAddr(t).Hex(), "good", "203.0.113.8"); r.code != 200 {
+		t.Fatalf("other network: %d %s", r.code, r.raw)
+	}
 	h.restart()
+	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"), 429, "ip-cooldown")
+	// When the first drip leaves the window, one more claim fits.
+	h.clk.add(first.Add(24*time.Hour + time.Second).Sub(h.clk.now()))
+	if r := h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"); r.code != 200 {
+		t.Fatalf("after the oldest drip left the window: %d %s", r.code, r.raw)
+	}
 	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"), 429, "ip-cooldown")
 	// The raw IP is never stored.
 	b, _ := os.ReadFile(filepath.Join(h.dir, logName))
-	if bytes.Contains(b, []byte("203.0.113.7")) || bytes.Contains(b, []byte("2001:db8")) {
+	if bytes.Contains(b, []byte("203.0.113.7")) {
 		t.Fatal("raw IP in the drip log")
 	}
 }
 
+// TestNetworkLimitConfig: ipMaxClaims 1 is the old one-per-connection rule, IPv6 counts per /64, and an
+// out-of-range value is refused.
+func TestNetworkLimitConfig(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.IPMaxClaims = 1 })
+	if r := h.drip(freshAddr(t).Hex(), "good", "2001:db8:1:2::1"); r.code != 200 {
+		t.Fatalf("v6: %d %s", r.code, r.raw)
+	}
+	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "2001:db8:1:2:ffff::9"), 429, "ip-cooldown")
+	b, _ := os.ReadFile(filepath.Join(h.dir, logName))
+	if bytes.Contains(b, []byte("2001:db8")) {
+		t.Fatal("raw IP in the drip log")
+	}
+	for _, n := range []int{-1, MaxIPMaxClaims + 1} {
+		c := baseConfig(t.TempDir())
+		c.IPMaxClaims = n
+		if _, err := c.Settings(); err == nil || !strings.Contains(err.Error(), "ipMaxClaims") {
+			t.Errorf("ipMaxClaims %d: %v", n, err)
+		}
+	}
+}
+
+// TestWalletLimitIsPrimary: a wallet gets one drip a day whatever network it asks from, and the refusal says the
+// wallet limit hit.
+func TestWalletLimitIsPrimary(t *testing.T) {
+	h := newHarness(t, nil)
+	to := freshAddr(t).Hex()
+	if r := h.drip(to, "good", "203.0.113.7"); r.code != 200 {
+		t.Fatalf("first: %d %s", r.code, r.raw)
+	}
+	for _, ip := range []string{"203.0.113.7", "198.51.100.20"} {
+		r := h.drip(to, "good", ip)
+		wantErr(t, r, 429, "address-cooldown")
+		if msg, _ := r.body["message"].(string); !strings.Contains(msg, "this wallet already received test funds today") {
+			t.Fatalf("message %q", msg)
+		}
+	}
+	h.restart()
+	wantErr(t, h.drip(to, "good", "198.51.100.21"), 429, "address-cooldown")
+}
+
 func TestIgnoresSpoofedIPHeaderWhenNotTrusted(t *testing.T) {
-	h := newHarness(t, func(c *Config) { c.TrustCloudflareIP = false })
+	h := newHarness(t, func(c *Config) { c.TrustCloudflareIP = false; c.IPMaxClaims = 1 })
 	if r := h.drip(freshAddr(t).Hex(), "good", "203.0.113.7"); r.code != 200 {
 		t.Fatalf("first: %d %s", r.code, r.raw)
 	}

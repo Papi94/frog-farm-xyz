@@ -1,10 +1,10 @@
 // Package drip is the testnet tester funding drip: one request sends a tester's address a small amount of the native
 // coin (HBAR on Hedera testnet) and fixed amounts of the demo tokens from a hot wallet, with no signature from the
-// tester. Every abuse control is enforced here, on the server: a Cloudflare Turnstile check, one drip per address and
-// per client IP per cooldown (persisted across restarts), hourly and daily caps on what leaves the hot wallet, a
-// refusal list and a contract-address refusal, and a kill switch (config, a pause file, and a balance floor). Drips run
-// one at a time on a single worker, so the hot wallet's nonces are serialized, and every transaction is recorded
-// before it is broadcast so a retry or a restart can never pay twice.
+// tester. Every abuse control is enforced here, on the server: a Cloudflare Turnstile check, one drip per wallet
+// address per cooldown and at most ipMaxClaims (default 5) per client IP (both persisted across restarts), hourly and
+// daily caps on what leaves the hot wallet, a refusal list and a contract-address refusal, and a kill switch (config,
+// a pause file, and a balance floor). Drips run one at a time on a single worker, so the hot wallet's nonces are
+// serialized, and every transaction is recorded before it is broadcast so a retry or a restart can never pay twice.
 //
 // TESTNET ONLY. Config refuses any chain that is not a known testnet.
 package drip
@@ -56,8 +56,13 @@ type Config struct {
 	Faucet string        `json:"faucet,omitempty"`
 	Tokens []TokenConfig `json:"tokens"`
 
+	// AddressCooldownSeconds is the primary limit: one drip per wallet address per window. Default 86400.
 	AddressCooldownSeconds int64 `json:"addressCooldownSeconds,omitempty"`
-	IPCooldownSeconds      int64 `json:"ipCooldownSeconds,omitempty"`
+	// IPCooldownSeconds and IPMaxClaims are the looser anti-abuse limit per network connection: at most IPMaxClaims
+	// drips per client IP (IPv6 per /64) per IPCooldownSeconds, so a shared office or VPN can still serve several
+	// testers. Defaults 86400 and 5; IPMaxClaims 1 gives the old one-per-connection rule.
+	IPCooldownSeconds int64 `json:"ipCooldownSeconds,omitempty"`
+	IPMaxClaims       int   `json:"ipMaxClaims,omitempty"`
 	// HourlyCap and DailyCap bound what leaves the hot wallet (value plus the most each transaction can cost in
 	// gas), in whole native coins, over rolling windows. Defaults "100" and "400".
 	HourlyCap string `json:"hourlyCap,omitempty"`
@@ -124,6 +129,7 @@ type Settings struct {
 	Tokens          []Token
 	AddressCooldown time.Duration
 	IPCooldown      time.Duration
+	IPMaxClaims     int
 	HourlyCap       *big.Int
 	DailyCap        *big.Int
 	MinBalance      *big.Int
@@ -238,6 +244,14 @@ func (c Config) Settings() (Settings, error) {
 	}
 	s.AddressCooldown = seconds(c.AddressCooldownSeconds, 86400)
 	s.IPCooldown = seconds(c.IPCooldownSeconds, 86400)
+	switch {
+	case c.IPMaxClaims == 0:
+		s.IPMaxClaims = DefaultIPMaxClaims
+	case c.IPMaxClaims < 0 || c.IPMaxClaims > MaxIPMaxClaims:
+		return s, fmt.Errorf("ipMaxClaims must be between 1 and %d", MaxIPMaxClaims)
+	default:
+		s.IPMaxClaims = c.IPMaxClaims
+	}
 	if s.HourlyCap, err = units.Parse(or(c.HourlyCap, "100"), nativeDecimals); err != nil {
 		return s, fmt.Errorf("hourlyCap: %w", err)
 	}

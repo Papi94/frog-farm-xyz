@@ -108,7 +108,7 @@ func run() error {
 	args := []any{"chainId", cfg.ChainID, "hotWallet", signer.Address().Hex(), "listen", cfg.Listen, "enabled", cfg.Enabled,
 		"native", units.Format(cfg.NativeAmount, 18) + " " + cfg.NativeSymbol,
 		"hourlyCap", units.Format(cfg.HourlyCap, 18), "dailyCap", units.Format(cfg.DailyCap, 18), "minBalance", units.Format(cfg.MinBalance, 18),
-		"addressCooldown", cfg.AddressCooldown, "ipCooldown", cfg.IPCooldown, "turnstile", cfg.Turnstile.Required, "trustCloudflareIP", cfg.TrustCFIP}
+		"addressCooldown", cfg.AddressCooldown, "ipCooldown", cfg.IPCooldown, "ipMaxClaims", cfg.IPMaxClaims, "turnstile", cfg.Turnstile.Required, "trustCloudflareIP", cfg.TrustCFIP}
 	for _, t := range eff.Tokens {
 		args = append(args, t.Symbol, units.Format(t.Amount, t.Decimals))
 	}

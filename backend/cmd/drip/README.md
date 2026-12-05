@@ -15,8 +15,8 @@ pass a Cloudflare Turnstile check, and the service sends three transfers from it
 | Control | Default | Refusal |
 |---|---|---|
 | Turnstile siteverify (hostname and `action` checked) | required | 403 `turnstile-failed` |
-| One drip per address per cooldown, persisted | 24 h | 429 `address-cooldown` |
-| One drip per client IP per cooldown (IPv6 per /64), persisted, stored only as a salted hash | 24 h | 429 `ip-cooldown` |
+| **Primary limit:** one drip per wallet address per cooldown, persisted (`addressCooldownSeconds`) | 24 h | 429 `address-cooldown`, "this wallet already received test funds today" |
+| **Anti-abuse limit, looser:** at most `ipMaxClaims` drips per client IP per cooldown (`ipCooldownSeconds`; IPv6 per /64), persisted, stored only as a salted hash. Several testers on one office network or VPN can each claim for their own wallet. `ipMaxClaims` 1 restores one drip per connection; at most 100 | 5 per 24 h | 429 `ip-cooldown`, "too many claims from this network today" |
 | Rolling caps on value + max gas leaving the hot wallet | 100 HBAR/h, 400 HBAR/day | 429 `cap-reached` |
 | Refusal list (house operator, owner, reporter, funders), the hot wallet, the faucet and tokens, the zero address and Hedera's reserved `0.0.1`–`0.0.1000` | config | 403 `refused-address` |
 | Contract addresses (`eth_getCode` non-empty) | always | 403 `contract-address` |
@@ -123,7 +123,7 @@ Base URL: `https://drip-hedera.frogfarm.xyz`. CORS allows `https://frogfarm.xyz`
 - `reason` appears only when `enabled` is false: `disabled`, `paused`, `low-balance`, `pool-empty` or
   `chain-unavailable`.
 - `address`, `eligible`, `eligibleReason`, `nextEligibleAt` and `lastDrip` appear only with `?address=`.
-- `eligibleReason` is one of `address-cooldown`, `ip-cooldown` (the caller's IP), `cap-reached`, `refused-address`,
+- `eligibleReason` is one of `address-cooldown`, `ip-cooldown` (the caller's network reached `ipMaxClaims`), `cap-reached`, `refused-address`,
   `contract-address`, or the `reason` above.
 - A malformed address returns 400 `invalid-address`.
 
@@ -199,8 +199,8 @@ When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.
 | 404 / 405 | `not-found` / `method-not-allowed` | any other path or method |
 | 409 | `idempotency-mismatch` | the key was used for another address |
 | 415 | `bad-request` | not `application/json` |
-| 429 | `address-cooldown` | the address had a drip in the last 24 h (includes `drip` and `nextEligibleAt`) |
-| 429 | `ip-cooldown` | the caller's IP had a drip in the last 24 h |
+| 429 | `address-cooldown` | the wallet had a drip in the last 24 h (includes `drip` and `nextEligibleAt`) |
+| 429 | `ip-cooldown` | the caller's IP had `ipMaxClaims` drips (default 5) in the last 24 h; `nextEligibleAt` is when the oldest of those leaves the window |
 | 429 | `cap-reached` | the hourly or daily budget is used up |
 | 429 | `rate-limited` | too many requests from this IP or overall (includes `Retry-After`) |
 | 502 | `drip-failed` | nothing could be sent; safe to retry |
