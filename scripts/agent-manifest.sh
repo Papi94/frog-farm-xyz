@@ -35,7 +35,8 @@
 #   scripts/agent-manifest.sh --check                  fail if manifest.json or SHA256SUMS is out of date
 #
 # Options: --version <skill version> (0.1.0), --app-url (the origin links use; must be one of --app-urls),
-#          --app-urls '<origin> <origin>' (every origin the binary pins), --read-api-url, --ingest-url, --mirror-url,
+#          --app-urls '<origin> <origin>' (every origin the binary pins), --read-api-url, --ingest-url,
+#          --base-sepolia-ingest-url, --mirror-url,
 #          --house-operator <address> (repeatable; default: the operator of the 296 demo record).
 set -eu
 
@@ -53,6 +54,7 @@ read_api=https://indexer-hedera.frogfarm.xyz
 ingest=https://ingest-hedera.frogfarm.xyz
 mirror=https://testnet.mirrornode.hedera.com
 base_sepolia_read_api=https://indexer-base.frogfarm.xyz
+base_sepolia_ingest=https://ingest-base.frogfarm.xyz
 house=
 key_service=frogfarm-agent-release-testnet
 namespace=frogfarm-agent-manifest
@@ -75,6 +77,7 @@ while [ $# -gt 0 ]; do
 	--app-urls) app_urls=$2; shift 2 ;;
 	--read-api-url) read_api=$2; shift 2 ;;
 	--ingest-url) ingest=$2; shift 2 ;;
+	--base-sepolia-ingest-url) base_sepolia_ingest=$2; shift 2 ;;
 	--mirror-url) mirror=$2; shift 2 ;;
 	--house-operator) house="$house $2"; shift 2 ;;
 	-h | --help) sed -n '2,38p' "$0"; exit 0 ;;
@@ -343,7 +346,7 @@ jq -n --sort-keys \
 	--arg version "$version" --arg commit "$commit" --arg toolchain "$toolchain" --arg build "$build_cmd" \
 	--argjson apps "$(printf '%s\n' $app_urls | jq -R . | jq -s .)" \
 	--arg repository "$repository" --arg app "$app_url" --arg readApi "$read_api" --arg ingest "$ingest" \
-	--arg mirror "$mirror" --arg bsReadApi "$base_sepolia_read_api" \
+	--arg mirror "$mirror" --arg bsReadApi "$base_sepolia_read_api" --arg bsIngest "$base_sepolia_ingest" \
 	--arg archiveUrl "$archive_url" --arg archiveSha "$archive_sha" --slurpfile archiveFiles "$tmp/archive-files.json" '
 def lc: ascii_downcase;
 def fail($m): error("agent-manifest: " + $m);
@@ -421,7 +424,7 @@ $chains[0].chains as $c
       | if ($pr.data.uniswapV3Adapter | lc) != ($b.demo.uniswapV3Adapter | lc) then fail("84532 pool record and chains.json disagree on the adapter") else . end
       | {
       chainId: 84532, name: $b.name, key: $b.key, status: "live", testnet: true,
-      rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, appBaseUrl: $app, appBaseUrls: $apps, explorer: $b.explorer,
+      rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, byoIngestUrl: $bsIngest, appBaseUrl: $app, appBaseUrls: $apps, explorer: $b.explorer,
       feeMode: "eip1559", executeGasLimit: 600000, houseOperators: $houseOps,
       factory: confirmed($rb; "FrogVaultFactory"; $bf),
       adapters: [ confirmed($rb; "UniswapV3Adapter"; $b.demo.uniswapV3Adapter)
