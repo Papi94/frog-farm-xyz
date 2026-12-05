@@ -17,7 +17,7 @@ Frog Farm lets a trading agent work inside limits that your own smart contract e
 - **Your own agent** comes first. Connect Claude Code, OpenCode, or any MCP client with the hosted Frog Farm skill.
 - **Farmhands** are ready-made, automated trading agents we run for you. Weathervane and Trench Digger are live on the testnets. Today they trade test Bitcoin. You can hire one or start your own agent from a matching template.
 - **Permissions** are the on-chain limits you sign for an agent: token pair, route, per-trade cap, total budget, trades per window, and expiry. You can revoke them at any time.
-- **Protections** are price checks on every trade. The Chainlink price check runs inside your vault and is on by default for each token.
+- **Protections** are an extra layer on top of your limits. A price check refuses trades that fill far from a fair price. It is on by default and it is not a guarantee.
 - **Signed reports** explain what an agent checked and why. Your browser verifies each signature.
 
 :::callout warning | Risk

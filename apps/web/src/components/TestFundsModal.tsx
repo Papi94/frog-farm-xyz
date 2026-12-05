@@ -27,6 +27,8 @@ export interface TestFundsModalViewProps {
   onRecheckBalances?: () => void;
   onClaimed?: () => void;
   onClose: () => void;
+  /** Set when the wallet has no vault yet: the dialog then hands off to creating one. */
+  onCreateVault?: () => void;
   /** Optional slot override for deterministic unit rendering without live queries. */
   faucetSlot?: ReactNode;
 }
@@ -47,6 +49,7 @@ export function TestFundsModalView({
   onRecheckBalances,
   onClaimed,
   onClose,
+  onCreateVault,
   faucetSlot,
 }: TestFundsModalViewProps) {
   if (!isTestFundsAvailable(config)) return null;
@@ -81,6 +84,11 @@ export function TestFundsModalView({
           <button type="button" className="game-btn game-btn-wood" onClick={onClose}>
             {closeLabel}
           </button>
+          {onCreateVault && (
+            <button type="button" className="game-btn game-btn-gold" data-test-funds-next="create-vault" onClick={onCreateVault}>
+              {renderPlanCatalogLine("plan-onboard-next-create-vault")}
+            </button>
+          )}
         </>
       }
     >

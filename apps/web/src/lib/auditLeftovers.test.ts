@@ -59,7 +59,7 @@ describe("U4 audit leftovers", () => {
     expect(legacy[0].displayName).toBe("Browser wallet");
     expect(legacy[0].connector).toBe(injectedFallback);
 
-    expect(CONNECT_STEPS).toEqual(["Connect wallet", "Create vault", "Deposit funds", "Add an agent and sign its limits"]);
+    expect(CONNECT_STEPS).toEqual(["Connect wallet", "Create your vault", "Deposit", "Add an agent"]);
 
     const modalSrc = readSource("components/GameModals.tsx");
     expect(modalSrc).toContain("Connect your wallet");

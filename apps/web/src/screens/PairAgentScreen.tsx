@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NoVaultGuard } from "@/components/NoVaultGuard";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAddress, parseUnits, type Address, type Hex, type PublicClient } from "viem";
@@ -1016,7 +1017,7 @@ export function PairAgentView({
                     <p>
                       {isReplacing ? "Your previous plan was stopped and " : ""}
                       <strong>Your own agent</strong> now holds on-chain limits for <strong>{details.pairLabel}</strong> up to{" "}
-                      <strong>{details.totalBudgetLabel}</strong> through <strong>{details.endDayOnly}</strong>. Only your wallet can withdraw.
+                      <strong>{details.totalBudgetLabel}</strong> through <strong>{details.endDayOnly}</strong>. Only you can withdraw.
                     </p>
                   }
                   details={
@@ -1830,15 +1831,17 @@ export function PairAgentScreen() {
   return (
     <div className="ff-agents-page">
       <AgentsSubnav active="pair" vault={navVault} chainId={config.id} chainName={config.name} />
-      {review.kind === "ready" && review.replacingGrantIds.length > 0 ? (
-        <PairAgentWithActivePlan
-          key={extractedFragment}
-          vault={review.pairing.pairing.vault}
-          {...viewProps}
-        />
-      ) : (
-        <PairAgentView key={extractedFragment} {...viewProps} />
-      )}
+      <NoVaultGuard>
+        {review.kind === "ready" && review.replacingGrantIds.length > 0 ? (
+          <PairAgentWithActivePlan
+            key={extractedFragment}
+            vault={review.pairing.pairing.vault}
+            {...viewProps}
+          />
+        ) : (
+          <PairAgentView key={extractedFragment} {...viewProps} />
+        )}
+      </NoVaultGuard>
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
     </div>
   );

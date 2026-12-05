@@ -7,11 +7,11 @@ export const SHARE_DESCRIPTION =
 
 /** Home sub-line: where the money is and what an agent may do. */
 export const HOME_LEAD =
-  "Your money stays in a vault only you can withdraw from. An agent can only trade inside the limits you sign.";
+  "Your money stays in your own on-chain vault. An agent trades it, only inside the limits you sign.";
 
 /** The single AI mention on the landing page, plus the one definition of a Farmhand. */
 export const HOME_AGENTS_LINE =
-  "Bring your own AI agent, or hire a Farmhand. Farmhands are ready-made, automated trading agents we run for you.";
+  "Bring your own AI agent, or hire a Farmhand. A Farmhand is a ready-made agent we run for you.";
 
 /** The risk line every landing visitor sees. */
 export const HOME_RISK_LINE = "Agents can lose money. Your vault limits how much.";

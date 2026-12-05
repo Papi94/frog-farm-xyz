@@ -278,6 +278,9 @@ func Build(specs ...sdk.Spec) (Doc, error) {
 	for c, e := range planEntries {
 		d.Plan[c] = e
 	}
+	for c, e := range onboardEntries {
+		d.Plan[c] = e
+	}
 	if err := d.Check(); err != nil {
 		return Doc{}, err
 	}

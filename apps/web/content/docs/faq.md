@@ -22,7 +22,7 @@ No. Only your owner wallet can call **Withdraw funds**. Your own agent and every
 
 ## Can an agent lose money?
 
-Yes. **Agents can lose money. Your vault limits how much.** Permissions cap per-trade spend, total budget, and trade frequency, and for tokens with it on, the price check blocks bad fills relative to Chainlink. Market prices can still fall after a trade settles.
+Yes. **Agents can lose money. Your vault limits how much.** Your limits cap per-trade spend, total budget and trade frequency. Where it is on, the price check also refuses fills far below the Chainlink price. It reduces bad fills. It does not remove risk. Market prices can still fall after a trade settles.
 
 ## Does Frog Farm hold my keys?
 

@@ -77,12 +77,13 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     const text = stripTags(html);
 
     expect(html).toContain("<h1 id=\"farm-home-title\">Let an agent trade for you. It can never run off with your money.</h1>");
-    expect(text).toContain("Your money stays in a vault only you can withdraw from.");
-    expect(text).toContain("Bring your own AI agent, or hire a Farmhand. Farmhands are ready-made, automated trading agents we run for you.");
+    expect(text).toContain("Your money stays in your own on-chain vault. An agent trades it, only inside the limits you sign.");
+    expect(text).toContain("Bring your own AI agent, or hire a Farmhand. A Farmhand is a ready-made agent we run for you.");
     expect(text).toContain("Agents can lose money. Your vault limits how much.");
     expect(text.match(/\bAI\b/g)).toHaveLength(1);
-    // Disconnected: Connect wallet leads, and the two agent buttons follow as secondary.
+    // Disconnected: Connect wallet leads, and the two agent buttons follow as secondary. One gold button.
     expect(html).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*>.*?Connect wallet<\/button>/);
+    expect(html.match(/game-btn-gold/g)).toHaveLength(1);
     const actions = stripTags(html.match(/class="meadow-primary-actions">([\s\S]*?)<\/div>/)![1]);
     expect(actions).toContain("Bring your own agent");
     expect(actions).toContain("Hire a Farmhand");
@@ -100,7 +101,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     expect(html).toContain(`/farmhands?vault=${VAULT}&amp;farmhand=weathervane`);
     expect(text).not.toMatch(/Ready-made agent|TEMPLATES & READY-MADE/);
 
-    // Connected: Bring your own agent is the primary button, Hire a Farmhand the secondary.
+    // Connected with no vault: Create your vault is the one gold button; both agent paths stay as secondary.
     const connectedHtml = renderToStaticMarkup(
       createElement(HomeHeroStage, {
         account: VAULT,
@@ -112,15 +113,16 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
         onSwitchLive: noop,
       }),
     );
-    expect(connectedHtml).toMatch(/game-btn-gold game-btn-hero[^>]*>.*?Bring your own agent<\/a>/);
+    expect(connectedHtml).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*data-onboarding-action="create"[^>]*>.*?Create your vault<\/button>/);
+    expect(connectedHtml.match(/game-btn-gold/g)).toHaveLength(1);
+    expect(connectedHtml).toMatch(/game-btn-wood[^>]*>.*?Bring your own agent<\/a>/);
     expect(connectedHtml).toMatch(/game-btn-wood[^>]*>.*?Hire a Farmhand<\/a>/);
     expect(stripTags(connectedHtml)).not.toContain("Connect wallet");
-    expect(stripTags(connectedHtml)).toContain("Create your first vault");
+    expect(stripTags(connectedHtml)).not.toContain("Create your first vault");
+    expect(stripTags(connectedHtml)).toContain("Your vault holds the money. Create it first, then add an agent.");
 
-    // 3-step visual
-    expect(text).toContain("Pair your agent");
-    expect(text).toContain("Set its limits");
-    expect(text).toContain("Watch it trade");
+    // 3-step visual starts with the vault
+    expect(text).toMatch(/1 Create your vault.*2 Add an agent.*3 Sign its limits/);
 
     // Dedicated BYO character alongside ready-made Weathervane and Trench Digger
     expect(html).toContain("/art/custom-agent-farmhand.webp");
@@ -128,10 +130,10 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     expect(html).toContain("/art/farmhand-trench-digger.webp");
 
     // 4 plain trust chips plus one link to Protections
-    expect(text).toContain("Your keys, your vault");
+    expect(text).toContain("Only you can withdraw");
     expect(text).toContain("Limits enforced on-chain");
-    expect(text).toContain("Every action signed");
-    expect(text).toContain("Revoke anytime");
+    expect(text).toContain("Signed reports you can check");
+    expect(text).toContain("Stop any agent anytime");
     expect(html).toContain(`/vault?vault=${VAULT}&amp;tab=protections`);
     expect(text).toContain("How your vault protects you");
     expect(html.match(/tab=protections/g)).toHaveLength(1);
@@ -284,7 +286,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
 
     // Trust pillars keep honest optional price check description
     const limitsPillar = BYO_TRUST_PILLARS.find((p) => p.id === "limits")!;
-    expect(limitsPillar.detail).toBe("Price check on by default.");
+    expect(limitsPillar.detail).toBe("Per trade, in total, how often, until when. Your vault checks every trade.");
     expect(limitsPillar.detail).not.toContain("hold in the contract");
   });
 
@@ -307,7 +309,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     );
     const wvText = stripTags(wvHtml);
 
-    expect(wvText).toContain("Farmhands are ready-made, automated trading agents we run for you.");
+    expect(wvText).toContain("Ready-made agents we run for you. You sign the limits. You can stop them anytime.");
     expect(wvText).toContain("Choose a Farmhand");
     expect(wvText).not.toContain("Choose a ready-made agent");
     expect(wvText).toContain("How it works");

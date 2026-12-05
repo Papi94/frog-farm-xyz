@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NoVaultGuard } from "@/components/NoVaultGuard";
 import type { Address } from "viem";
 import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
@@ -45,7 +46,7 @@ export function AgentsHubView({
       <PageHeading
         eyebrow="Bring your own agent"
         title="Agents"
-        description="Run your own agent inside on-chain limits, or hire a ready-made Farmhand on testnet."
+        description="Bring your own agent. It trades only inside the limits you sign. Or hire a Farmhand."
         actions={
           <div className="actions">
             <Link href={templatesHref} className="game-btn game-btn-gold">
@@ -174,11 +175,13 @@ export function AgentsHubScreen() {
     : 0;
 
   return (
-    <AgentsHubView
-      config={config}
-      vault={vault}
-      vaultName={name}
-      activePermissionCount={activeCount}
-    />
+    <NoVaultGuard mode="notice">
+      <AgentsHubView
+        config={config}
+        vault={vault}
+        vaultName={name}
+        activePermissionCount={activeCount}
+      />
+    </NoVaultGuard>
   );
 }

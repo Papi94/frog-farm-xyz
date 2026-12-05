@@ -194,12 +194,17 @@ describe("txFlowPhase", () => {
 describe("nextStepAfter", () => {
   it("guides each completed action directly to the next quest step", () => {
     expect(nextStepAfter("create-vault", VAULT).primary).toEqual({
-      label: "Deposit funds",
+      label: "Deposit",
       href: `/vault?vault=${VAULT}#deposit-funds`,
     });
-    expect(nextStepAfter("deposit", VAULT).primary).toEqual({
-      label: "Hire a Farmhand",
-      href: `/permissions?vault=${VAULT}`,
+    // After a deposit with no agent, both kinds of agent are offered.
+    expect(nextStepAfter("deposit", VAULT)).toEqual({
+      primary: { label: "Hire a Farmhand", href: `/permissions?vault=${VAULT}` },
+      secondary: { label: "Bring your own agent", href: `/agents/pair?vault=${VAULT}` },
+    });
+    expect(nextStepAfter("deposit", VAULT, { canPair: false }).secondary).toEqual({
+      label: "See your vaults",
+      href: `/?vault=${VAULT}`,
     });
     expect(nextStepAfter("deposit", VAULT, { hasActiveFarmhand: true })).toEqual({
       primary: { label: "See your vaults", href: `/?vault=${VAULT}` },

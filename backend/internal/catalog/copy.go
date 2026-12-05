@@ -102,3 +102,29 @@ var planEntries = map[string]Entry{
 	"plan-test-funds-close":                      entry("plan", "Not now"),
 	"plan-test-funds-recheck":                    entry("plan", "Check balances again"),
 }
+
+// onboardEntries are the first-run calls to action, one per state, so a final copy pass can swap the words in one place.
+var onboardEntries = map[string]Entry{
+	"plan-onboard-connect-wallet":    entry("plan", "Connect wallet"),
+	"plan-onboard-create-vault":      entry("plan", "Create your vault"),
+	"plan-onboard-new-vault":         entry("plan", "New vault"),
+	"plan-onboard-deposit":           entry("plan", "Deposit"),
+	"plan-onboard-hire-farmhand":     entry("plan", "Hire a Farmhand"),
+	"plan-onboard-bring-own-agent":   entry("plan", "Bring your own agent"),
+	"plan-onboard-view-vault":        entry("plan", "View your vault"),
+	"plan-onboard-vault-first-line":  entry("plan", "Your vault holds the money. Create it first, then add an agent."),
+	"plan-onboard-vault-first-title": entry("plan", "Create a vault first"),
+	"plan-onboard-vault-first-body":  entry("plan", "An agent trades from your vault, so you need one before pairing."),
+	"plan-onboard-next-create-vault": entry("plan", "Next: create your vault"),
+	"plan-onboard-create-to-hire":    entry("plan", "Create a vault to hire {farmhand}", "farmhand", "name"),
+	"plan-onboard-step-1-title":      entry("plan", "Create your vault"),
+	"plan-onboard-step-1-text":       entry("plan", "Your own contract. Only you can withdraw."),
+	"plan-onboard-step-2-title":      entry("plan", "Add an agent"),
+	"plan-onboard-step-2-text":       entry("plan", "Hire a Farmhand, or bring your own."),
+	"plan-onboard-step-3-title":      entry("plan", "Sign its limits"),
+	"plan-onboard-step-3-text":       entry("plan", "How much, how often, until when. Then watch it work."),
+	"plan-onboard-no-gas":            entry("plan", "You need {gas} for the network fee before you can create a vault.", "gas", "symbol"),
+	"plan-onboard-get-test-funds":    entry("plan", "Get test funds"),
+	"plan-onboard-vault-pill-none":   entry("plan", "Create your vault"),
+	"plan-onboard-vault-pill-list":   entry("plan", "See your vaults"),
+}

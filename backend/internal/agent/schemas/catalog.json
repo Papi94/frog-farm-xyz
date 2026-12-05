@@ -1918,6 +1918,126 @@
         }
       ]
     },
+    "plan-onboard-bring-own-agent": {
+      "group": "plan",
+      "template": "Bring your own agent",
+      "fields": []
+    },
+    "plan-onboard-connect-wallet": {
+      "group": "plan",
+      "template": "Connect wallet",
+      "fields": []
+    },
+    "plan-onboard-create-to-hire": {
+      "group": "plan",
+      "template": "Create a vault to hire {farmhand}",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        }
+      ]
+    },
+    "plan-onboard-create-vault": {
+      "group": "plan",
+      "template": "Create your vault",
+      "fields": []
+    },
+    "plan-onboard-deposit": {
+      "group": "plan",
+      "template": "Deposit",
+      "fields": []
+    },
+    "plan-onboard-get-test-funds": {
+      "group": "plan",
+      "template": "Get test funds",
+      "fields": []
+    },
+    "plan-onboard-hire-farmhand": {
+      "group": "plan",
+      "template": "Hire a Farmhand",
+      "fields": []
+    },
+    "plan-onboard-new-vault": {
+      "group": "plan",
+      "template": "New vault",
+      "fields": []
+    },
+    "plan-onboard-next-create-vault": {
+      "group": "plan",
+      "template": "Next: create your vault",
+      "fields": []
+    },
+    "plan-onboard-no-gas": {
+      "group": "plan",
+      "template": "You need {gas} for the network fee before you can create a vault.",
+      "fields": [
+        {
+          "key": "gas",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-onboard-step-1-text": {
+      "group": "plan",
+      "template": "Your own contract. Only you can withdraw.",
+      "fields": []
+    },
+    "plan-onboard-step-1-title": {
+      "group": "plan",
+      "template": "Create your vault",
+      "fields": []
+    },
+    "plan-onboard-step-2-text": {
+      "group": "plan",
+      "template": "Hire a Farmhand, or bring your own.",
+      "fields": []
+    },
+    "plan-onboard-step-2-title": {
+      "group": "plan",
+      "template": "Add an agent",
+      "fields": []
+    },
+    "plan-onboard-step-3-text": {
+      "group": "plan",
+      "template": "How much, how often, until when. Then watch it work.",
+      "fields": []
+    },
+    "plan-onboard-step-3-title": {
+      "group": "plan",
+      "template": "Sign its limits",
+      "fields": []
+    },
+    "plan-onboard-vault-first-body": {
+      "group": "plan",
+      "template": "An agent trades from your vault, so you need one before pairing.",
+      "fields": []
+    },
+    "plan-onboard-vault-first-line": {
+      "group": "plan",
+      "template": "Your vault holds the money. Create it first, then add an agent.",
+      "fields": []
+    },
+    "plan-onboard-vault-first-title": {
+      "group": "plan",
+      "template": "Create a vault first",
+      "fields": []
+    },
+    "plan-onboard-vault-pill-list": {
+      "group": "plan",
+      "template": "See your vaults",
+      "fields": []
+    },
+    "plan-onboard-vault-pill-none": {
+      "group": "plan",
+      "template": "Create your vault",
+      "fields": []
+    },
+    "plan-onboard-view-vault": {
+      "group": "plan",
+      "template": "View your vault",
+      "fields": []
+    },
     "plan-oracle-check-required": {
       "group": "plan",
       "template": "This vault requires the Chainlink price check.",

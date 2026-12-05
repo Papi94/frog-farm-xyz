@@ -49,23 +49,23 @@ describe("slop review: page copy", () => {
     expect(HOME_RISK_LINE).toBe("Agents can lose money. Your vault limits how much.");
     const landing = [HOME_PROMISE, HOME_LEAD, HOME_AGENTS_LINE, HOME_RISK_LINE].join(" ");
     expect(landing.match(/\bAI\b/g)).toHaveLength(1);
-    expect(landing).toContain("Farmhands are ready-made, automated trading agents we run for you.");
+    expect(landing).toContain("A Farmhand is a ready-made agent we run for you.");
     expect(landing).not.toMatch(/[()—–]/);
   });
 
-  it("labels step 4 of the setup bar with the limits", () => {
+  it("labels the setup bar Create your vault, Deposit, Add an agent", () => {
     const journey = deriveJourney({ deployed: true, connected: false, vaults: [], states: [] });
     expect(journey.steps.map((step) => step.label)).toEqual([
       "Connect wallet",
-      "Create vault",
-      "Deposit funds",
-      "Add an agent and sign its limits",
+      "Create your vault",
+      "Deposit",
+      "Add an agent",
     ]);
   });
 
   it("states owner powers in one plain sentence and marks undeployed networks Not deployed", () => {
     const note = renderToStaticMarkup(createElement(OwnerNote));
-    expect(note).toContain("Only your wallet can withdraw, change limits or stop an agent.");
+    expect(note).toContain("Only you can withdraw, change limits or stop an agent.");
     expect(note).not.toMatch(/operator|grants|adapters/i);
     expect(renderToStaticMarkup(createElement(ChainLabel, { name: "Base", future: true }))).toContain("Not deployed");
     expect(renderToStaticMarkup(createElement(ChainLabel, { name: "Base", future: true }))).not.toContain("Coming soon");

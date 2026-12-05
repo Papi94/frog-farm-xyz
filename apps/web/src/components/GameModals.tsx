@@ -32,9 +32,9 @@ export interface WalletConnectorLike {
 /** Single canonical getting-started step list shared across connect surfaces. */
 export const CONNECT_STEPS = [
   "Connect wallet",
-  "Create vault",
-  "Deposit funds",
-  "Add an agent and sign its limits",
+  "Create your vault",
+  "Deposit",
+  "Add an agent",
 ] as const;
 
 /** Progress bar for connect surfaces: highlights step 1 when disconnected, marks step 1 done and step 2 current once connected. */
@@ -248,14 +248,14 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
           <span className="game-rule-mark" aria-hidden="true"><Icon name="wallet" /></span>
           <div>
             <strong>Only you hold the keys</strong>
-            <p>Only your wallet can withdraw tokens, enable adapters, sign permissions, or revoke a Farmhand. Agents never hold owner keys.</p>
+            <p>Only you can withdraw, enable adapters, sign limits or stop an agent. Agents never hold owner keys.</p>
           </div>
         </li>
         <li>
           <span className="game-rule-mark" aria-hidden="true"><Icon name="shield" /></span>
           <div>
-            <strong>Price check · Chainlink fair price</strong>
-            <p>Before any swap settles, your vault checks Chainlink USD feeds and blocks fills below your allowed spread, defaulting to 2.00% combined.</p>
+            <strong>Price check · an extra layer</strong>
+            <p>Your limits always apply. On top of them, your vault refuses a fill more than your allowed spread below the Chainlink price. The default is 2.00% for the pair.</p>
           </div>
         </li>
         <li>

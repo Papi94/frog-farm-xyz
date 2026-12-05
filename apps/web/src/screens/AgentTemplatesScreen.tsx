@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NoVaultGuard } from "@/components/NoVaultGuard";
 import type { Address } from "viem";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { ByoPanel } from "@/components/byo";
@@ -159,5 +160,9 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
 export function AgentTemplatesScreen() {
   const { config } = useFarm();
   const { vault } = useSelectedVault();
-  return <AgentTemplatesView config={config} vault={vault} />;
+  return (
+    <NoVaultGuard mode="notice">
+      <AgentTemplatesView config={config} vault={vault} />
+    </NoVaultGuard>
+  );
 }

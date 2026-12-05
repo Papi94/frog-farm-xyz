@@ -30,6 +30,7 @@ import {
   type StrategyProfile,
 } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
+import { onboardCopy } from "@/lib/onboarding";
 import { errorMessage, useActivity, useCompleteHostedGrants, useFieldName, useVaultState } from "@/lib/hooks";
 import { isLivePermit } from "@/lib/policy";
 import { useVaultSummary } from "@/lib/indexer/summary";
@@ -37,7 +38,7 @@ import { farmhandHireHref } from "@/lib/selectedVault";
 
 /** The one definition of a Farmhand, shown as the page description. */
 export const FARMHANDS_DEFINITION =
-  "Farmhands are ready-made, automated trading agents we run for you. You sign the limits. You can stop them anytime.";
+  "Ready-made agents we run for you. You sign the limits. You can stop them anytime.";
 
 const FARMHAND_GOAL_TAGLINE: Partial<Record<StrategyId, string>> = {
   "trench-digger": "Buys dips in small steps. Optional take profit.",
@@ -96,6 +97,11 @@ export function resolveSelectedFarmhand(requested: string | null): StrategyProfi
     STRATEGY_ROSTER.find((entry) => entry.id === FIRST_SUGGESTED_FARMHAND) ??
     STRATEGY_ROSTER[0]
   );
+}
+
+/** "Create a vault to hire Trench Digger": the hire button when there is no vault to hire into yet. */
+export function createToHireLabel(entry: StrategyProfile): string {
+  return onboardCopy("create-to-hire", [{ key: "farmhand", kind: "name", value: entry.id }]);
 }
 
 function hireActionLabel(
@@ -304,6 +310,8 @@ export function FarmhandsBody({
   const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
   const templatesHref = vaultHref("/agents/templates", vault);
   const selectedTemplateLink = templateExampleLink(selected.id, vault);
+  // No vault to hire into: the wallet has none, or none is selected and none are known.
+  const noVault = !vault && list.length === 0;
   const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent).sort(
     (a, b) => Number(b.id === FIRST_SUGGESTED_FARMHAND) - Number(a.id === FIRST_SUGGESTED_FARMHAND),
   );
@@ -322,8 +330,8 @@ export function FarmhandsBody({
         actions={
           <div className="actions">
             {byo.canPair ? (
-              <Link className="game-btn game-btn-gold game-btn-sm" href={pairHref}>
-                <Icon name="permit" /> {byo.status === "live" ? "Connect your own agent" : byo.ctaLabel}
+              <Link className="game-btn game-btn-wood game-btn-sm" href={pairHref}>
+                <Icon name="permit" /> {byo.status === "live" ? onboardCopy("bring-own-agent") : byo.ctaLabel}
               </Link>
             ) : (
               <Status label={`BYO · ${byo.badgeLabel}`} kind={byo.badgeKind} />
@@ -446,6 +454,10 @@ export function FarmhandsBody({
                       Back to plans on {config.name}
                     </button>
                   </>
+                ) : selectedStatus.hireable && noVault ? (
+                  <Link className="game-btn game-btn-gold" href="/deploy/" data-hire-needs-vault>
+                    <Icon name="plus" /> {createToHireLabel(selected)}
+                  </Link>
                 ) : selectedStatus.hireable ? (
                   <Link className="game-btn game-btn-gold" href={hireHrefFor(selected)}>
                     <Icon name="permit" /> {hireActionLabel(selected, activeHosted)}
@@ -491,6 +503,10 @@ export function FarmhandsBody({
             <Link className="text-link" href={vaultHref("/vault", vault)}>
               Open vault <Icon name="arrow" />
             </Link>
+          ) : noVault ? (
+            <Link className="game-btn game-btn-wood game-btn-sm" href="/deploy/">
+              {onboardCopy("create-vault")}
+            </Link>
           ) : (
             <Link className="game-btn game-btn-wood game-btn-sm" href="/">
               Go to your vaults
@@ -512,13 +528,23 @@ export function FarmhandsBody({
                   Live permissions, on-chain activity, and results vs holding appear here once you select a vault on {config.name}.
                 </p>
                 <div className="fh-qa-actions">
-                  <Link className="game-btn game-btn-wood game-btn-sm" href="/">
-                    Go to your vaults
-                  </Link>
-                  {config.factory && (
-                    <Link className="text-link small" href="/deploy">
-                      Create vault <Icon name="arrow" />
-                    </Link>
+                  {noVault ? (
+                    config.factory && (
+                      <Link className="game-btn game-btn-wood game-btn-sm" href="/deploy/">
+                        {onboardCopy("create-vault")}
+                      </Link>
+                    )
+                  ) : (
+                    <>
+                      <Link className="game-btn game-btn-wood game-btn-sm" href="/">
+                        Go to your vaults
+                      </Link>
+                      {config.factory && (
+                        <Link className="text-link small" href="/deploy">
+                          {onboardCopy("new-vault")} <Icon name="arrow" />
+                        </Link>
+                      )}
+                    </>
                   )}
                 </div>
               </article>

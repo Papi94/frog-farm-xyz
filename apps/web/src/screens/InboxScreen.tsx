@@ -601,7 +601,7 @@ export function InboxView({
                   <p>
                     {payload.kind === "permit.revoke"
                       ? "Your own agent cannot place any more swaps under those permissions. Your tokens remain in your vault until you withdraw."
-                      : `${headline}. Only your wallet can withdraw.`}
+                      : `${headline}. Only you can withdraw.`}
                   </p>
                 }
                 primary={{ label: "Back to your vault", href: vaultHref("/vault", proposal.vault) }}

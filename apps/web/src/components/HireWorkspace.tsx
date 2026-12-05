@@ -1340,7 +1340,7 @@ export function HireWorkspace({
             <p>
               Permissions for <strong>{completion.operatorName}</strong> across {completion.assetCount}{" "}
               {completion.assetCount === 1 ? "asset" : "assets"} are now live on vault{" "}
-              <strong>{vaultName}</strong>. Only your wallet can withdraw.
+              <strong>{vaultName}</strong>. Only you can withdraw.
             </p>
           )
         }
@@ -1521,7 +1521,7 @@ export function HireWorkspace({
   const deskSubtitle = isReplacingHosted
     ? isUpdatingSameFarmhand
       ? `${farmhandLabel} is already working for this vault. Signing replaces ${farmhandLabel}'s ${activeGrantPhrase} with your updated limits in one transaction.`
-      : `One Farmhand works per vault. Signing replaces ${activeHostedFarmhand!.name}'s ${activeGrantPhrase} and starts ${farmhandLabel} in one transaction. Only your wallet can withdraw.`
+      : `One Farmhand works per vault. Signing replaces ${activeHostedFarmhand!.name}'s ${activeGrantPhrase} and starts ${farmhandLabel} in one transaction. Only you can withdraw.`
     : draft.farmhand === "trench-digger"
       ? "Powered by Trench Digger. Buys dips in small steps using fixed rules, and ends the way you pick below."
       : draft.farmhand === "weathervane"
@@ -1726,7 +1726,7 @@ export function HireWorkspace({
                   <ByoBadge />
                   <h3>Set your agent&apos;s limits by hand</h3>
                   <p className="small muted">
-                    Enter the separate address your agent signs from. Your vault enforces every cap, budget, rate window, end date and price check on-chain. Only your wallet can withdraw.
+                    Enter the separate address your agent signs from. Your vault enforces every cap, budget, rate window, end date and price check on-chain. Only you can withdraw.
                   </p>
                 </div>
               </div>
@@ -1789,7 +1789,7 @@ export function HireWorkspace({
                               ? `Up to ${planView.buyCapFormatted} per trade · ${planView.totalBuyBudgetFormatted} total across ${planView.assetListLabel}`
                               : `${planView.totalBuyBudgetFormatted} total budget across ${planView.assetListLabel}`
                             : `Up to ${planView.buyCapFormatted} per trade · ${planView.totalBuyBudgetFormatted} budget`,
-                      detail: "Cash waits in your vault. Only your wallet can withdraw.",
+                      detail: "Cash waits in your vault. Only you can withdraw.",
                     }}
                     rightNow={{
                       value: tdPlan
@@ -2127,11 +2127,11 @@ export function HireWorkspace({
                 <p className="small muted">
                   {activePlan.settings.farmhand === "trench-digger" && planView.estimatedMaxBuys !== null
                     ? planView.assets.length > 1
-                      ? `At ${activePlan.settings.buySize} ${planView.stableSymbol} per dip, a ${planView.totalBuyBudgetFormatted} total budget across ${planView.assetListLabel} funds up to ${planView.estimatedMaxBuys} dip ${planView.estimatedMaxBuys === 1 ? "buy" : "buys"}. Only your wallet can withdraw.`
-                      : `At ${activePlan.settings.buySize} ${planView.stableSymbol} per dip, a ${planView.buyBudgetFormatted} budget funds up to ${planView.estimatedMaxBuys} dip ${planView.estimatedMaxBuys === 1 ? "buy" : "buys"}. Only your wallet can withdraw.`
+                      ? `At ${activePlan.settings.buySize} ${planView.stableSymbol} per dip, a ${planView.totalBuyBudgetFormatted} total budget across ${planView.assetListLabel} funds up to ${planView.estimatedMaxBuys} dip ${planView.estimatedMaxBuys === 1 ? "buy" : "buys"}. Only you can withdraw.`
+                      : `At ${activePlan.settings.buySize} ${planView.stableSymbol} per dip, a ${planView.buyBudgetFormatted} budget funds up to ${planView.estimatedMaxBuys} dip ${planView.estimatedMaxBuys === 1 ? "buy" : "buys"}. Only you can withdraw.`
                     : planView.assets.length > 1
-                      ? `Sets your ${planView.totalBuyBudgetFormatted} total buy budget across ${planView.assetListLabel} plus per-asset sell permissions on-chain. Only your wallet can withdraw.`
-                      : `Sets both your ${planView.buyBudgetFormatted} buy budget and equivalent ${planView.sellBudgetDisplay ?? planView.sellBudgetFormatted ?? ""} sell permission on-chain. Only your wallet can withdraw.`}
+                      ? `Sets your ${planView.totalBuyBudgetFormatted} total buy budget across ${planView.assetListLabel} plus per-asset sell permissions on-chain. Only you can withdraw.`
+                      : `Sets both your ${planView.buyBudgetFormatted} buy budget and equivalent ${planView.sellBudgetDisplay ?? planView.sellBudgetFormatted ?? ""} sell permission on-chain. Only you can withdraw.`}
                 </p>
               )}
             </fieldset>
@@ -2561,7 +2561,7 @@ export function HireWorkspace({
                       {planView.revokedCount > 0
                         ? `Replaces ${activeHostedFarmhand ? `${activeHostedFarmhand.name}'s ` : ""}${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction. `
                         : ""}
-                      Only your wallet can withdraw.
+                      Only you can withdraw.
                     </p>
                   </>
                 ) : (
@@ -2578,7 +2578,7 @@ export function HireWorkspace({
                     <Icon name="shield" /> <strong>{review?.limitsStatement ?? customTotals.sentence}</strong>
                   </p>
                   <p className="small muted">
-                    Every trade clears your vault&apos;s Chainlink price check and expires in {draft.expiryDays} days. Only your wallet can withdraw.
+                    Every trade must fit these limits. The limits end in {draft.expiryDays} days. Only you can withdraw.
                   </p>
                 </>
               )}

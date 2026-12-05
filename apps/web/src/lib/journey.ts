@@ -2,6 +2,7 @@ import { parseEventLogs, type Address, type Hex, type TransactionReceipt } from 
 import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import type { VaultState } from "./chainReads";
 import { activeGrants } from "./fieldStatus";
+import { onboardCopy } from "./onboarding";
 import type { TxState } from "./tx";
 
 export type JourneyStepId = "connect" | "create" | "deposit" | "hire";
@@ -96,7 +97,7 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
     {
       id: "create",
       number: 2,
-      label: "Create vault",
+      label: "Create your vault",
       description: "Deploy a personal smart-contract vault on-chain.",
       status: statusOf("create"),
       action: connected ? { kind: "create" } : { kind: "connect" },
@@ -104,7 +105,7 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
     {
       id: "deposit",
       number: 3,
-      label: "Deposit funds",
+      label: "Deposit",
       description: "Put tokens into your vault so your Farmhand has funds to trade.",
       status: statusOf("deposit"),
       action: !connected
@@ -116,7 +117,7 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
     {
       id: "hire",
       number: 4,
-      label: "Add an agent and sign its limits",
+      label: "Add an agent",
       description: "Hire a Farmhand or connect your own agent, then sign how much it can trade, how often and until when.",
       status: statusOf("hire"),
       action: !connected
@@ -171,12 +172,12 @@ export interface SignedFlowNextSteps {
 export function nextStepAfter(
   kind: SignedFlowKind,
   vault: Address,
-  options?: { hasActiveFarmhand?: boolean },
+  options?: { hasActiveFarmhand?: boolean; canPair?: boolean },
 ): SignedFlowNextSteps {
   switch (kind) {
     case "create-vault":
       return {
-        primary: { label: "Deposit funds", href: `/vault?vault=${vault}#deposit-funds` },
+        primary: { label: onboardCopy("deposit"), href: `/vault?vault=${vault}#deposit-funds` },
         secondary: { label: "See your vaults", href: `/?vault=${vault}` },
       };
     case "deposit":
@@ -186,9 +187,12 @@ export function nextStepAfter(
           secondary: { label: "View activity", href: `/activity?vault=${vault}` },
         };
       }
+      // A funded vault with no agent: offer both kinds of agent, as Home and the vault page do.
       return {
-        primary: { label: "Hire a Farmhand", href: `/permissions?vault=${vault}` },
-        secondary: { label: "See your vaults", href: `/?vault=${vault}` },
+        primary: { label: onboardCopy("hire-farmhand"), href: `/permissions?vault=${vault}` },
+        secondary: options?.canPair === false
+          ? { label: "See your vaults", href: `/?vault=${vault}` }
+          : { label: onboardCopy("bring-own-agent"), href: `/agents/pair?vault=${vault}` },
       };
     case "hire":
       return {
