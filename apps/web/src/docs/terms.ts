@@ -16,14 +16,19 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
     meaning: "Your own personal smart contract that holds your tokens. Only your wallet can withdraw.",
   },
   {
+    term: "Your own agent",
+    whereInApp: "Agents, Pair an agent",
+    meaning: "An agent you run yourself, such as Claude Code or OpenCode, connected through the hosted skill and frogfarm-agent.",
+  },
+  {
     term: "Farmhand",
-    whereInApp: "Farmhands",
-    meaning: "Automated trader that trades inside your vault's on-chain limits.",
+    whereInApp: "Ready-made agents",
+    meaning: "A ready-made agent that Frog Farm runs inside your vault's on-chain limits.",
   },
   {
     term: "Permissions",
     whereInApp: "Permissions, Set trading permissions",
-    meaning: "Your signed on-chain limits for a Farmhand: token pair, per-trade cap, total budget, trades per 6-hour window, and expiry.",
+    meaning: "Your signed on-chain limits for an agent: token pair, route, per-trade cap, total budget, trades per window, and expiry.",
   },
   {
     term: "Deposit",
@@ -32,13 +37,23 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   },
   {
     term: "Withdraw funds",
-    whereInApp: "Settings menu, Withdraw funds",
+    whereInApp: "Owner controls, Withdraw",
     meaning: "Move tokens out of your vault back to your wallet. Only your owner wallet can call this.",
   },
   {
     term: "The price check",
-    whereInApp: "Enforced by your vault contract",
-    meaning: "A built-in vault rule that blocks any swap filling worse than Chainlink minus your allowed spread, about 1% to 2%.",
+    whereInApp: "Vault, Protections tab",
+    meaning: "A vault rule that blocks any swap filling worse than Chainlink less your allowed spread. On by default for each token.",
+  },
+  {
+    term: "Protections",
+    whereInApp: "Vault, Protections tab",
+    meaning: "The price checks your vault and swap adapter run on every trade, plus five rules that are always on.",
+  },
+  {
+    term: "Agent requests",
+    whereInApp: "Agent requests, requests badge",
+    meaning: "Signed requests from your own agent to add, change, or stop a permission. Nothing changes until you sign.",
   },
   {
     term: "News Gate",
@@ -53,12 +68,17 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Revoke permissions",
     whereInApp: "Permissions, Revoke permissions",
-    meaning: "Permanently cancel a Farmhand's active permissions on-chain so no further trades can run.",
+    meaning: "Permanently cancel an agent's active permissions on-chain so no further trades can run.",
   },
   {
     term: "Activity",
     whereInApp: "Vault, Activity tab or Settings menu",
-    meaning: "Verified on-chain trades, deposits, withdrawals, and permission changes paired with signed decision notes.",
+    meaning: "Verified on-chain trades, deposits, withdrawals, and permission changes paired with signed reports.",
+  },
+  {
+    term: "Test funds",
+    whereInApp: "Top bar, Test funds",
+    meaning: "Testnet faucet for demo tokens, plus test gas on Hedera testnet. Never on mainnets.",
   },
   {
     term: "Settings & networks",

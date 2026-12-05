@@ -10,7 +10,7 @@ Core principles:
 - **No farm jargon:** Zero barn, field, crew, harvest, fence, almanac, work permit, work contract, Field Guide, Tool Shed, Stop-Work Gate, or Price Guard phrasing in docs copy or UI labels.
 - **Short sentences, zero clutter:** One idea per line, scannable tables, callouts, and three focused interactive explainers.
 - **Strict copy rules:** Zero parentheses and zero em dashes across all docs copy and UI labels. "AI" appears at most once across the entire guide, never bold or in headings/buttons. Honest about risk: "Farmhands can lose money. Your vault limits how much."
-- **Easy to edit in Markdown:** All eight guides live in `apps/web/content/docs/*.md`, parsed at build time with zero third-party dependencies.
+- **Easy to edit in Markdown:** All nine guides live in `apps/web/content/docs/*.md`, parsed at build time with zero third-party dependencies.
 
 ---
 
@@ -22,12 +22,13 @@ Eight plain guides under `/docs` with static export (`output: "export"`, `traili
 | --- | --- | --- | --- | --- |
 | 1 | How it works | `what-frog-farm-is` | What Frog Farm is | `trade-journey`, `roster-brief` |
 | 2 | How it works | `your-vault` | Your vault | — |
-| 3 | How it works | `hiring-an-agent` | Hiring an agent | `permission-card` |
-| 4 | How it works | `the-agents` | The agents | `roster-full` |
-| 5 | How it works | `safety-and-price-check` | Safety and the price check | `price-check` |
-| 6 | How it works | `activity-and-results` | Activity and results | — |
-| 7 | Reference | `networks` | Networks | — |
-| 8 | Reference | `faq` | FAQ | `terms-table` |
+| 3 | How it works | `bring-your-own-agent` | Bring your own agent | — |
+| 4 | How it works | `the-agents` | The Farmhands | `roster-full` |
+| 5 | How it works | `hiring-an-agent` | Permissions | `permission-card` |
+| 6 | How it works | `safety-and-price-check` | Protections and the price check | `price-check` |
+| 7 | How it works | `activity-and-results` | Activity and results | — |
+| 8 | Reference | `networks` | Networks and test funds | — |
+| 9 | Reference | `faq` | FAQ | `terms-table` |
 
 ### Shared Data Sources
 

@@ -1,54 +1,78 @@
 ---
 slug: safety-and-price-check
-title: Vault limits and the price check
-eyebrow: Guide 5 of 8
-summary: How the built-in Chainlink price check blocks bad fills, what your vault enforces versus what Farmhand code promises, and honest risks.
+title: Protections and the price check
+eyebrow: Guide 6 of 9
+summary: The Chainlink price check, max slippage, pool safety checks, what your vault enforces versus what agent code promises, and honest risks.
 readTime: 3 min read
 art: pagePriceCheck
-ctaLabel: Open Swap adapters
-ctaHref: /adapters
+ctaLabel: Open Vault
+ctaHref: /vault?tab=protections
 ---
+
+## Do not trust the agents
+
+Every protection on this page is enforced on-chain by your vault or its swap adapter. None of them depends on an agent behaving well. An agent can only make a price limit stricter, never looser. Only your owner wallet can change a protection, on the **Protections** tab of your vault.
 
 ## The price check
 
-The price check is a rule built directly into your vault smart contract. It is not a person, a backend service, or a Farmhand.
+The price check is a rule built into your vault smart contract. It is not a person, a backend service, or an agent.
 
-Before any swap finishes, your vault checks the actual fill against the live **Chainlink** price minus a small allowed spread, usually **1% to 2%**.
+Before any swap finishes, your vault checks the actual output against the live **Chainlink** price less a small allowed spread. The default is 1% for each token, so about 2% for a pair. Stale Chainlink prices are refused.
 
-If a pool quote lands worse than that floor, your vault reverts the transaction on-chain and keeps every token untouched.
+If a fill lands worse than that floor, your vault reverts the transaction and keeps every token untouched.
 
 Drag the fill price slider below to test when your vault allows or blocks a swap.
 
 :::viz price-check
 :::
 
-:::callout rule | Default protection stays on
-Default Farmhands only accept permissions whose tokens have the price check enabled with spreads at or below the default. Turning off the oracle check is an owner-only advanced action.
-:::
+- **On by default, per token.** Each token in your vault has its own price check. It is on unless you turn it off.
+- **Choose how strict.** The Strict, Standard, and Relaxed choices set the allowed spread and how old a Chainlink price may be.
+- **Hosted Farmhands hold** when a token's spread is above 1% while the check is on.
 
-## On-chain vault limits versus Farmhand rules
+## Max slippage
 
-Always separate what the smart contract enforces on-chain from what off-chain Farmhand software tries to do.
+Max slippage is how far below a fresh quote a trade may fill. Farmhands use the slippage limit you sign in their settings. The default is 0.5%. Your own agent uses 0.5%, or the guarded adapter's limit when your vault has one.
+
+## Pool safety checks
+
+The guarded Uniswap adapter adds two checks on every swap, on-chain:
+
+- **Pool live price against its recent average.** A swap is refused when the pool price is too far from its average over the last few minutes.
+- **Pool live price against Chainlink.** A swap is refused when the pool price is too far from the Chainlink price.
+
+With the guarded adapter, max slippage is enforced on-chain from 0.01% to 5%, with a 0.5% default. The guarded adapter is not deployed on the testnets yet, so the **Protections** tab shows pool safety as coming.
+
+## Turning the price check off
+
+Turning the Chainlink check off is an owner-only advanced choice.
+
+- **With a guarded adapter,** trades use your slippage limit and the pool safety checks instead of Chainlink.
+- **With a plain adapter on testnet,** the only price protection is the agent's minimum output from a fresh quote less your slippage limit. The app warns you and asks you to type I understand before you sign.
+- **With a plain adapter on mainnet,** the app blocks it. Turn the check on or use a guarded adapter.
+
+## On-chain vault limits versus agent rules
 
 | Layer | Enforced by | What it controls |
 | --- | --- | --- |
-| **Vault contract** | On-chain code | Withdrawals, token pair, per-trade cap, total budget, 6-hour trade window, expiry, and the price check. |
-| **Farmhand code** | Off-chain runner | Strategy signals, dip triggers, the News Gate pause, and signed decision notes. |
+| **Vault contract** | On-chain code | Withdrawals, token pair, route, per-trade cap, total budget, trade window, expiry, and the price check. |
+| **Guarded adapter** | On-chain code | Max slippage and the pool safety checks. |
+| **Agent code** | Off-chain runner or your own agent | Strategy signals, dip triggers, the News Gate pause, and signed reports. |
 
-Even if a Farmhand has a bug, stops running, or submits a bad quote, your vault contract enforces every on-chain limit before funds move.
+Even if an agent has a bug, stops running, or submits a bad quote, your vault enforces every on-chain limit before funds move.
 
 ## What can go wrong
 
-:::callout warning | Farmhands can lose money
-Farmhands can lose money. Your vault limits how much.
+:::callout warning | Agents can lose money
+Agents can lose money. Your vault limits how much.
 :::
 
-- **Market drops after a trade.** The price check verifies fair pricing at the moment of a swap, not future prices. An asset can drop right after a buy fills.
-- **Lagged rallies and choppy markets.** Trend rules like Weathervane lag simply holding during strong rallies and suffer repeated small losses during choppy sideways markets.
-- **Blocked or paused trades.** Stale Chainlink feeds, thin pool liquidity, a full 6-hour window, or an active News Gate pause can prevent trades from running.
-- **Public on-chain settings.** Settings travel with your hire transaction and are visible on-chain. Never include private information in notes.
-- **Smart-contract and oracle risk.** On-chain code, swap adapters, and external price feeds carry technical risk. Start on a testnet first.
+- **Market drops after a trade.** The price check verifies fair pricing at the moment of a swap, not future prices.
+- **Lagged rallies and choppy markets.** Trend rules like Weathervane lag simply holding during strong rallies and take repeated small losses in sideways markets.
+- **Blocked or paused trades.** Stale Chainlink feeds, thin pool liquidity, a full trade window, or a News Gate pause can stop trades.
+- **Public on-chain settings.** Farmhand settings travel with your hire transaction and are visible on-chain.
+- **Smart contract and oracle risk.** On-chain code, swap adapters, and price feeds carry technical risk. Start on a testnet.
 
 ## Next step
 
-See how trades, decision notes, and results appear in [Activity and results](/docs/activity-and-results).
+See how trades and signed reports appear in [Activity and results](/docs/activity-and-results).

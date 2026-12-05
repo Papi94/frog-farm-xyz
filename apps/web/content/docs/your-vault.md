@@ -1,8 +1,8 @@
 ---
 slug: your-vault
 title: Your vault
-eyebrow: Guide 2 of 8
-summary: Your own smart contract, deposits, owner-only withdrawals, and owner-only transactions.
+eyebrow: Guide 2 of 9
+summary: Your own smart contract, deposits, owner-only withdrawals, protections, and owner-only transactions.
 readTime: 2 min read
 art: pageVault
 ctaLabel: Open Vault
@@ -11,43 +11,57 @@ ctaHref: /vault
 
 ## One personal smart contract
 
-When you click **Create vault**, Frog Farm deploys a dedicated smart contract owned solely by your wallet address.
+When you click **Create vault**, Frog Farm deploys a dedicated smart contract owned by your wallet address. You can also add an existing vault that the Frog Farm factory created.
 
 Your tokens sit in your own vault contract. They are never pooled with other users or sent to a hosted account.
 
 :::callout rule | Only your wallet can withdraw
-No Farmhand, operator, or backend service can call withdraw. Every approved swap returns its output tokens directly to your vault.
+No agent, operator, or backend service can withdraw. Every approved swap returns its output tokens directly to your vault.
 :::
 
 ## What you can do as the owner
 
 | Action | Where in the app | Who can sign |
 | --- | --- | --- |
-| **Create vault** | Settings menu, Create vault | Your owner wallet |
+| **Create vault** | Create vault | Your owner wallet |
 | **Deposit** | Vault, Balances tab | Your owner wallet |
-| **Withdraw funds** | Settings menu, Withdraw funds | Your owner wallet |
-| **Set trading permissions** | Permissions | Your owner wallet |
+| **Set protections** | Vault, Protections tab | Your owner wallet |
+| **Set trading permissions** | Permissions, or a pairing link from your agent | Your owner wallet |
+| **Approve agent requests** | Agent requests | Your owner wallet |
 | **Revoke permissions** | Permissions, Revoke permissions | Your owner wallet |
-| **Owner-only transactions** | Withdraw funds, Owner only | Your owner wallet |
+| **Withdraw funds** | Owner controls, Withdraw | Your owner wallet |
+| **Owner-only transactions** | Withdraw, advanced owner calls | Your owner wallet |
 
 ## Deposits and withdrawals
 
-- **Deposit** transfers tokens from your browser wallet to your vault contract so a Farmhand has balances to trade.
+- **Deposit** moves tokens from your browser wallet to your vault so an agent has balances to trade.
 - **Withdraw funds** moves tokens back from your vault to your wallet at any time.
-- Withdrawing does not cancel active permissions automatically. If you want a Farmhand to stop trading completely, use **Revoke permissions**.
+- Withdrawing does not cancel active permissions. To stop an agent completely, use **Revoke permissions**.
+
+## The Protections tab
+
+The **Protections** tab shows the checks your vault runs on every swap. You can turn the Chainlink price check on or off for each token and choose how strict it is. Five rules are always on and cannot be edited:
+
+- Your agent can only make the price limit stricter, never looser.
+- Trade proceeds always return to your vault.
+- Only routes you approved.
+- Only you can withdraw.
+- Revoke any agent at any time.
+
+Read [Protections and the price check](/docs/safety-and-price-check) for the details.
 
 ## Owner-only transactions
 
-Your vault supports custom owner-only calls directly from your wallet for advanced recovery or token actions.
+Your vault supports custom owner-only calls from your wallet for advanced recovery or token actions.
 
-Farmhands never hold owner keys and can never invoke owner-only execution. Any future suggestion can only reach owner execution if you review and sign it with your own wallet.
+Agents never hold owner keys and can never call owner execution. An agent can only send a request, and nothing changes until you review it and sign with your own wallet.
 
 ## Live networks
 
-Vaults are live today on **Base Sepolia** and **Hedera testnet**.
+Vaults are live today on **Hedera testnet** and **Base Sepolia**.
 
-**Base** and **Hedera** mainnet are supported in the app and are not deployed yet. See [Networks](/docs/networks) for details.
+**Base** and **Hedera** mainnet are supported in the app and are not deployed yet. See [Networks and test funds](/docs/networks) for details.
 
 ## Next step
 
-Once your vault is funded, read [Hiring a Farmhand](/docs/hiring-an-agent) to choose the permissions you want to grant.
+Once your vault is funded, read [Bring your own agent](/docs/bring-your-own-agent) to connect your agent.

@@ -16,18 +16,18 @@ export function DocsHome() {
           </p>
           <h1>How Frog Farm works</h1>
           <p className="docs-cover-lead">
-            Plain guides to your vault, Farmhands, signed permissions, and the price check. Every rule is written
-            in plain words and paired with interactive diagrams.
+            Plain guides to your vault, your own agent, ready-made Farmhands, on-chain permissions, and
+            protections. Every rule is written in plain words and paired with interactive diagrams.
           </p>
           <p className="docs-cover-risk">
-            <Icon name="shield" /> Farmhands can lose money. Your vault limits how much.
+            <Icon name="shield" /> Agents can lose money. Your vault limits how much.
           </p>
           <div className="docs-cover-actions">
             <Link href="/docs/what-frog-farm-is" className="game-btn game-btn-gold">
               What Frog Farm is <Icon name="arrow" />
             </Link>
-            <Link href="/docs/hiring-an-agent" className="game-btn game-btn-wood">
-              Hiring a Farmhand
+            <Link href="/docs/bring-your-own-agent" className="game-btn game-btn-wood">
+              Bring your own agent
             </Link>
           </div>
         </div>
@@ -40,7 +40,7 @@ export function DocsHome() {
       <section className="docs-cover-section" aria-labelledby="docs-ready-heading">
         <div className="docs-section-head">
           <h2 id="docs-ready-heading">Start here</h2>
-          <p>Four guides to set up your vault and hire a Farmhand.</p>
+          <p>Four guides to set up your vault and connect an agent.</p>
         </div>
 
         <div className="docs-featured-grid">
