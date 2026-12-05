@@ -16,11 +16,13 @@ import { useLocalStorage } from "@/lib/hooks";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
 import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
+import { usePendingRequests } from "./PendingRequestsContext";
 import { SpotArt } from "./SpotArt";
 import { AddressText, Kv, Modal, Notice, Status } from "./ui";
 import { useWalletSessionContext } from "./WalletSessionContext";
 import { WalletSignInControl } from "./WalletSignInControl";
 import type { WalletSessionState } from "@/lib/auth/session";
+import type { RequestsBadgeSummary } from "@/lib/indexer/proposals";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set([
@@ -138,6 +140,68 @@ export const SHELL_CLEARANCE = {
   main: { paddingBottom: "48px" },
 };
 
+/** Pure Requests badge rendered on the Agents primary navigation slot. */
+export function AgentsRequestsBadge({
+  summary,
+  inboxHref,
+  onNavigate,
+  onOpenSignIn,
+  canPromptSignIn = false,
+}: {
+  summary: RequestsBadgeSummary;
+  inboxHref: string;
+  onNavigate?: () => void;
+  onOpenSignIn?: () => void;
+  canPromptSignIn?: boolean;
+}) {
+  if (summary.kind === "none") return null;
+
+  if (summary.kind === "count") {
+    const noun = summary.count === 1 && !summary.truncated ? "request" : "requests";
+    return (
+      <Link
+        href={inboxHref}
+        onClick={onNavigate}
+        className="ff-nav-requests-badge ff-nav-requests-badge--count"
+        data-requests-badge="count"
+        aria-label={`Requests: ${summary.label} pending`}
+        title={`${summary.label} pending agent ${noun}`}
+      >
+        <span className="ff-nav-requests-word">Requests</span>
+        <span className="ff-nav-requests-num">{summary.label}</span>
+      </Link>
+    );
+  }
+
+  if (canPromptSignIn && onOpenSignIn) {
+    return (
+      <button
+        type="button"
+        onClick={onOpenSignIn}
+        className="ff-nav-requests-badge ff-nav-requests-badge--gated"
+        data-requests-badge="gated"
+        title="Sign in with your wallet to check pending agent requests"
+      >
+        <Icon name="lock" />
+        <span>Sign in to see requests</span>
+      </button>
+    );
+  }
+
+  return (
+    <Link
+      href={inboxHref}
+      onClick={onNavigate}
+      className="ff-nav-requests-badge ff-nav-requests-badge--gated"
+      data-requests-badge="gated"
+      title="Open Agent requests to check sign-in status"
+    >
+      <Icon name="lock" />
+      <span>Sign in to see requests</span>
+    </Link>
+  );
+}
+
 /** Strips trailing slashes (from static export `trailingSlash: true`) while preserving `"/"`. */
 export function normalizeRoutePath(pathname: string | null | undefined): string {
   if (!pathname || pathname === "/") return "/";
@@ -156,6 +220,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { config, walletChainId, account, pickChain, selectedVault } = useFarm();
   const { isConnected } = useConnection();
   const { list, owned, checkingRemembered } = useFarmVaults();
+  const { summary: requestsSummary } = usePendingRequests();
+  const walletSession = useWalletSessionContext();
   const { mutate: switchChain } = useSwitchChain();
   const shedRef = useRef<HTMLDivElement>(null);
 
@@ -219,6 +285,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   const dockItems = buildPrimaryNavItems(route, Boolean(config.factory), activeVault);
+  const requestsInboxHref = vaultHref("/inbox", activeVault);
+  const canPromptSignInFromNav =
+    walletSession.state.status === "signed-out" ||
+    walletSession.state.status === "other-account" ||
+    walletSession.state.status === "error";
 
   const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
@@ -286,22 +357,49 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Primary carved-timber navigation in normal flow directly below the top HUD so it never overlaps page content */}
       <nav className="game-dock-wrap" aria-label="Primary navigation" style={SHELL_CLEARANCE.dock}>
-        <div className="game-dock">
-          {dockItems.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              onClick={closeShed}
-              title={item.title}
-              className={`game-dock-item ${item.active ? "is-active" : ""}`}
-              aria-current={item.active ? "page" : undefined}
-            >
-              <span className="game-dock-icon" aria-hidden="true">
-                <Icon name={item.icon} />
-              </span>
-              <span className="game-dock-label">{item.label}</span>
-            </Link>
-          ))}
+        <div className={`game-dock${requestsSummary.kind === "sign-in-required" ? " has-gated-requests" : ""}`}>
+          {dockItems.map((item) =>
+            item.label === "Agents" ? (
+              <div key={item.label} className="game-dock-agents-slot">
+                <Link
+                  href={item.href}
+                  onClick={closeShed}
+                  title={item.title}
+                  className={`game-dock-item ${item.active ? "is-active" : ""}`}
+                  aria-current={item.active ? "page" : undefined}
+                >
+                  <span className="game-dock-icon" aria-hidden="true">
+                    <Icon name={item.icon} />
+                  </span>
+                  <span className="game-dock-label">{item.label}</span>
+                </Link>
+                <AgentsRequestsBadge
+                  summary={requestsSummary}
+                  inboxHref={requestsInboxHref}
+                  onNavigate={closeShed}
+                  canPromptSignIn={canPromptSignInFromNav}
+                  onOpenSignIn={() => {
+                    closeShed();
+                    walletSession.openModal();
+                  }}
+                />
+              </div>
+            ) : (
+              <Link
+                key={item.label}
+                href={item.href}
+                onClick={closeShed}
+                title={item.title}
+                className={`game-dock-item ${item.active ? "is-active" : ""}`}
+                aria-current={item.active ? "page" : undefined}
+              >
+                <span className="game-dock-icon" aria-hidden="true">
+                  <Icon name={item.icon} />
+                </span>
+                <span className="game-dock-label">{item.label}</span>
+              </Link>
+            ),
+          )}
 
           <div className="game-shed-anchor" ref={shedRef}>
             <button

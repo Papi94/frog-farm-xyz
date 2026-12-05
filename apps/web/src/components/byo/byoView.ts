@@ -8,16 +8,25 @@ import {
   type ReportField,
 } from "@/components/plan";
 import { durationLabel, type StatusKind } from "@/components/ui";
-import type { GrantFields, ProposalKind, ProposalPayload, ProposalReason } from "@/lib/byo/bundle";
+import {
+  parseProposalPayload,
+  type GrantFields,
+  type ProposalKind,
+  type ProposalPayload,
+  type ProposalReason,
+} from "@/lib/byo/bundle";
 import type { GrantTightening, reviewPairingFragment, reviewProposalFragment } from "@/lib/byo/proposal";
-import type { BlockCode, Risk } from "@/lib/byo/risk";
+import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { parseAmount, shortAddress } from "@/lib/format";
+import type { ProposalsPageProposal } from "@/lib/indexer/generated";
 import {
   ORACLE_CHECK_REQUIRED_TEXT,
   UNBOUNDED_PRICE_MAINNET_TEXT,
   UNBOUNDED_PRICE_TESTNET_TEXT,
   type PriceBound,
 } from "@/lib/priceCheck";
+import { same } from "@/lib/reports/envelopes";
+import { decodePayloadBytes } from "@/lib/reports/payload";
 
 /** Mandatory plain-language notice parts shown wherever owners set up or pair a BYO agent. */
 export const BYO_NO_LIABILITY_PARTS = {
@@ -437,6 +446,71 @@ export function formatProposalHeadline(
     return `Change ${details.pairLabel} limits to ${details.maxPerTradeLabel} per trade and ${details.totalBudgetLabel} total`;
   }
   return `Let your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel}`;
+}
+
+/** Looks up reviewed token and adapter metadata from the pinned manifest for a BYO proposal payload. */
+export function resolveAssetsForPayload(chainId: number, payload: ProposalPayload): ByoAssetSummary | undefined {
+  if (payload.kind === "permit.revoke") return undefined;
+  const deployment = pinnedDeployment(chainId);
+  if (!deployment) return undefined;
+  const entries = Object.entries(deployment.tokens);
+  const input = entries.find(([, token]) => same(token.address, payload.grant.tokenIn));
+  const output = entries.find(([, token]) => same(token.address, payload.grant.tokenOut));
+  const adapter = deployment.adapters.find((item) => same(item.address, payload.grant.adapter));
+  if (!input || !output || !adapter) return undefined;
+  return {
+    input: { symbol: input[0], decimals: input[1].decimals },
+    output: { symbol: output[0], decimals: output[1].decimals },
+    adapter: { name: adapter.name, address: adapter.address },
+  };
+}
+
+export interface IndexedProposalPreview {
+  headline: string;
+  kindLabel: string;
+  reason: RenderedProposalReason | null;
+  pairLabel?: string;
+  maxPerTradeLabel?: string;
+  totalBudgetLabel?: string;
+  rateLabel?: string;
+  payloadValid: boolean;
+}
+
+/**
+ * Produces an advisory typed summary for one indexer-listed proposal without rendering free prose.
+ * Opening the item still runs full browser signature verification and live on-chain vault checks.
+ */
+export function summarizeIndexedProposal(
+  item: ProposalsPageProposal,
+  chainId: number,
+): IndexedProposalPreview {
+  const kindLabel = formatProposalKindLabel(item.kind);
+  try {
+    const decoded = decodePayloadBytes(item.request.payloadBase64);
+    if (typeof decoded === "string") {
+      return { headline: kindLabel, kindLabel, reason: null, payloadValid: false };
+    }
+    const payload = parseProposalPayload(decoded, item.kind);
+    const assets = resolveAssetsForPayload(chainId, payload);
+    const headline = formatProposalHeadline(payload, assets);
+    const reason = renderProposalReasonView(payload.reason);
+    if (payload.kind === "permit.revoke") {
+      return { headline, kindLabel, reason, payloadValid: true };
+    }
+    const details = formatByoGrantDetails(payload.grant, assets);
+    return {
+      headline,
+      kindLabel,
+      reason,
+      pairLabel: details.pairLabel,
+      maxPerTradeLabel: details.maxPerTradeLabel,
+      totalBudgetLabel: details.totalBudgetLabel,
+      rateLabel: details.rateLabel,
+      payloadValid: true,
+    };
+  } catch {
+    return { headline: kindLabel, kindLabel, reason: null, payloadValid: false };
+  }
 }
 
 export interface RenderedProposalReason {

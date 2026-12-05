@@ -4,7 +4,9 @@ import Link from "next/link";
 import type { Address } from "viem";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
+import { usePendingRequests } from "@/components/PendingRequestsContext";
 import { byoChainAvailability } from "@/lib/farmhandRoster";
+import type { RequestsBadgeSummary } from "@/lib/indexer/proposals";
 
 export type AgentsSectionId = "hub" | "pair" | "templates" | "inbox" | "ready-made";
 
@@ -13,6 +15,8 @@ export interface AgentsSubnavProps {
   vault?: Address;
   chainId?: number;
   chainName?: string;
+  /** Optional explicit requests badge summary for pure rendering and unit tests. */
+  requestsBadge?: RequestsBadgeSummary;
 }
 
 /**
@@ -20,7 +24,9 @@ export interface AgentsSubnavProps {
  * Starter templates, Agent requests inbox, and Ready-made agents.
  * Gates the Pair link when BYO pairing is not deployed on the selected network.
  */
-export function AgentsSubnav({ active, vault, chainId, chainName }: AgentsSubnavProps) {
+export function AgentsSubnav({ active, vault, chainId, chainName, requestsBadge }: AgentsSubnavProps) {
+  const { summary: liveSummary } = usePendingRequests();
+  const badge = requestsBadge ?? liveSummary;
   const byo = chainId !== undefined ? byoChainAvailability(chainId, chainName) : undefined;
   const canPair = byo ? byo.canPair : true;
 
@@ -65,6 +71,8 @@ export function AgentsSubnav({ active, vault, chainId, chainName }: AgentsSubnav
             </button>
           );
         }
+        const showCount = item.id === "inbox" && badge.kind === "count";
+        const showGated = item.id === "inbox" && badge.kind === "sign-in-required";
         return (
           <Link
             key={item.id}
@@ -74,6 +82,22 @@ export function AgentsSubnav({ active, vault, chainId, chainName }: AgentsSubnav
           >
             <Icon name={item.icon} />
             <span>{item.label}</span>
+            {showCount && (
+              <span
+                className="ff-subnav-requests-pill ff-subnav-requests-pill--count"
+                data-subnav-requests="count"
+              >
+                {badge.label}
+              </span>
+            )}
+            {showGated && (
+              <span
+                className="ff-subnav-requests-pill ff-subnav-requests-pill--gated"
+                data-subnav-requests="gated"
+              >
+                Sign in
+              </span>
+            )}
           </Link>
         );
       })}

@@ -76,6 +76,24 @@ export function useSessionScope(indexerUrl: string | undefined): string {
   );
 }
 
+/** Reactive combined session scope key across multiple chain indexer URLs. */
+export function useSessionScopes(indexerUrls: readonly (string | undefined)[]): string {
+  const key = indexerUrls.map((url) => url ?? "").join("|");
+  return useSyncExternalStore(
+    subscribeSessionStore,
+    () =>
+      key
+        .split("|")
+        .map((url) => sessionScopeFor(url || undefined))
+        .join("|"),
+    () =>
+      key
+        .split("|")
+        .map(() => "omit")
+        .join("|"),
+  );
+}
+
 /**
  * "Sign in with your wallet" for one chain's indexer: the session state, signIn (nonce, EIP-4361 message, wallet
  * signature, verify), and signOut. Signing costs no gas and sends no transaction. The UI renders the state; this hook

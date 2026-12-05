@@ -14,6 +14,7 @@ import "@/styles/home.css";
 import "@/styles/game.css";
 import "@/styles/byo-home.css";
 import "@/styles/wallet-signin.css";
+import "@/styles/requests-inbox.css";
 
 export const metadata: Metadata = {
   title: "Frog Farm · Bring your own trading agent",
