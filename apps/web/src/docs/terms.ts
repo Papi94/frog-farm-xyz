@@ -17,12 +17,12 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   },
   {
     term: "Your own agent",
-    whereInApp: "Agents, Pair an agent",
+    whereInApp: "Agents, Set up",
     meaning: "An agent you run yourself, such as Claude Code or OpenCode, connected through the hosted skill and frogfarm-agent.",
   },
   {
     term: "Farmhand",
-    whereInApp: "Ready-made agents",
+    whereInApp: "Agents, Farmhands",
     meaning: "Farmhands are ready-made, automated trading agents we run for you. They trade only inside your vault's on-chain limits.",
   },
   {

@@ -96,7 +96,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
     id: "blue-chip",
     name: "Blue Chip",
     howItWorks: "Planned for tokenized stocks on Base mainnet. Not built yet.",
-    sells: "Yes",
+    sells: "Planned",
     availability: BLUE_CHIP_AVAILABILITY,
     shortLine:
       "is planned for tokenized stocks on Base mainnet. It is not built yet.",

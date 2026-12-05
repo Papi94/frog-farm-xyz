@@ -27,7 +27,7 @@ Agents can lose money. Your vault limits how much.
 ## Get started
 
 1. **Connect wallet.** Use your own browser wallet. Frog Farm never holds your keys.
-2. **Get test funds.** On Hedera testnet, open **Test funds** and paste your address. On Base Sepolia, connect your wallet there and claim test tokens. See [Networks and test funds](/docs/networks).
+2. **Get test funds.** Connect your wallet, then open **Get test funds** from the wallet menu. See [Networks and test funds](/docs/networks).
 3. **Create vault.** Deploy your personal vault on **Hedera testnet** or **Base Sepolia**.
 4. **Deposit.** Move tokens from your wallet into your vault on the **Vault** screen.
 5. **Choose an agent.** Pair your own agent on **Agents**, or hire Weathervane or Trench Digger on **Farmhands**. Either way, you sign the limits.

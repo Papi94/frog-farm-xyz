@@ -3,6 +3,7 @@ import manifest from "../../public/agents/v1/manifest.json";
 import type { ArtAsset } from "@/art/manifest";
 import { art } from "@/art/manifest";
 import { getChainConfig, type ChainConfig } from "@/config/chains";
+import { BYO_RELEASE_SIGNED } from "@/config/repo";
 import { describeActivity } from "./activityText";
 import type { ActivityItem, TokenView, VaultState } from "./chainReads";
 import { classifyEndedGrants, formatPlanEnded } from "./currentSettingsState";
@@ -55,47 +56,72 @@ export const WEATHERVANE_STEPS = [
 /** Shared roster and docs copy for the hosted Farmhands, true on both testnets where the hosted runner is live. */
 export const HOSTED_FARMHAND_AVAILABILITY =
   "Live on Hedera testnet and Base Sepolia. Frog Farm checks each hired vault every 5 minutes.";
-export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
-export const BYO_AVAILABILITY =
-  "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.";
+export const BLUE_CHIP_AVAILABILITY = "Not built yet. Planned for Base mainnet.";
+export const BYO_AVAILABILITY = byoAvailabilitySummary(BYO_RELEASE_SIGNED);
+
+export function byoAvailabilitySummary(signed: boolean = BYO_RELEASE_SIGNED): string {
+  return signed
+    ? "Live on Hedera testnet and Base Sepolia. Your agent trades only inside the limits you sign."
+    : "Pairing and practice live on Hedera testnet and Base Sepolia. Live trading opens with the signed release.";
+}
 
 export interface ByoChainAvailability {
   status: "live" | "live-limited" | "not-deployed";
   canPair: boolean;
+  liveTrading: boolean;
   stageLabel: string;
   shortLabel: string;
   ctaLabel: string;
   badgeLabel: string;
-  badgeKind: "success" | "warning" | "neutral";
+  badgeKind: "success" | "info" | "warning" | "neutral";
   detail: string;
 }
 
 /**
  * Single-source BYO availability derived directly from the pinned agent manifest:
- * - Hedera testnet (296) and Base Sepolia (84532): live pairing, trading, and signed reports.
+ * - Hedera testnet (296) and Base Sepolia (84532): pairing and practice until signed, live trading once signed.
  * - Mainnets and unlisted chains: not deployed yet.
  */
-export function byoChainAvailability(chainId: number, chainName?: string): ByoChainAvailability {
+export function byoChainAvailability(
+  chainId: number,
+  chainName?: string,
+  signed: boolean = BYO_RELEASE_SIGNED,
+): ByoChainAvailability {
   const entry = (
     manifest.chains as Record<string, { name: string; status: string; testnet: boolean } | undefined>
   )[String(chainId)];
   const label = chainName ?? getChainConfig(chainId)?.name ?? entry?.name ?? `chain ${chainId}`;
   if (entry?.status === "live") {
+    if (signed) {
+      return {
+        status: "live",
+        canPair: true,
+        liveTrading: true,
+        stageLabel: `Pair on ${label}`,
+        shortLabel: `Ready on ${label}`,
+        ctaLabel: "Connect your agent",
+        badgeLabel: `Live on ${label}`,
+        badgeKind: "success",
+        detail: `Pairing, trading and signed reports are live on ${label}.`,
+      };
+    }
     return {
       status: "live",
       canPair: true,
-      stageLabel: `Pair on ${label}`,
-      shortLabel: `Ready on ${label}`,
+      liveTrading: false,
+      stageLabel: `Practice on ${label}`,
+      shortLabel: `Practice on ${label}`,
       ctaLabel: "Connect your agent",
-      badgeLabel: `Live on ${label}`,
-      badgeKind: "success",
-      detail: `Pairing, trading and signed reports are live on ${label}.`,
+      badgeLabel: `Practice on ${label}`,
+      badgeKind: "info",
+      detail: `Pairing and practice live on ${label}. Live trading opens with the signed release.`,
     };
   }
   if (entry?.status === "live-limited") {
     return {
       status: "live-limited",
       canPair: true,
+      liveTrading: false,
       stageLabel: `Pairing and simulation on ${label}`,
       shortLabel: `Pairing on ${label}`,
       ctaLabel: "Pair for simulation",
@@ -107,12 +133,15 @@ export function byoChainAvailability(chainId: number, chainName?: string): ByoCh
   return {
     status: "not-deployed",
     canPair: false,
+    liveTrading: false,
     stageLabel: "Not deployed yet",
     shortLabel: "Not deployed yet",
     ctaLabel: "Not deployed yet",
     badgeLabel: "Not deployed yet",
     badgeKind: "neutral",
-    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet or Base Sepolia to pair and trade.`,
+    detail: signed
+      ? `Bring your own agent is not deployed on ${label} yet. Use Hedera testnet or Base Sepolia to pair and trade.`
+      : `Bring your own agent is not deployed on ${label} yet. Use Hedera testnet or Base Sepolia for pairing and practice.`,
   };
 }
 
@@ -163,9 +192,9 @@ export function farmhandAvailabilityStatus(
   if (profile.id === "blue-chip") {
     return {
       stageLabel: BLUE_CHIP_AVAILABILITY,
-      shortLabel: "Base mainnet later",
+      shortLabel: "Not built yet",
       ctaLabel: BLUE_CHIP_AVAILABILITY,
-      badgeLabel: "Base mainnet later",
+      badgeLabel: "Not built yet",
       kind: "info",
       hireable: false,
     };
@@ -197,11 +226,11 @@ export function farmhandAvailabilityStatus(
       };
     }
     return {
-      stageLabel: `Pair on ${chainName}`,
-      shortLabel: `Ready on ${chainName}`,
-      ctaLabel: "Pair your agent",
-      badgeLabel: "Your own agent",
-      kind: "success",
+      stageLabel: manifestStatus?.stageLabel ?? `Pair on ${chainName}`,
+      shortLabel: manifestStatus?.shortLabel ?? `Ready on ${chainName}`,
+      ctaLabel: manifestStatus?.ctaLabel ?? "Connect your agent",
+      badgeLabel: manifestStatus?.liveTrading ? "Your own agent" : (manifestStatus?.badgeLabel ?? `Practice on ${chainName}`),
+      kind: manifestStatus?.liveTrading ? "success" : "info",
       hireable: false,
     };
   }

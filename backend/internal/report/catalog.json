@@ -1707,12 +1707,12 @@
     },
     "liveness-first-check-pending": {
       "group": "plan",
-      "template": "Waiting for the first signed check.",
+      "template": "Waiting for the first signed report.",
       "fields": []
     },
     "liveness-late": {
       "group": "plan",
-      "template": "The check due at {nextCheckAt} is late.",
+      "template": "The report due at {nextCheckAt} is late.",
       "fields": [
         {
           "key": "nextCheckAt",
@@ -1722,7 +1722,7 @@
     },
     "liveness-live": {
       "group": "plan",
-      "template": "Last signed check at {lastCheckAt}.",
+      "template": "Last signed report at {lastCheckAt}.",
       "fields": [
         {
           "key": "lastCheckAt",
@@ -1732,7 +1732,7 @@
     },
     "liveness-quiet": {
       "group": "plan",
-      "template": "No signed check since {lastCheckAt}.",
+      "template": "No signed report since {lastCheckAt}.",
       "fields": [
         {
           "key": "lastCheckAt",

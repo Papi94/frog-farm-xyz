@@ -64,7 +64,7 @@ A grant names one operator address, one adapter and one directed token pair, `to
 
 `execute` checks all of it on every call. It reverts if the caller is not the operator, the grant is revoked or expired, the adapter is disabled, the amount is over the cap or the budget, the window is full, or the route hash is not allowed.
 
-It then sets the minimum output to the larger of the operator's `minAmountOut` and a Chainlink floor. The floor is the oracle value less the sum of both tokens' `maxSpreadBps`. Where the price check is off for a token, which only testnets allow, the operator must pass a nonzero `minAmountOut`. The vault measures its own balances before and after the swap and reverts if less than the minimum arrives.
+It then sets the minimum output to the larger of the operator's `minAmountOut` and a Chainlink floor. The floor is the oracle value less the sum of both tokens' `maxSpreadBps`. Where a token's price check is off, the operator must pass a nonzero `minAmountOut`. A vault deployed with `requireOracle` refuses to turn the check off. The vault measures its own balances before and after the swap and reverts if less than the minimum arrives.
 
 Source: `contracts/src/FrogVault.sol`.
 

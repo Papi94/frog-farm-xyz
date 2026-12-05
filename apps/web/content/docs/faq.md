@@ -58,7 +58,7 @@ The **News Gate** is an off-chain pause used by **Weathervane** and **Trench Dig
 
 ## How do I get test funds?
 
-Open **Test funds**. On Hedera testnet, paste any address to get test HBAR plus `tUSDC` and `tWBTC`. On Base Sepolia, claim `tUSDC` and `tWBTC` from the faucet contract with your connected wallet.
+Connect your wallet, then open **Get test funds** from the wallet menu. On Hedera testnet you get test HBAR plus `tUSDC` and `tWBTC`. On Base Sepolia, claim `tUSDC` and `tWBTC` from the faucet contract with your connected wallet.
 
 ## When will Base and Hedera mainnet launch?
 

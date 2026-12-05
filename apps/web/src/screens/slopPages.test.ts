@@ -4,10 +4,11 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { priceCheckSentence, trenchDiggerPaceSentence, vaultTradeLimitSentence } from "@/components/HireWorkspace";
+import { PRICE_CHECK_OFF_DETAIL, priceCheckSentence, trenchDiggerPaceSentence, vaultTradeLimitSentence } from "@/components/HireWorkspace";
 import { ChainLabel, OwnerNote } from "@/components/ui";
-import { describeHireCalls } from "@/lib/hireCallSummary";
-import { encodePriceFloor, encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
+import { buildSettingsTransaction } from "@/farmhands/settings/transaction";
+import { describeHireTransaction, HIRE_SUMMARY_FALLBACK } from "@/lib/hireCallSummary";
+import { encodeMulticall, encodePriceFloor, encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { HOME_AGENTS_LINE, HOME_LEAD, HOME_PROMISE, HOME_RISK_LINE, SHARE_DESCRIPTION } from "@/lib/homeCopy";
 import { deriveJourney } from "@/lib/journey";
 import { protectionText } from "@/lib/permit";
@@ -93,25 +94,58 @@ describe("slop review: one pace and one price check on the hire page", () => {
   });
 
   it("states the price check as the pair total with the per-token detail, everywhere", () => {
-    const pair = { stableSymbol: "tUSDC", assetSymbol: "tWBTC", stableBps: 100, assetBps: 100, pairBps: 200 };
+    const pair = { stableSymbol: "tUSDC", assetSymbol: "tWBTC", stableBps: 100, assetBps: 100, pairBps: 200, checkOff: false };
     expect(priceCheckSentence([pair])).toBe("Price check: up to 2% below Chainlink for the pair. That is 1% per token.");
     expect(priceCheckSentence([{ ...pair, assetBps: 50, pairBps: 150 }])).toBe(
       "Price check: up to 1.5% below Chainlink for the pair. That is 1% for tUSDC and 0.5% for tWBTC.",
     );
+    // A pair with the check off never shows a Chainlink percentage, and an empty list never claims the check is on.
+    const off = priceCheckSentence([{ ...pair, checkOff: true }]);
+    expect(off).toBe(`Price check: off for tUSDC and tWBTC. ${PRICE_CHECK_OFF_DETAIL}`);
+    expect(off).not.toMatch(/below Chainlink|\d%/);
+    const mixed = priceCheckSentence([pair, { ...pair, assetSymbol: "tWETH", checkOff: true }]);
+    expect(mixed).toContain("Price check: up to 2% below Chainlink for the pair. That is 1% per token.");
+    expect(mixed).toContain("Price check: off for tUSDC and tWETH.");
+    expect(priceCheckSentence([])).not.toMatch(/\bon\b/);
     // The vault's Permissions tab uses the same pair figure.
     expect(protectionText({ kind: "protected", spreadBps: 200 })).toBe("Price check: up to 2% below Chainlink for the pair.");
   });
 });
 
 describe("hire call summary", () => {
-  it("decodes the signed calls into one sentence and refuses to guess on anything else", () => {
-    const adapter = "0x00000000000000000000000000000000000000c3";
-    expect(describeHireCalls([{ data: encodeRevoke([2n, 5n, 7n]) }, { data: encodeSetAdapter(adapter, true) }])).toBe(
-      "One call to your own vault: stop 3 old permissions and enable the swap adapter. It also records the Farmhand settings. No token approval. No ownership change. No value sent.",
-    );
-    // A call outside the owner setup set is never summarised as safe.
-    expect(describeHireCalls([{ data: encodePriceFloor(1n, 10n) }])).toContain("could not be read here");
-    expect(describeHireCalls([{ data: "0xdeadbeef" }])).toContain("could not be read here");
+  const vault = "0xc9Ba16C1BE988E2D541948dcc09f68B096872E25" as const;
+  const adapter = "0x00000000000000000000000000000000000000c3" as const;
+  const settings = { farmhand: "trench-digger", note: "fixture" };
+  const tx = buildSettingsTransaction(vault, [
+    { functionName: "revoke", data: encodeRevoke([2n, 5n, 7n]) },
+    { functionName: "setAdapter", data: encodeSetAdapter(adapter, true) },
+  ], settings);
+  const expected = { vault, settingsHash: tx.settingsHash };
+  const good = "One call to your own vault: stop 3 old permissions and enable the swap adapter. It also records the Farmhand settings. No token approval. No ownership change. No value sent.";
+
+  it("describes the exact request only when target, value, calls and settings all check out", () => {
+    expect(describeHireTransaction({ to: vault, data: tx.data }, expected)).toBe(good);
+    expect(describeHireTransaction({ to: vault, value: 0n, data: tx.data }, expected)).toBe(good);
+  });
+
+  it("falls back for a foreign target", () => {
+    expect(describeHireTransaction({ to: adapter, data: tx.data }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+  });
+
+  it("falls back for a nonzero value", () => {
+    expect(describeHireTransaction({ to: vault, value: 1n, data: tx.data }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+  });
+
+  it("falls back when the settings suffix is missing or is not the signed settings", () => {
+    expect(describeHireTransaction({ to: vault, data: encodeMulticall(tx.inner) }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+    const other = buildSettingsTransaction(vault, tx.calls, { ...settings, note: "other" });
+    expect(describeHireTransaction({ to: vault, data: other.data }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+  });
+
+  it("falls back for any inner call outside the owner setup calls, and for a call that is not a multicall", () => {
+    const floor = buildSettingsTransaction(vault, [{ functionName: "grant", data: encodePriceFloor(1n, 10n) }], settings);
+    expect(describeHireTransaction({ to: vault, data: floor.data }, { vault, settingsHash: floor.settingsHash })).toBe(HIRE_SUMMARY_FALLBACK);
+    expect(describeHireTransaction({ to: vault, data: "0xdeadbeef" }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
   });
 });
 
@@ -125,6 +159,11 @@ describe("docs for developers", () => {
       expect(contract).toContain(field);
     }
     expect(contract).toContain("uint256(cIn.maxSpreadBps) + cOut.maxSpreadBps");
+    // The minimum output is the larger of the operator's minimum and the floor, never zero.
+    expect(contract).toContain("uint256 minOut = operatorMin > floor ? operatorMin : floor;");
+    expect(contract).toContain("if (!oracleChecked && operatorMin == 0) revert MinOutputRequired();");
+    expect(contract).toContain("if (requireOracle && s.oracleCheckDisabled) revert OracleCheckRequired(token);");
+    expect(dev).toContain("A vault deployed with `requireOracle` refuses to turn the check off.");
     expect(dev).toContain("less the sum of both tokens' `maxSpreadBps`");
     expect(dev).not.toMatch(/[()—–]/);
   });

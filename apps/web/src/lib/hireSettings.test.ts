@@ -169,7 +169,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
       field: "buyBudget", severity: "error", message: expect.stringContaining("positive total buy budget in whole USDC") }]);
   });
 
-  it("marks Blue Chip as Base mainnet coming later with a one-click switch to Weathervane", () => {
+  it("marks Blue Chip as not built yet with a one-click switch to Weathervane", () => {
     const draft = createInitialHireDraft({
       farmhand: "blue-chip",
       stable: STABLE,

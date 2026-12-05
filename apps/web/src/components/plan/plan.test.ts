@@ -662,7 +662,7 @@ describe("Heartbeat", () => {
         planState: "running",
       }),
     );
-    expect(runningLiveNoReportHtml).toContain("Last signed check at 12:50 UTC.");
+    expect(runningLiveNoReportHtml).toContain("Last signed report at 12:50 UTC.");
     expect(runningLiveNoReportHtml).toContain("Latest check details are not available yet.");
     expect(runningLiveNoReportHtml).not.toMatch(/Waiting for the first signed (?:check|report)/);
     assertCopyRules(runningLiveNoReportHtml, "Heartbeat:running-live-null-report");
@@ -750,7 +750,7 @@ describe("PlanStory", () => {
     // Take-profit status sentence appears ONCE; liveness line appears ONCE; watch[0] trigger appears ONCE (owned by WatchLine).
     const tpLine = "Up 3.47% on tWBTC. Selling 50% at +10%.";
     expect(tdStoryHtml.split(tpLine).length - 1).toBe(1);
-    expect(tdStoryHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
+    expect(tdStoryHtml.split("Last signed report at 12:50 UTC.").length - 1).toBe(1);
     expect(tdStoryHtml.split("Buys 50 tUSDC if the price falls to $51,958.00.").length - 1).toBe(1);
     // Right now beat must not repeat header badge ("Running") verbatim.
     const rightNowMatch = tdStoryHtml.match(/data-beat="right-now"[\s\S]*?<strong class="ff-plan-path-value">([^<]+)<\/strong>/);
@@ -761,7 +761,7 @@ describe("PlanStory", () => {
     );
     assertCopyRules(tdStoryHtml, "PlanStory:trench-digger");
 
-    // Item 3 & 5: liveness fallback with no report renders liveness line ONLY ONCE and never says "Waiting for the first signed check".
+    // Item 3 & 5: liveness fallback with no report renders liveness line ONLY ONCE and never says "Waiting for the first signed report".
     const noReportRunningHtml = renderToStaticMarkup(
       createElement(PlanStory, {
         plan: tdPlan,
@@ -769,7 +769,7 @@ describe("PlanStory", () => {
         nowSeconds: summaryTrenchDiggerTp.asOf.time,
       }),
     );
-    expect(noReportRunningHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
+    expect(noReportRunningHtml.split("Last signed report at 12:50 UTC.").length - 1).toBe(1);
     expect(noReportRunningHtml).not.toMatch(/Waiting for the first signed (?:check|report)/);
     assertCopyRules(noReportRunningHtml, "PlanStory:no-report-liveness");
 
@@ -1101,7 +1101,7 @@ describe("SignedFlowState HireWakeupScene", () => {
     );
     expect(liveWakeupHtml).toContain('data-wakeup-state="live"');
     expect(liveWakeupHtml).toContain("Trench Digger is live");
-    expect(liveWakeupHtml).toContain("Last signed check at 12:50 UTC.");
+    expect(liveWakeupHtml).toContain("Last signed report at 12:50 UTC.");
     expect(liveWakeupHtml).not.toMatch(/Waiting for the first signed (?:check|report)/);
     expect(liveWakeupHtml).toContain("Matches your signed settings");
     expect(liveWakeupHtml).toContain("Buys 50 tUSDC if the price falls to $51,958.00.");

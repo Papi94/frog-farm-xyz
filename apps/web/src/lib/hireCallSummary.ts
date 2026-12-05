@@ -1,49 +1,76 @@
-import { decodeFunctionData, type Hex } from "viem";
+import { decodeFunctionData, type Address, type Hex } from "viem";
 import { frogVaultAbi } from "@/abi";
+import { decodeSettingsCalldata } from "@/farmhands/settings/transaction";
+
+/** The wallet request the hire flow sends: the target, the native value (absent means none) and the full calldata. */
+export interface HireTransactionRequest {
+  to: Address;
+  value?: bigint;
+  data: Hex;
+}
+
+export const HIRE_SUMMARY_FALLBACK =
+  "This transaction could not be summarised here. Check the calldata below before you sign.";
+
+const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
- * One plain sentence that says what the hire multicall does, decoded from the exact inner calls that are signed.
- * Anything that is not a known owner setup call makes the summary say so instead of guessing.
+ * One plain sentence that says what the hire transaction does. Each claim is checked against the exact request:
+ * - "One call to your own vault": the request targets `vault`, and the calldata is a vault multicall whose inner
+ *   calls are the vault's own owner calls. OpenZeppelin Multicall delegatecalls the vault itself for each entry.
+ * - "No value sent": the request carries zero native value.
+ * - "It also records the Farmhand settings": the calldata ends with a valid settings suffix whose hash is the
+ *   signed settings hash.
+ * Anything else returns the fallback sentence instead of guessing.
  */
-export function describeHireCalls(calls: readonly { data: Hex }[]): string {
+export function describeHireTransaction(
+  request: HireTransactionRequest,
+  expected: { vault: Address; settingsHash: Hex },
+): string {
+  if (!sameAddress(request.to, expected.vault)) return HIRE_SUMMARY_FALLBACK;
+  if ((request.value ?? 0n) !== 0n) return HIRE_SUMMARY_FALLBACK;
+
+  let decoded: ReturnType<typeof decodeSettingsCalldata>;
+  try {
+    decoded = decodeSettingsCalldata(request.data);
+  } catch {
+    return HIRE_SUMMARY_FALLBACK;
+  }
+  if (decoded.settingsHash.toLowerCase() !== expected.settingsHash.toLowerCase()) return HIRE_SUMMARY_FALLBACK;
+  if (decoded.call.functionName !== "multicall") return HIRE_SUMMARY_FALLBACK;
+
   const parts: string[] = [];
-  let unknown = 0;
-  for (const call of calls) {
-    let decoded: ReturnType<typeof decodeFunctionData<typeof frogVaultAbi>>;
+  for (const data of decoded.call.args[0]) {
+    let inner: ReturnType<typeof decodeFunctionData<typeof frogVaultAbi>>;
     try {
-      decoded = decodeFunctionData({ abi: frogVaultAbi, data: call.data });
+      inner = decodeFunctionData({ abi: frogVaultAbi, data });
     } catch {
-      unknown += 1;
-      continue;
+      return HIRE_SUMMARY_FALLBACK;
     }
-    switch (decoded.functionName) {
+    switch (inner.functionName) {
       case "revoke": {
-        const ids = decoded.args[0] as readonly bigint[];
+        const ids = inner.args[0];
         parts.push(`stop ${ids.length} old ${ids.length === 1 ? "permission" : "permissions"}`);
         break;
       }
-      case "setAdapter": {
-        const enabled = decoded.args[1] as boolean;
-        parts.push(enabled ? "enable the swap adapter" : "disable the swap adapter");
+      case "setAdapter":
+        parts.push(inner.args[1] ? "enable the swap adapter" : "disable the swap adapter");
         break;
-      }
       case "setTokens": {
-        const tokens = decoded.args[0] as readonly unknown[];
+        const tokens = inner.args[0];
         parts.push(`set ${tokens.length} ${tokens.length === 1 ? "token" : "tokens"} and their price checks`);
         break;
       }
       case "grant": {
-        const grants = decoded.args[0] as readonly unknown[];
+        const grants = inner.args[0];
         parts.push(`create ${grants.length} ${grants.length === 1 ? "permission" : "permissions"} with caps, budget, rate limit and end date`);
         break;
       }
       default:
-        unknown += 1;
+        return HIRE_SUMMARY_FALLBACK;
     }
   }
-  if (unknown > 0 || parts.length === 0) {
-    return "One call to your own vault. Some steps could not be read here, so check the calldata below before you sign.";
-  }
+  if (parts.length === 0) return HIRE_SUMMARY_FALLBACK;
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   return `One call to your own vault: ${list}. It also records the Farmhand settings. No token approval. No ownership change. No value sent.`;
 }

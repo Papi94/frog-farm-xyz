@@ -72,7 +72,8 @@ describe("AppShell AgentsRequestsBadge and AgentsSubnav", () => {
       }),
     );
     expect(subnavHtml).toContain('data-subnav-requests="count"');
-    expect(stripTags(subnavHtml)).toContain("Agent requests 3");
+    expect(stripTags(subnavHtml)).toBe("Overview Set up Requests 3 Farmhands");
+    expect(stripTags(subnavHtml)).not.toContain("Pair an agent");
   });
 
   it("renders neutral 'Sign in to see requests' with zero fake count when proposals are gated (401/403)", () => {
@@ -116,8 +117,8 @@ describe("AppShell AgentsRequestsBadge and AgentsSubnav", () => {
       }),
     );
     expect(subnavHtml).toContain('data-subnav-requests="gated"');
-    expect(stripTags(subnavHtml)).toContain("Agent requests Sign in");
-    expect(stripTags(subnavHtml)).not.toMatch(/Agent requests \d/);
+    expect(stripTags(subnavHtml)).toBe("Overview Set up Requests Sign in Farmhands");
+    expect(stripTags(subnavHtml)).not.toMatch(/Requests \d/);
   });
 });
 

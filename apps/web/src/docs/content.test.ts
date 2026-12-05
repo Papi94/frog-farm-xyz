@@ -225,8 +225,8 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     expect(coverText).not.toMatch(/interactive diagrams/i);
     expect(getCatalogItem("faq")?.summary).toBe("Terms and short answers.");
 
-    // The FAQ terms table may still quote the app's "Ready-made agents" nav label until the app renames it.
-    const retired = /ready-made agent(?!s)|Hosted plan|hosted Farmhand|price floor|on-chain floor|allowed gap|\bgap\b|check-in report|signed check|Farmhand claims|Honest risk|\boperator|live Chainlink price|major crypto shock|signal score|past edge/i;
+    // "Ready-made" only appears paired with Farmhand, as in "Farmhands are ready-made, automated trading agents".
+    const retired = /ready-made agents?\b|Hosted plan|hosted Farmhand|price floor|on-chain floor|allowed gap|\bgap\b|check-in report|signed check|Farmhand claims|Honest risk|\boperator|live Chainlink price|major crypto shock|signal score|past edge/i;
     for (const chapter of loadAllLiveChapters()) {
       if (chapter.slug === "bring-your-own-agent") continue;
       const html = renderToStaticMarkup(

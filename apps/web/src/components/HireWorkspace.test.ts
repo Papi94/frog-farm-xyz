@@ -50,6 +50,7 @@ import {
   basketAssetBadge,
   BasketPriceGuidance,
   extractSignedPlanView,
+  PRICE_CHECK_OFF_DETAIL,
   formatDisplayTokenAmount,
   hireCheckStatusBadge,
   hireReviewChecksBadge,
@@ -603,7 +604,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       renderToStaticMarkup(createElement(HireWorkspace, makeProps(blueChipDraft))),
     );
     expect(blueChipText).toContain("Back to plans on Hedera testnet");
-    expect(blueChipText).toContain("Base mainnet later");
+    expect(blueChipText).toContain("Not built yet");
     expect(blueChipText).not.toContain("Review permissions");
 
     const customDraft = createInitialHireDraft({
@@ -614,7 +615,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const customHtml = renderToStaticMarkup(createElement(HireWorkspace, makeProps(customDraft)));
     const customText = stripTags(customHtml);
     expect(customText).toContain("Bring your own agent");
-    expect(customText).toContain("Pair your agent");
+    expect(customText).toContain("Paste one prompt");
     expect(customText).toContain("Your own agent · Not run by Frog Farm");
 
     const tdDraft = createInitialHireDraft({
@@ -775,6 +776,21 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     );
     expect(spreadText).toContain("Per token: 0.5% per token, 0.5% for tUSDC and 1.25% for tWETH.");
     expect(spreadView!.pairSpreads.map((pair) => pair.pairBps)).toEqual([100, 175]);
+
+    // Check-off fixture: with tWETH's price check off, that pair shows the quote or TWAP path, never a Chainlink figure.
+    const checkOffPlan: SignedHirePlan = {
+      ...spreadPlan,
+      tokenSettings: spreadPlan.tokenSettings.map((setting) =>
+        setting.token.toLowerCase() === tWeth.address.toLowerCase()
+          ? { ...setting, config: { ...setting.config, oracleCheckDisabled: true } }
+          : setting,
+      ),
+    };
+    const checkOffView = extractSignedPlanView(checkOffPlan, multiRegistry)!;
+    expect(checkOffView.pairSpreads.map((pair) => pair.checkOff)).toEqual([false, true]);
+    expect(checkOffView.spreadAgreementSentence).toContain("Price check: up to 1% below Chainlink for the pair. That is 0.5% per token.");
+    expect(checkOffView.spreadAgreementSentence).toContain(`Price check: off for tUSDC and tWETH. ${PRICE_CHECK_OFF_DETAIL}`);
+    expect(checkOffView.spreadAgreementSentence).not.toContain("1.75%");
   });
 
   it("restricts Weathervane to one market coin and matches real buildSignedHirePlan sell caps across 8-decimal and 18-decimal assets", () => {

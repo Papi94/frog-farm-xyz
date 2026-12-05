@@ -52,7 +52,7 @@ import {
 import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
-import { describeHireCalls } from "@/lib/hireCallSummary";
+import { describeHireTransaction } from "@/lib/hireCallSummary";
 import { parsePercentToBps } from "@/lib/protections";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
@@ -236,6 +236,8 @@ export interface SignedHireTokenSpread {
   symbol: string;
   spreadBps: number;
   spreadPctLabel: string;
+  /** The owner turned this token's Chainlink price check off. Its spread is then not used. */
+  oracleCheckDisabled: boolean;
 }
 
 export interface SignedHirePairSpread {
@@ -244,6 +246,8 @@ export interface SignedHirePairSpread {
   stableBps: number;
   assetBps: number;
   pairBps: number;
+  /** True when either token's price check is off, so the vault sets no Chainlink floor for this pair. */
+  checkOff: boolean;
 }
 
 /** Pairs the stable's spread with each traded asset's spread, as the vault's price check adds them. */
@@ -264,16 +268,28 @@ export function pairSpreadsFor(
       stableBps: stableEntry.spreadBps,
       assetBps: assetEntry.spreadBps,
       pairBps: stableEntry.spreadBps + assetEntry.spreadBps,
+      checkOff: stableEntry.oracleCheckDisabled || assetEntry.oracleCheckDisabled,
     }];
   });
 }
 
+/** What bounds a trade when a pair's price check is off, as FrogVault and the Farmhands enforce it. */
+export const PRICE_CHECK_OFF_DETAIL =
+  "Each trade's minimum output is a fresh venue quote less your slippage limit, or a guarded adapter's on-chain TWAP floor. With no quote, the Farmhand holds.";
+
 /**
  * The one price check sentence: the pair total first, then the per-token detail.
  * Example: "Price check: up to 2% below Chainlink for the pair. That is 1% per token."
+ * A pair whose check is off never shows a Chainlink percentage.
  */
 export function priceCheckSentence(pairs: readonly SignedHirePairSpread[]): string {
-  if (pairs.length === 0) return "Price check: on for every token in this plan.";
+  if (pairs.length === 0) return "Price check: read each token's setting in Advanced before you sign.";
+  const off = pairs.filter((pair) => pair.checkOff);
+  if (off.length > 0) {
+    const offText = `Price check: off for ${off.map((pair) => `${pair.stableSymbol} and ${pair.assetSymbol}`).join(", ")}. ${PRICE_CHECK_OFF_DETAIL}`;
+    const on = pairs.filter((pair) => !pair.checkOff);
+    return on.length === 0 ? offText : `${priceCheckSentence(on)} ${offText}`;
+  }
   const perToken = (pair: SignedHirePairSpread) =>
     pair.stableBps === pair.assetBps
       ? `${formatBpsPercent(pair.stableBps)} per token`
@@ -634,6 +650,7 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
       symbol: token?.symbol ?? shortAddress(setting.token),
       spreadBps: bps,
       spreadPctLabel: `${(bps / 100).toFixed(2)}%`,
+      oracleCheckDisabled: setting.config.oracleCheckDisabled,
     };
   });
   const allSpreadsEqual =
@@ -1519,7 +1536,7 @@ export function HireWorkspace({
       REPLACE PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
     </>
   ) : draft.farmhand === "blue-chip" ? (
-    "READ-ONLY PREVIEW · COMING LATER"
+    "NOT BUILT YET · PLANNED FOR BASE MAINNET"
   ) : (
     <>
       START A PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
@@ -1669,7 +1686,7 @@ export function HireWorkspace({
           <section className="hire-bluechip-preview" aria-label="Blue Chip preview">
             <div className="hire-story-stage">
               <SpotArt asset={art.blueChipPepe} className="hire-story-art" priority />
-              <Status label="Base mainnet later" kind="info" />
+              <Status label="Not built yet" kind="info" />
             </div>
             <div className="hire-bluechip-body">
               <span className="barn-kicker">TOKENIZED STOCKS · BASE MAINNET</span>
@@ -3258,7 +3275,14 @@ export function HireWorkspace({
                   </pre>
                   {(review?.transaction ?? activePlan?.transaction) && (
                     <p className="small" data-hire-call-summary>
-                      {describeHireCalls((review?.transaction ?? activePlan?.transaction)!.calls)}
+                      {(() => {
+                        // The same request the signing path sends: the reviewed vault and calldata, with no value.
+                        const tx = (review?.transaction ?? activePlan?.transaction)!;
+                        return describeHireTransaction(
+                          { to: tx.vault, data: tx.data },
+                          { vault: state.address, settingsHash: tx.settingsHash },
+                        );
+                      })()}
                     </p>
                   )}
                   {(review?.transaction ?? activePlan?.transaction) && (

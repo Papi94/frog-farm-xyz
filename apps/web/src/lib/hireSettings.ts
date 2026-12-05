@@ -1196,7 +1196,7 @@ export function validateHireSettings(
       id: "bc-coming-later",
       field: "farmhand",
       severity: "error",
-      message: "Blue Chip is a Base mainnet stocks specialist coming later.",
+      message: "Blue Chip is not built yet. It is planned for tokenized stocks on Base mainnet.",
       fix: {
         label: "Switch to Weathervane",
         apply: (d) => ({ ...d, farmhand: "weathervane" }),
@@ -1431,7 +1431,7 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
   }
 
   if (draft.farmhand === "blue-chip") {
-    return "Blue Chip is a Base mainnet stocks specialist coming later.";
+    return "Blue Chip is not built yet. It is planned for tokenized stocks on Base mainnet.";
   }
 
   if (draft.farmhand === "custom") {
