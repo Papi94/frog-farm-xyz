@@ -30,7 +30,7 @@ export interface ByoPanelProps {
   className?: string;
 }
 
-type SetupTab = "claude" | "codex" | "manual";
+type SetupTab = "opencode" | "claude" | "codex" | "manual";
 
 /**
  * Bring Your Own Agent entry panel for the Farmhands directory and standalone BYO onboarding.
@@ -58,13 +58,21 @@ export function ByoPanel({
     manualHref ?? (vault ? `/permissions?vault=${vault}&operator=custom` : "/permissions?operator=custom");
 
   const activeSnippet =
-    tab === "claude" ? snippets.claudeMcp : tab === "codex" ? snippets.codexToml : snippets.manualCli;
+    tab === "opencode"
+      ? snippets.opencodeJson
+      : tab === "claude"
+        ? snippets.claudeMcp
+        : tab === "codex"
+          ? snippets.codexToml
+          : snippets.manualCli;
   const activeHint =
-    tab === "claude"
-      ? "Add to your project .mcp.json. Starts in practice mode with no keys needed for read tools."
-      : tab === "codex"
-        ? "Add to your local Codex config.toml. Uses the same pinned frogfarm-agent binary over local stdio."
-        : `Build ${meta.binaryName} v${meta.releaseVersion} with ${meta.goToolchain} and run the CLI directly.`;
+    tab === "opencode"
+      ? "Add to your project opencode.json and run opencode --standalone. Starts in practice mode with no keys needed for read tools."
+      : tab === "claude"
+        ? "Add to your project .mcp.json. Starts in practice mode with no keys needed for read tools."
+        : tab === "codex"
+          ? "Add to your local Codex config.toml. Uses the same pinned frogfarm-agent binary over local stdio."
+          : `Build ${meta.binaryName} v${meta.releaseVersion} with ${meta.goToolchain} and run the CLI directly.`;
 
   const byo = byoChainAvailability(chainId);
   const stageBadge = { label: byo.badgeLabel, kind: byo.badgeKind };
@@ -95,7 +103,7 @@ export function ByoPanel({
           <ByoBadge />
           <h3 id="byo-panel-title">Bring your own agent</h3>
           <p className="fh-showcase-lead">
-            Connect Claude Code, Codex, or your own runner with a wallet you control. You sign the exact limits and end date in one transaction, and only your wallet can withdraw.
+            Connect OpenCode, Claude Code, Codex, or your own runner with a wallet you control. You sign the exact limits and end date in one transaction, and only your wallet can withdraw.
           </p>
         </div>
 
@@ -139,6 +147,7 @@ export function ByoPanel({
             <div className="actions" role="tablist" aria-label="Agent host setup">
               {(
                 [
+                  ["opencode", "OpenCode"],
                   ["claude", "Claude Code"],
                   ["codex", "Codex and others"],
                   ["manual", "Manual CLI"],

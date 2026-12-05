@@ -287,7 +287,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(text).toContain(plan.limits.statement);
     expect(text).toContain(plan.transaction.settingsHash);
     expect(text).toContain(view!.howItEndsLine);
-    expect(text).toContain("Before MetaMask opens");
+    expect(text).toContain("Before your wallet opens");
     expect(text).toContain("Funds leaving your vault right now: none");
     expect(text).toContain("Major-news pause · On");
     expect(text).toContain("Pauses new buys around major news.");
@@ -488,7 +488,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(text).toContain("Stop Weathervane");
   });
 
-  it("shows Before MetaMask opens fee and renders the MetaMask cancel line exactly once beside Sign", () => {
+  it("shows Before your wallet opens fee and renders the MetaMask cancel line exactly once beside Sign", () => {
     expect(isMetaMaskCancelError("User rejected the request.")).toBe(true);
     expect(isMetaMaskCancelError("Execution reverted")).toBe(false);
 
@@ -519,12 +519,16 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     );
     const text = stripTags(html);
 
-    expect(text).toContain("Before MetaMask opens");
+    expect(text).toContain("Before your wallet opens");
     expect(text).toContain("about 0.06 HBAR");
     expect(text).toContain("Funds leaving your vault right now: none");
-    const cancelMatches = text.match(/You cancelled in MetaMask\. Nothing was sent\./g) ?? [];
+    const cancelMatches = text.match(/You cancelled in your wallet\. Nothing was sent\./g) ?? [];
     expect(cancelMatches).toHaveLength(1);
     expect(text).not.toContain("User rejected the request.");
+    const hireSource = readFileSync(new URL("./HireWorkspace.tsx", import.meta.url), "utf8");
+    expect(hireSource).toContain("pendingReviewScrollRef");
+    expect(hireSource).toContain("panel.scrollIntoView");
+    expect(hireSource).toContain("requestReviewAndScroll");
   });
 
   it("renders Blue Chip read-only preview with Back to plans on chain, BYO slot, and confirmed HireWakeupScene without Hire another Farmhand", () => {
@@ -1328,7 +1332,7 @@ describe("PermissionsScreen hireSignFlow controller (hosted calls, custom guard,
         ),
       ),
     );
-    expect(renderedAfterCancel.match(/You cancelled in MetaMask\. Nothing was sent\./g)).toHaveLength(1);
+    expect(renderedAfterCancel.match(/You cancelled in your wallet\. Nothing was sent\./g)).toHaveLength(1);
 
     // Case B: real useTx (executeTx) catch path returns { kind: "not-sent" } with failed txState -> cancel line renders ONCE.
     let capturedTxState: TxState = { status: "idle" };
@@ -1374,7 +1378,7 @@ describe("PermissionsScreen hireSignFlow controller (hosted calls, custom guard,
         ),
       ),
     );
-    expect(renderedAfterReturnedNotSent.match(/You cancelled in MetaMask\. Nothing was sent\./g)).toHaveLength(1);
+    expect(renderedAfterReturnedNotSent.match(/You cancelled in your wallet\. Nothing was sent\./g)).toHaveLength(1);
 
     // Case C: non-cancel error clears review, acknowledged, walletCancelled, and resets tx state.
     const nonCancel = await executeHireSign({
@@ -1560,7 +1564,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     const readySignHtml = renderToStaticMarkup(
       createElement(HireWorkspace, makeProps(draft, { review: validReview, acknowledged: true })),
     );
-    expect(readySignHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(?:<svg[\s\S]*?<\/svg>)?\s*Approve Trench Digger plan in MetaMask/);
+    expect(readySignHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(?:<svg[\s\S]*?<\/svg>)?\s*Approve Trench Digger plan in your wallet/);
 
     for (const badSlippage of [501, Number.NaN]) {
       const blockedSignHtml = renderToStaticMarkup(
@@ -1570,7 +1574,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
         ),
       );
       expect(blockedSignHtml).toMatch(
-        /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+        /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
       );
     }
 
@@ -1772,7 +1776,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(mainnetWorkspaceHtml).toContain('data-check-severity="blocking"');
     expect(stripTags(mainnetWorkspaceHtml)).toContain("Blocked on mainnet");
     expect(mainnetWorkspaceHtml).toMatch(
-      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
     );
     expect(() =>
       requireHireSigningReview(scope, captureHireSigningApproval(mainnetHireReview), mainnetHireReview),
@@ -1831,7 +1835,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(testnetWorkspaceHtml).toContain("badge-warning");
     expect(stripTags(testnetWorkspaceHtml)).toContain("Testnet only");
     expect(testnetWorkspaceHtml).toMatch(
-      /<button type="button" class="game-btn game-btn-gold">[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      /<button type="button" class="game-btn game-btn-gold">[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
     );
     expect(() =>
       requireHireSigningReview(scope, captureHireSigningApproval(testnetHireReview), testnetHireReview),
@@ -1895,7 +1899,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(oracleRequiredHtml).toContain('data-check-severity="blocking"');
     expect(stripTags(oracleRequiredHtml)).toContain("Price check required");
     expect(oracleRequiredHtml).toMatch(
-      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
     );
   });
 
@@ -2056,7 +2060,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(liveMainnetHtml).toContain('data-check-code="unbounded-price"');
     expect(liveMainnetHtml).toContain('data-check-severity="blocking"');
     expect(liveMainnetHtml).toMatch(
-      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
     );
 
     // Production guard (oracleRequired: true) -> prepareHireReview emits blocking oracle-check-required + Sign disabled
@@ -2085,7 +2089,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     );
     expect(liveProdGuardHtml).toContain('data-check-code="oracle-check-required"');
     expect(liveProdGuardHtml).toMatch(
-      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
     );
 
     // Testnet plain adapter with tracked unbounded-price-testnet.json -> prepareHireReview emits warning + Sign ENABLED
@@ -2129,7 +2133,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(liveTestnetHtml).toContain('data-check-code="unbounded-price"');
     expect(liveTestnetHtml).toContain('data-check-severity="warning"');
     expect(liveTestnetHtml).toMatch(
-      /<button type="button" class="game-btn game-btn-gold">[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      /<button type="button" class="game-btn game-btn-gold">[\s\S]*?Approve Trench Digger plan in your wallet<\/button>/,
     );
   });
 

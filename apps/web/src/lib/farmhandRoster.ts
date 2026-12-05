@@ -2,7 +2,7 @@ import type { Address } from "viem";
 import manifest from "../../public/agents/v1/manifest.json";
 import type { ArtAsset } from "@/art/manifest";
 import { art } from "@/art/manifest";
-import type { ChainConfig } from "@/config/chains";
+import { getChainConfig, type ChainConfig } from "@/config/chains";
 import { describeActivity } from "./activityText";
 import type { ActivityItem, TokenView, VaultState } from "./chainReads";
 import { classifyEndedGrants, formatPlanEnded } from "./currentSettingsState";
@@ -79,7 +79,7 @@ export function byoChainAvailability(chainId: number, chainName?: string): ByoCh
   const entry = (
     manifest.chains as Record<string, { name: string; status: string; testnet: boolean } | undefined>
   )[String(chainId)];
-  const label = chainName ?? entry?.name ?? `chain ${chainId}`;
+  const label = chainName ?? getChainConfig(chainId)?.name ?? entry?.name ?? `chain ${chainId}`;
   if (entry?.status === "live") {
     return {
       status: "live",

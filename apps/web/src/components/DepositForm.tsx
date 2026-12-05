@@ -350,7 +350,7 @@ export function DepositForm({
         token: selectedToken.address,
         text:
           outcome === "added"
-            ? `Added ${selectedToken.symbol} to MetaMask.`
+            ? `Added ${selectedToken.symbol} to your wallet.`
             : outcome === "dismissed"
               ? `Skipped adding ${selectedToken.symbol}. You can still deposit.`
               : "Your wallet did not accept the token request. You can still deposit.",
@@ -577,11 +577,11 @@ export function DepositForm({
         )}
 
         {showWatchAsset && selectedToken && (
-          <div className="barn-allow-step" role="region" aria-label={`Add ${selectedToken.symbol} to MetaMask`}>
+          <div className="barn-allow-step" role="region" aria-label={`Add ${selectedToken.symbol} to your wallet`}>
             <div>
               <strong>Optional before your first deposit</strong>
               <p className="small muted">
-                Add {selectedToken.symbol} to MetaMask so your wallet shows the token name and amount instead of Unknown when you confirm.
+                Add {selectedToken.symbol} to your wallet so it shows the token name and amount instead of Unknown when you confirm.
               </p>
               {activeWatchNotice && <p className="small">{activeWatchNotice}</p>}
             </div>
@@ -591,7 +591,7 @@ export function DepositForm({
               disabled={!account || !onChain || watchingAsset}
               onClick={() => void handleWatchAsset()}
             >
-              <Icon name="wallet" /> {watchingAsset ? "Opening MetaMask…" : `Add ${selectedToken.symbol} to MetaMask`}
+              <Icon name="wallet" /> {watchingAsset ? "Opening your wallet…" : `Add ${selectedToken.symbol} to your wallet`}
             </button>
           </div>
         )}
@@ -897,7 +897,7 @@ function depositReviewRows(review: DepositReviewSubmission, vault: Address): [st
     ["Amount", amountText(preview.amount, preview.asset)],
     ["Raw amount", <span key="raw" className="mono break">{preview.amount.toString()}</span>],
     [
-      "What MetaMask shows",
+      "What your wallet shows",
       `Transaction request to ${shortAddress(preview.to)} sending ${amountText(preview.amount, preview.asset)} to vault ${shortAddress(preview.vault)}`,
     ],
     [

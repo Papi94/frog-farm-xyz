@@ -45,7 +45,7 @@ export interface WalletPreviewProps {
  * whether funds leave the vault, and the estimated network fee before signing.
  */
 export function WalletPreview({
-  heading = "Before MetaMask opens",
+  heading = "Before your wallet opens",
   whatThisDoes,
   targetAddress,
   targetLabel = "your vault",
@@ -63,7 +63,7 @@ export function WalletPreview({
     ? `Estimated network fee about ${estimatedFeeLabel}`
     : "Network fee estimated when your wallet opens";
 
-  const metamaskLine = `Transaction request · Interacting with ${targetLabel} ${shortTarget} · ${feeText}`;
+  const walletLine = `Transaction request · Interacting with ${targetLabel} ${shortTarget} · ${feeText}`;
 
   if (variant === "strip") {
     return (
@@ -72,10 +72,10 @@ export function WalletPreview({
           <p className="small">
             <strong>{heading}:</strong> {whatThisDoes}
           </p>
-          <p className="small muted">MetaMask will show: {metamaskLine}.</p>
+          <p className="small muted">Your wallet will show: {walletLine}.</p>
           {cancelled && (
             <p className="small" role="status">
-              <strong>You cancelled in MetaMask. Nothing was sent.</strong>
+              <strong>You cancelled in your wallet. Nothing was sent.</strong>
             </p>
           )}
         </div>
@@ -120,7 +120,7 @@ export function WalletPreview({
               <strong>{fundsMovedSummary}</strong>
             ),
           ],
-          ["What MetaMask will show", metamaskLine],
+          ["What your wallet will show", walletLine],
           [
             "Target contract",
             <span key="target" className="mono">
@@ -142,13 +142,13 @@ export function WalletPreview({
 
       {unknownTokenHintSymbol && (
         <p className="small muted">
-          MetaMask can display fresh test tokens as Unknown until you add {unknownTokenHintSymbol} to your wallet.
+          Your wallet can display fresh test tokens as Unknown until you add {unknownTokenHintSymbol} to your wallet.
         </p>
       )}
 
       {cancelled && (
         <Notice kind="warning">
-          <strong>You cancelled in MetaMask. Nothing was sent.</strong>
+          <strong>You cancelled in your wallet. Nothing was sent.</strong>
         </Notice>
       )}
 

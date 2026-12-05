@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
 import {
@@ -17,6 +17,7 @@ import type { SettingsTransaction } from "@/farmhands/settings/transaction";
 import { TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { validateCustomOperatorAddress } from "@/lib/customBasketSetup";
+import { prefersReducedMotion } from "@/lib/dialogFocus";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
 import {
   farmhandAvailabilityStatus,
@@ -890,7 +891,26 @@ export function HireWorkspace({
   const finePrintRef = useRef<HTMLDetailsElement>(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const reviewPanelRef = useRef<HTMLElement>(null);
+  const pendingReviewScrollRef = useRef(false);
   const seedTrayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pendingReviewScrollRef.current) return;
+    if (!reviewing && !review && !reviewError) return;
+    const panel = reviewPanelRef.current;
+    if (panel) {
+      panel.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+      panel.focus?.({ preventScroll: true });
+    }
+    if (!reviewing) {
+      pendingReviewScrollRef.current = false;
+    }
+  }, [reviewing, review, reviewError]);
+
+  const requestReviewAndScroll = () => {
+    pendingReviewScrollRef.current = true;
+    onBuildReview();
+  };
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
@@ -1426,9 +1446,9 @@ export function HireWorkspace({
 
   const signButtonLabel = isReplacingHosted
     ? isUpdatingSameFarmhand
-      ? `Update ${farmhandLabel} in MetaMask`
+      ? `Update ${farmhandLabel} in your wallet`
       : `Replace ${activeHostedFarmhand!.name} with ${farmhandLabel}`
-    : `Approve ${farmhandLabel} plan in MetaMask`;
+    : `Approve ${farmhandLabel} plan in your wallet`;
 
   const backToPlansFarmhand: HireFarmhandId =
     rosterById.get("weathervane")?.availability === "available" ? "weathervane" : "trench-digger";
@@ -2476,10 +2496,7 @@ export function HireWorkspace({
                   type="button"
                   className="game-btn game-btn-gold"
                   disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
-                  onClick={() => {
-                    onBuildReview();
-                    requestAnimationFrame(() => reviewPanelRef.current?.focus());
-                  }}
+                  onClick={requestReviewAndScroll}
                 >
                   <Icon name="permit" />{" "}
                   {reviewing
@@ -2499,7 +2516,7 @@ export function HireWorkspace({
                 <button
                   type="button"
                   disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
-                  onClick={() => (review?.preview || activePlan ? openDisclosure(finePrintRef.current) : onBuildReview())}
+                  onClick={() => (review?.preview || activePlan ? openDisclosure(finePrintRef.current) : requestReviewAndScroll())}
                 >
                   Read the fine print
                 </button>
@@ -3200,7 +3217,7 @@ export function HireWorkspace({
             {reviewing && <Notice>Building the exact transaction preview…</Notice>}
             {cancelledInWallet && !review?.preview && (
               <p className="hire-cancel-line" role="status">
-                You cancelled in MetaMask. Nothing was sent.
+                You cancelled in your wallet. Nothing was sent.
               </p>
             )}
             {reviewError && (
@@ -3326,7 +3343,7 @@ export function HireWorkspace({
                     </div>
                     {cancelledInWallet && (
                       <p className="hire-cancel-line" role="status">
-                        You cancelled in MetaMask. Nothing was sent.
+                        You cancelled in your wallet. Nothing was sent.
                       </p>
                     )}
                   </div>

@@ -305,12 +305,12 @@ describe("DepositForm component render and submit path", () => {
       vaultBalance: 0n,
     };
     const htmlBeforeFirst = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [freshToken] })));
-    expect(htmlBeforeFirst).toContain("Add tUSDC to MetaMask");
+    expect(htmlBeforeFirst).toContain("Add tUSDC to your wallet");
     expect(htmlBeforeFirst).toContain("Optional before your first deposit");
 
     // Hidden once the vault already holds this token.
     const htmlAfterDeposit = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [whitelistedUsdc] })));
-    expect(htmlAfterDeposit).not.toContain("Add tUSDC to MetaMask");
+    expect(htmlAfterDeposit).not.toContain("Add tUSDC to your wallet");
 
     expect(buildWatchAssetParams(freshToken)).toEqual({
       method: "wallet_watchAsset",
