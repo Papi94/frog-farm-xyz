@@ -520,15 +520,15 @@
     },
     "watch-news": {
       "group": "watch",
-      "template": "Buying pauses for {event} at {at}.",
+      "template": "Buying pauses at {at}, 4 hours before {event}.",
       "fields": [
-        {
-          "key": "event",
-          "kind": "name"
-        },
         {
           "key": "at",
           "kind": "time"
+        },
+        {
+          "key": "event",
+          "kind": "name"
         }
       ]
     },

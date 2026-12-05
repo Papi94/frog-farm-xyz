@@ -56,7 +56,7 @@ const (
 	CodeWatchDip Code = "watch-dip"
 	// CodeWatchTakeProfit: a take-profit sale waits for the position to be worth value.
 	CodeWatchTakeProfit Code = "watch-take-profit"
-	// CodeWatchNews: buying pauses for a scheduled event at a time.
+	// CodeWatchNews: buying pauses at a time, 4 hours before a scheduled event (the News Gate blackout).
 	CodeWatchNews Code = "watch-news"
 	// CodeWatchBuyLine and CodeWatchCashLine: a daily close above or below price turns a trend on or off.
 	CodeWatchBuyLine  Code = "watch-buy-line"
@@ -68,7 +68,7 @@ const (
 var builtinWatch = map[Code]string{
 	CodeWatchDip:        "Buys {amount} if the price falls to {price}.",
 	CodeWatchTakeProfit: "Sells to take profit when the position is worth {value}.",
-	CodeWatchNews:       "Buying pauses for {event} at {at}.",
+	CodeWatchNews:       "Buying pauses at {at}, 4 hours before {event}.",
 	CodeWatchBuyLine:    "Buys after a daily close above {price}.",
 	CodeWatchCashLine:   "Moves to cash after a daily close below {price}.",
 	CodeWatchCloseAt:    "The next daily close is checked at {at}.",

@@ -17,10 +17,31 @@ import "@/styles/byo-home.css";
 import "@/styles/wallet-signin.css";
 import "@/styles/requests-inbox.css";
 
+/** Link preview image: the hero art cropped to 1200x630 (public/og). */
+const SHARE_IMAGE = {
+  url: "/og/frog-farm-1200x630.jpg",
+  width: 1200,
+  height: 630,
+  alt: "Frog Farm: a frog farmer at the fence while two Farmhands work the field",
+};
+
 export const metadata: Metadata = {
+  metadataBase: new URL("https://frogfarm.xyz"),
   title: `Frog Farm · ${HOME_PROMISE}`,
   description: SHARE_DESCRIPTION,
-  openGraph: { title: `Frog Farm · ${HOME_PROMISE}`, description: SHARE_DESCRIPTION, siteName: "Frog Farm", type: "website" },
+  openGraph: {
+    title: `Frog Farm · ${HOME_PROMISE}`,
+    description: SHARE_DESCRIPTION,
+    siteName: "Frog Farm",
+    type: "website",
+    images: [SHARE_IMAGE],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: `Frog Farm · ${HOME_PROMISE}`,
+    description: SHARE_DESCRIPTION,
+    images: [SHARE_IMAGE],
+  },
   icons: { icon: { url: "/art/favicon.svg", type: "image/svg+xml" } },
 };
 

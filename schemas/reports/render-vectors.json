@@ -250,7 +250,7 @@
           }
         ]
       },
-      "want": "Buying pauses for US inflation data at Dec 8 16:00 UTC."
+      "want": "Buying pauses at Dec 8 16:00 UTC, 4 hours before US inflation data."
     },
     {
       "name": "shared-watch-news-unknown-name",

@@ -174,7 +174,19 @@ describe("catalogAdapter over schemas/reports/render-vectors.json", () => {
     expect(renderedByName.get("wv-parked-holding-amount")).toContain("0.00293 tWBTC");
     expect(renderedByName.get("wv-model-veto-prob")).toContain("41% against the 55% bar");
     expect(renderedByName.get("shared-watch-dip")).toBe("Buys 50 tUSDC if the price falls to $90,290.00.");
-    expect(renderedByName.get("shared-watch-news-name")).toContain("Buying pauses for US inflation data at");
+    expect(renderedByName.get("shared-watch-news-name")).toBe(
+      "Buying pauses at Tue Dec 8, 16:00 UTC, 4 hours before US inflation data.",
+    );
+    // The Fed statement on Wed Dec 9, 2026 is at 14:00 ET, 19:00 UTC; buying pauses 4 hours earlier, with the date.
+    expect(
+      renderCatalogReason({
+        code: "watch-news",
+        fields: [
+          { key: "event", kind: "name", value: "fomc" },
+          { key: "at", kind: "time", value: "1796828400" },
+        ],
+      }),
+    ).toBe("Buying pauses at Wed Dec 9, 15:00 UTC, 4 hours before the Fed rate decision.");
     expect(renderedByName.get("shared-seconds")).toContain("1 hour 30 minutes");
     expect(renderedByName.get("byo-buy-signal")).toBe("Your agent saw its buy signal on tWBTC at $52,976.10.");
     expect(renderedByName.get("byo-practice-no-fields")).toBe("Practice check. Your agent did not trade.");
@@ -459,7 +471,7 @@ describe("WatchLine", () => {
     );
     expect(tdHtml).toContain("Buys 50 tUSDC if the price falls to $90,290.00.");
     expect(tdHtml).toContain("Sells to take profit when the position is worth $165.00.");
-    expect(tdHtml).toContain("Buying pauses for US inflation data at");
+    expect(tdHtml).toMatch(/Buying pauses at [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} UTC, 4 hours before US inflation data\./);
     assertCopyRules(tdHtml, "WatchLine:trench-digger");
 
     const wvHtml = renderToStaticMarkup(

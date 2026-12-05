@@ -93,6 +93,25 @@ export function formatUtcClock(unixSeconds: string | bigint | number): string {
   return `${hh}:${mm} UTC`;
 }
 
+const UTC_WEEKDAY_DAY_FMT = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+/** Formats unix seconds as "Wed Dec 9, 15:00 UTC" for a scheduled moment a reader needs to place on a calendar. */
+export function formatUtcWeekdayClock(unixSeconds: string | bigint | number): string {
+  const sec = Number(unixSeconds);
+  if (!Number.isFinite(sec) || sec <= 0) return "unknown time";
+  const parts = UTC_WEEKDAY_DAY_FMT.formatToParts(new Date(sec * 1000));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("weekday")} ${part("month")} ${part("day")}, ${formatUtcClock(sec)}`;
+}
+
+/** Codes whose time fields name a scheduled day, so they render with the weekday and date, not only the clock. */
+const DATED_TIME_CODES = new Set(["watch-news"]);
+
 /** Formats unix seconds as "Jan 3, 2027" or short "Jan 3". */
 export function formatUtcDay(unixSeconds: string | bigint | number, includeYear = true): string {
   const sec = Number(unixSeconds);
@@ -212,7 +231,11 @@ export function renderCatalogReason(reason: ReportReason, strategy?: string | nu
       return catalog.fallback.template;
     }
     try {
-      rendered = rendered.replaceAll(`{${spec.key}}`, formatCatalogField(field));
+      const text =
+        field.kind === "time" && DATED_TIME_CODES.has(reason.code)
+          ? formatUtcWeekdayClock(field.value)
+          : formatCatalogField(field);
+      rendered = rendered.replaceAll(`{${spec.key}}`, text);
     } catch {
       return catalog.fallback.template;
     }
